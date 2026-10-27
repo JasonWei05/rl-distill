@@ -21,6 +21,7 @@
 #   Qwen3-1.7B-Base itself (no off-policy init). TEST_FREQ / SAVE_FREQ override the validation / permanent-checkpoint cadence.
 # EARLY_STOPPING_PATIENCE=<evals> [EARLY_STOPPING_MIN_DELTA=<abs>] turns validation early stopping on (no miss tolerance), e.g. for
 # extending a finished run; EARLY_STOPPING_LEGACY_STATE_B64 seeds its history when the restored checkpoint predates it.
+# EARLY_STOPPING_RESET_PATIENCE_AT_STEP=N clears an already-triggered miss streak only when resuming at step N.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 SPEC="${SPEC:?SPEC=<teacher><band>-to-<student>, e.g. q4bm-to-q1p7b}"
@@ -104,6 +105,7 @@ ENV_VARS+=",ACTOR_FSDP_SIZE=-1,ACTOR_LR=${OPD_LR:-2e-6},ACTOR_LR_WARMUP_STEPS=${
 if [ -n "${EARLY_STOPPING_PATIENCE:-}" ]; then
   ENV_VARS+=",EARLY_STOPPING_ENABLED=True,EARLY_STOPPING_PATIENCE=${EARLY_STOPPING_PATIENCE},EARLY_STOPPING_MIN_DELTA=${EARLY_STOPPING_MIN_DELTA:-0.0}"
   [ -z "${EARLY_STOPPING_LEGACY_STATE_B64:-}" ] || ENV_VARS+=",EARLY_STOPPING_LEGACY_STATE_B64=${EARLY_STOPPING_LEGACY_STATE_B64}"
+  [ -z "${EARLY_STOPPING_RESET_PATIENCE_AT_STEP:-}" ] || ENV_VARS+=",EARLY_STOPPING_RESET_PATIENCE_AT_STEP=${EARLY_STOPPING_RESET_PATIENCE_AT_STEP}"
 else
   ENV_VARS+=",EARLY_STOPPING_ENABLED=False"
 fi
