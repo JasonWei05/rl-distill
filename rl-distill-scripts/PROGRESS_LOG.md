@@ -12,6 +12,48 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-10-27 — OPD v1 medium continuation SUBMITTED, student step 360 -> cap 560
+
+User approved the audit's main recommendation. Same 4B medium RL @510 teacher, 1.7B student, PG-k1 v1 recipe
+(lr 2e-6, 20 warmup, constant), batch 128 x1, validation/permanent checkpoint every 10, rolling every 5.
+- Submitted 16:22:53Z: `job_dbgcvn860acg08d56e6g`; 2 H100s, EKS, priority high, **borrowing false**.
+  Same `RUN_TAG=pgk1-base-v1`, S3 prefixes and W&B id. Supervisor state:
+  `.scale_train_supervisors/q3-opd-q4bm-s510-to-q1p7b-base-pgk1-base-v1-to560/`; code pinned `c2241151`.
+- Exact resume from step 360 (model + Adam + RNG/scheduler + data cursor). Early stopping retained at patience 10 /
+  min_delta 0.005, with `EARLY_STOPPING_RESET_PATIENCE_AT_STEP=360`. Added forwarding of the existing trainer knob
+  through the OPD supervisor and launcher; future preemption resumes past 360 retain their miss counts.
+- Archived and size-verified old best_hf (step 260) + completion/outcome receipts: 10 S3 objects under
+  `qwen3-opd-full-checkpoints/q4bm-s510-to-q1p7b-base-pgk1-base-v1/archive_extension_step360_20261027/`.
+  Removed only the three old completion/outcome markers after verifying their copies; checkpoint 360 preserved.
+- Added this run to the borrowing fallback watcher and restarted the watcher: if queued >60 minutes, switch to
+  borrowing true with the same cap, reset step and pinned code. Standard supervised relaunch on preemption/failure.
+- Validation: `bash -n`; isolated launcher/supervisor argument checks; replay of actual saved ES state at 360 and 370;
+  6 existing resume/history tests passed; ScaleTrain's actual build manifest model validated.
+- At 16:18Z, ScaleTrain configs confirm: 14B medium (8 GPUs) and 4B' RL easy/medium/hard (4 each) borrowing false;
+  hard OPD v2 (2) borrowing true; 14B easy/hard (8 each) QUEUED on borrowing true. All priority high.
+- Gemma E4B' step-1000 eval finished 16:15:32Z, all nine reference/student metrics + ALL_DONE on S3. Student
+  mean@32 easy/medium/hard = 27.52 / 7.76 / 3.72; pass@32 = 92.67 / 69.33 / 51.33. No E4B' RL launched.
+  Details and exact continuation command: [audit](docs/QWEN3_OPD_V1_CONTINUATION_AUDIT.md).
+
+## 2026-10-27 — OPD v1 continuation audit after Claude session handoff
+
+Question: which v1 runs stopped before plateauing? Re-fetched 18 from-base/control W&B histories with per-metric
+`history()` (includes resumed segments), checked S3 completion/outcome receipts for the 3 main 4B-teacher runs and the
+6 intermediate-teacher sweep runs, and verified all 15 files of the medium step-360 resume checkpoint by S3 HEAD/size.
+- **Recommend continuing 4B medium @510 -> 1.7B base, student 360 -> ~510-560.** Actual best 37.98 at the final step;
+  last 100-step mean 36.92 vs preceding 36.24 (10-step cadence). The run early-stopped because the gain over accepted
+  best 37.48 @260 was exactly +0.50, while the implementation requires strictly greater than `min_delta=0.005`.
+- Easy: actual best 74.19 @430, stop 440; window means 73.40 -> 73.39, leave stopped. Hard: best 19.54 @280, stop 350;
+  late trend flat/down, leave stopped. Intermediate teacher steps 50/100/250 are secondary continuation candidates
+  for the compute sweep. Same-size controls have little headroom. 8B remains excluded by the user's switch to 14B.
+- Medium `best_hf` still points to accepted-best step 260, not actual-best step 360. A continuation needs completion
+  receipt handling and an explicit stopping-state reset (the OPD wrapper does not yet forward the trainer's reset knob).
+- Report: [docs/QWEN3_OPD_V1_CONTINUATION_AUDIT.md](docs/QWEN3_OPD_V1_CONTINUATION_AUDIT.md); raw histories and plot:
+  `figures/qwen3_opd_v1_plateau_audit_20261027.{json,png}`. **Analysis only; no new runs launched or S3 artifacts changed.**
+- Handoff status around 16:00Z: 14B medium / three 4B' RL / v2 hard OPD / E4B' eval pods Running; 14B easy/hard still
+  queued. E4B' step-1000 easy and medium evals complete (mean@32 27.52 / 7.76; pass@32 92.67 / 69.33); hard in progress.
+  The user gate before E4B' RL remains in force.
+
 ## 2026-10-23 — FLOP-matched sweep: on-policy distillation from intermediate 4B medium RL checkpoints into the 1.7B BASE LAUNCHED
 
 Goal (10-22 meeting): FLOP-vs-performance curves for distillation vs RL at 1.7B on medium. Direct-RL curve = the existing 1.7B medium
