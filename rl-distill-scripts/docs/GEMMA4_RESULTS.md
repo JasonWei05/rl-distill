@@ -1,6 +1,6 @@
 # Gemma 4 results: RL vs. distillation (E2B / E4B / 12B)
 
-Last updated: 2026-10-26
+Last updated: 2026-10-27
 
 This is the single results document for every Gemma 4 experiment in this repo. It consolidates the former
 `GEMMA4_DISTILL_VS_RL_EXPERIMENTS.md`, `DISTILLATION_EXPERIMENTS.md` (§1–§9.1), `GEMMA4_RL_DISTILL_BASE_EVALS.md`,
@@ -524,6 +524,30 @@ Checkpoints and W&B: `s3://…/gemma4-{12bd,12br,12bo,26bd,26bw}-distill-ckpts-v
 | 26bw | untrained 26B-A4B, warm-started from step 140 | 0.694 (orig. 170) | 42.0 / 90.7 | 0.0998 | `gemma4-26bw-distill-ckpts-v1/26bw-medium-to-e4b-bs128-s1000-lr2e-6-n8` |
 
 Full rows in §4.4 and §6.
+
+### 4.6 Pre-training control: 12B base → E4B base, union of easy/medium/hard
+
+Completed 2026-10-27: 9000 training questions × 8 teacher samples, off-policy top-128 forward KL with
+the tail bucket, batch 128, 1000 steps, lr 2e-6 with 100 warmup steps and linear decay to 2e-7.
+The user requested only the final student checkpoint evaluation. All nine model/band evals completed
+at 16:15 UTC, using 300 questions × 32 samples per band with matched sampling and validation files.
+
+| Model | Easy mean@32 / pass@32 | Medium | Hard |
+|---|---|---|---|
+| E4B base | 29.05 / 95.67 | 8.48 / 74.00 | 3.94 / 50.67 |
+| 12B base teacher | 42.38 / 99.00 | 13.63 / 86.33 | 5.90 / 63.33 |
+| E4B′ step 1000 | 27.52 / 92.67 | 7.76 / 69.33 | 3.72 / 51.33 |
+
+The student did not reproduce the teacher's accuracy advantage. Validation KL fell 0.13568 → 0.09873;
+token-weighted predictive entropy (top-128 plus residual-bucket lower bound) increased above both base
+references. On medium: entropy 1.074 vs E4B 0.898 / teacher 0.841 nats/token, own-sample NLL 1.174 vs
+0.977 / 0.919. Student/teacher validation top-128 mass is 0.99169 / 0.99399, so this is not excess mass
+concentration on the teacher's retained support. E4B′ RL has not been launched: the user inspection
+gate still applies, and this checkpoint does not yet establish the intended pre-training transfer.
+
+[Full pass@k curves, entropy and NLL report](../figures/gemma4_12b_base_to_e4b_step1000_eval_20261027.md),
+with JSON provenance and all 86,400 response summaries checked. S3 family:
+`gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/`.
 
 ## 5. On-policy distillation (reverse-KL top-k, retired recipe)
 

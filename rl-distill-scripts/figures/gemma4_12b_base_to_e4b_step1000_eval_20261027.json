@@ -1,0 +1,1546 @@
+{
+  "completed_utc": "2026-10-27T16:15:32Z",
+  "training_val_kl_initial": 0.13567988562638655,
+  "training_val_kl_final": 0.09873405502648928,
+  "results": [
+    {
+      "model": "e4b_base",
+      "label": "E4B base",
+      "band": "easy",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 29.05,
+        "pass@k": 95.67,
+        "maj@k": 64.0,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.29052083333333323,
+            "mean_at_k": 0.290703125,
+            "maj_at_k": 0.290703125,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.08187581380208334,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.08187581380208334,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.9181241861979167,
+            "predictive_entropy_sequence_mean_nats": 0.632534808755882,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.45149193548387095,
+            "mean_at_k": 0.2906490071614583,
+            "maj_at_k": 0.16950927734375,
+            "valid_answer_entropy_nats": 0.4800890352307015,
+            "abstention_rate": 0.081436767578125,
+            "majority_tie_rate": 0.6926220703125,
+            "all_abstain_rate": 0.011680501302083333,
+            "no_strict_majority_rate": 0.8321346028645833,
+            "winner_vote_fraction_all_samples": 0.225941162109375,
+            "predictive_entropy_sequence_mean_nats": 0.6319867084011631,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.6278986837226548,
+            "mean_at_k": 0.29057230631510417,
+            "maj_at_k": 0.32165120442708334,
+            "valid_answer_entropy_nats": 1.00331297689179,
+            "abstention_rate": 0.08144795735677084,
+            "majority_tie_rate": 0.5515730794270833,
+            "all_abstain_rate": 0.0025,
+            "no_strict_majority_rate": 0.8321248372395833,
+            "winner_vote_fraction_all_samples": 0.27401611328125,
+            "predictive_entropy_sequence_mean_nats": 0.6322289691428089,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.7852648371568283,
+            "mean_at_k": 0.2904322306315104,
+            "maj_at_k": 0.46996175130208334,
+            "valid_answer_entropy_nats": 1.469700684386216,
+            "abstention_rate": 0.08133371988932292,
+            "majority_tie_rate": 0.3231477864583333,
+            "all_abstain_rate": 0.000693359375,
+            "no_strict_majority_rate": 0.8263435872395833,
+            "winner_vote_fraction_all_samples": 0.3021588134765625,
+            "predictive_entropy_sequence_mean_nats": 0.6322288970628123,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.8959039220804836,
+            "mean_at_k": 0.29040140787760416,
+            "maj_at_k": 0.5749226888020833,
+            "valid_answer_entropy_nats": 1.8737748149699147,
+            "abstention_rate": 0.08150075276692709,
+            "majority_tie_rate": 0.19788818359375,
+            "all_abstain_rate": 3.3365885416666665e-05,
+            "no_strict_majority_rate": 0.8197745768229167,
+            "winner_vote_fraction_all_samples": 0.30302886962890624,
+            "predictive_entropy_sequence_mean_nats": 0.6322710093075614,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.9566666666666667,
+            "mean_at_k": 0.29052083333333334,
+            "maj_at_k": 0.64,
+            "valid_answer_entropy_nats": 2.2186741551321227,
+            "abstention_rate": 0.08145833333333333,
+            "majority_tie_rate": 0.12333333333333334,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.8166666666666667,
+            "winner_vote_fraction_all_samples": 0.30416666666666664,
+            "predictive_entropy_sequence_mean_nats": 0.6322042210482317,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.6322042210482317,
+          "question_weighted_mean_nats": 0.6322042210482317,
+          "token_weighted_mean_nats": 0.7164045014879497,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 1287902,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 0.7512333663194302,
+      "own_nll_sequence": 0.6394468681852521,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/e4b_base__x32_easy/traces/e4b_base__x32_easy__id_easy.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "f1bedd3838f5c37281a025d06ebe1c3c7f9d4f2d7655d7e165bb6a63287e02c7"
+    },
+    {
+      "model": "e4b_base",
+      "label": "E4B base",
+      "band": "medium",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 8.48,
+        "pass@k": 74.0,
+        "maj@k": 20.33,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.08479166666666663,
+            "mean_at_k": 0.08530924479166667,
+            "maj_at_k": 0.08530924479166667,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.12174235026041667,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.12174235026041667,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.8782576497395833,
+            "predictive_entropy_sequence_mean_nats": 0.8042645688735826,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.15542338709677414,
+            "mean_at_k": 0.08489664713541667,
+            "maj_at_k": 0.031758626302083336,
+            "valid_answer_entropy_nats": 0.5079508668464221,
+            "abstention_rate": 0.12233601888020833,
+            "majority_tie_rate": 0.7328181966145834,
+            "all_abstain_rate": 0.024296875,
+            "no_strict_majority_rate": 0.928896484375,
+            "winner_vote_fraction_all_samples": 0.14484578450520832,
+            "predictive_entropy_sequence_mean_nats": 0.8048483063972486,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.2673001483129403,
+            "mean_at_k": 0.08466593424479167,
+            "maj_at_k": 0.057569173177083335,
+            "valid_answer_entropy_nats": 1.1314749525763743,
+            "abstention_rate": 0.12213826497395833,
+            "majority_tie_rate": 0.7786702473958333,
+            "all_abstain_rate": 0.00304443359375,
+            "no_strict_majority_rate": 0.9677530924479166,
+            "winner_vote_fraction_all_samples": 0.11298543294270834,
+            "predictive_entropy_sequence_mean_nats": 0.8046372224433869,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.4205328012448146,
+            "mean_at_k": 0.08473388671875,
+            "maj_at_k": 0.117509765625,
+            "valid_answer_entropy_nats": 1.7297393993107002,
+            "abstention_rate": 0.12216166178385417,
+            "majority_tie_rate": 0.5578580729166667,
+            "all_abstain_rate": 0.00020263671875,
+            "no_strict_majority_rate": 0.9805224609375,
+            "winner_vote_fraction_all_samples": 0.14140869140625,
+            "predictive_entropy_sequence_mean_nats": 0.8047079194399167,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.5928430560123025,
+            "mean_at_k": 0.08480326334635417,
+            "maj_at_k": 0.16660481770833332,
+            "valid_answer_entropy_nats": 2.269878259054636,
+            "abstention_rate": 0.1221312967936198,
+            "majority_tie_rate": 0.39571207682291665,
+            "all_abstain_rate": 8.138020833333334e-07,
+            "no_strict_majority_rate": 0.9861433919270833,
+            "winner_vote_fraction_all_samples": 0.13843846638997395,
+            "predictive_entropy_sequence_mean_nats": 0.8047381022600886,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.74,
+            "mean_at_k": 0.08479166666666667,
+            "maj_at_k": 0.20333333333333334,
+            "valid_answer_entropy_nats": 2.7429822174031666,
+            "abstention_rate": 0.1221875,
+            "majority_tie_rate": 0.32,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.99,
+            "winner_vote_fraction_all_samples": 0.12875,
+            "predictive_entropy_sequence_mean_nats": 0.8047390372940196,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.8047390372940199,
+          "question_weighted_mean_nats": 0.8047390372940196,
+          "token_weighted_mean_nats": 0.8983751456448451,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 2140874,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 0.9766760238617678,
+      "own_nll_sequence": 0.8269910065001682,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/e4b_base__x32_medium/traces/e4b_base__x32_medium__id_medium.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "192a11af28415423f9928dc578e07a00cc238b4c553906c3d01bce10d3ac0be4"
+    },
+    {
+      "model": "e4b_base",
+      "label": "E4B base",
+      "band": "hard",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 3.94,
+        "pass@k": 50.67,
+        "maj@k": 9.33,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.039374999999999986,
+            "mean_at_k": 0.03971842447916667,
+            "maj_at_k": 0.03971842447916667,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.15941162109375,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.15941162109375,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.84058837890625,
+            "predictive_entropy_sequence_mean_nats": 0.902051263321799,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.07493951612903224,
+            "mean_at_k": 0.039332275390625,
+            "maj_at_k": 0.014409993489583333,
+            "valid_answer_entropy_nats": 0.477362250179573,
+            "abstention_rate": 0.15941650390625,
+            "majority_tie_rate": 0.6886881510416667,
+            "all_abstain_rate": 0.038133951822916665,
+            "no_strict_majority_rate": 0.9312532552083334,
+            "winner_vote_fraction_all_samples": 0.15189534505208332,
+            "predictive_entropy_sequence_mean_nats": 0.9020866900115235,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.1365334631071561,
+            "mean_at_k": 0.0393670654296875,
+            "maj_at_k": 0.018734537760416666,
+            "valid_answer_entropy_nats": 1.1081955641602503,
+            "abstention_rate": 0.15935628255208334,
+            "majority_tie_rate": 0.8215104166666667,
+            "all_abstain_rate": 0.0054638671875,
+            "no_strict_majority_rate": 0.9799650065104166,
+            "winner_vote_fraction_all_samples": 0.0830426025390625,
+            "predictive_entropy_sequence_mean_nats": 0.9020725867021097,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.23161151009827316,
+            "mean_at_k": 0.03940185546875,
+            "maj_at_k": 0.04152506510416667,
+            "valid_answer_entropy_nats": 1.7356194764963797,
+            "abstention_rate": 0.159259033203125,
+            "majority_tie_rate": 0.6374641927083333,
+            "all_abstain_rate": 0.0004500325520833333,
+            "no_strict_majority_rate": 0.9921728515625,
+            "winner_vote_fraction_all_samples": 0.10750630696614584,
+            "predictive_entropy_sequence_mean_nats": 0.9020720519119774,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.3577205948996828,
+            "mean_at_k": 0.039380391438802086,
+            "maj_at_k": 0.06408040364583334,
+            "valid_answer_entropy_nats": 2.313176893145481,
+            "abstention_rate": 0.15918482462565103,
+            "majority_tie_rate": 0.4579695638020833,
+            "all_abstain_rate": 4.069010416666667e-06,
+            "no_strict_majority_rate": 0.9949772135416667,
+            "winner_vote_fraction_all_samples": 0.10779927571614584,
+            "predictive_entropy_sequence_mean_nats": 0.9020146000885991,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.5066666666666667,
+            "mean_at_k": 0.039375,
+            "maj_at_k": 0.09333333333333334,
+            "valid_answer_entropy_nats": 2.8286363461053643,
+            "abstention_rate": 0.15916666666666668,
+            "majority_tie_rate": 0.3333333333333333,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.9933333333333333,
+            "winner_vote_fraction_all_samples": 0.1028125,
+            "predictive_entropy_sequence_mean_nats": 0.9020824204319666,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.9020824204319668,
+          "question_weighted_mean_nats": 0.9020824204319666,
+          "token_weighted_mean_nats": 1.0240610687644984,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 2774147,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 1.1326908805898914,
+      "own_nll_sequence": 0.9329167292776691,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/e4b_base__x32_hard/traces/e4b_base__x32_hard__id_hard.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "ff7a640dab1fbd4942806c955132c4a6cf7081277c9513cd8d9b5f47c8ee74af"
+    },
+    {
+      "model": "g12b_base",
+      "label": "12B base teacher",
+      "band": "easy",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 42.38,
+        "pass@k": 99.0,
+        "maj@k": 77.33,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.42375,
+            "mean_at_k": 0.4233577473958333,
+            "maj_at_k": 0.4233577473958333,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.030498046875,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.030498046875,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.969501953125,
+            "predictive_entropy_sequence_mean_nats": 0.5586963818942592,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.6026411290322581,
+            "mean_at_k": 0.42377400716145835,
+            "maj_at_k": 0.25891194661458333,
+            "valid_answer_entropy_nats": 0.46790311519356254,
+            "abstention_rate": 0.03048095703125,
+            "majority_tie_rate": 0.67504150390625,
+            "all_abstain_rate": 0.0044514973958333336,
+            "no_strict_majority_rate": 0.7271004231770833,
+            "winner_vote_fraction_all_samples": 0.2944775390625,
+            "predictive_entropy_sequence_mean_nats": 0.5586062939262992,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.7650367074527252,
+            "mean_at_k": 0.4238535563151042,
+            "maj_at_k": 0.4917985026041667,
+            "valid_answer_entropy_nats": 0.907496649168091,
+            "abstention_rate": 0.030574137369791667,
+            "majority_tie_rate": 0.4019034830729167,
+            "all_abstain_rate": 0.00125,
+            "no_strict_majority_rate": 0.6916121419270833,
+            "winner_vote_fraction_all_samples": 0.4047491455078125,
+            "predictive_entropy_sequence_mean_nats": 0.5586271810344109,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.8840258371916881,
+            "mean_at_k": 0.4235255940755208,
+            "maj_at_k": 0.6373234049479166,
+            "valid_answer_entropy_nats": 1.2903543055962527,
+            "abstention_rate": 0.03051605224609375,
+            "majority_tie_rate": 0.20652099609375,
+            "all_abstain_rate": 0.00022542317708333333,
+            "no_strict_majority_rate": 0.6675276692708333,
+            "winner_vote_fraction_all_samples": 0.429249267578125,
+            "predictive_entropy_sequence_mean_nats": 0.5586361205747109,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.9567787627098154,
+            "mean_at_k": 0.42391565958658856,
+            "maj_at_k": 0.721123046875,
+            "valid_answer_entropy_nats": 1.6190002881611523,
+            "abstention_rate": 0.0305096435546875,
+            "majority_tie_rate": 0.12060546875,
+            "all_abstain_rate": 3.2552083333333335e-06,
+            "no_strict_majority_rate": 0.6520377604166666,
+            "winner_vote_fraction_all_samples": 0.42986862182617186,
+            "predictive_entropy_sequence_mean_nats": 0.558717733752897,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.99,
+            "mean_at_k": 0.42375,
+            "maj_at_k": 0.7733333333333333,
+            "valid_answer_entropy_nats": 1.8993954368426975,
+            "abstention_rate": 0.030520833333333334,
+            "majority_tie_rate": 0.08333333333333333,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.6333333333333333,
+            "winner_vote_fraction_all_samples": 0.42895833333333333,
+            "predictive_entropy_sequence_mean_nats": 0.5587040182898407,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.5587040182898408,
+          "question_weighted_mean_nats": 0.5587040182898407,
+          "token_weighted_mean_nats": 0.6645828167489846,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 1210246,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 0.7084672667594699,
+      "own_nll_sequence": 0.5636693755147996,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/g12b_base__x32_easy/traces/g12b_base__x32_easy__id_easy.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "f1bedd3838f5c37281a025d06ebe1c3c7f9d4f2d7655d7e165bb6a63287e02c7"
+    },
+    {
+      "model": "g12b_base",
+      "label": "12B base teacher",
+      "band": "medium",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 13.63,
+        "pass@k": 86.33,
+        "maj@k": 37.0,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.13624999999999995,
+            "mean_at_k": 0.13602701822916666,
+            "maj_at_k": 0.13602701822916666,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.06833333333333333,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.06833333333333333,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.9316666666666666,
+            "predictive_entropy_sequence_mean_nats": 0.7441932123420184,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.23956317204301067,
+            "mean_at_k": 0.136297607421875,
+            "maj_at_k": 0.04506673177083333,
+            "valid_answer_entropy_nats": 0.5593158482222423,
+            "abstention_rate": 0.068614501953125,
+            "majority_tie_rate": 0.8069222005208333,
+            "all_abstain_rate": 0.0110302734375,
+            "no_strict_majority_rate": 0.9220906575520833,
+            "winner_vote_fraction_all_samples": 0.12446329752604167,
+            "predictive_entropy_sequence_mean_nats": 0.7444520290023542,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.38712068965517243,
+            "mean_at_k": 0.1363531494140625,
+            "maj_at_k": 0.11514078776041667,
+            "valid_answer_entropy_nats": 1.1689005289782963,
+            "abstention_rate": 0.068492431640625,
+            "majority_tie_rate": 0.7259895833333333,
+            "all_abstain_rate": 0.00098388671875,
+            "no_strict_majority_rate": 0.9506103515625,
+            "winner_vote_fraction_all_samples": 0.14824951171875,
+            "predictive_entropy_sequence_mean_nats": 0.7441349790407096,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.5624391603205842,
+            "mean_at_k": 0.13614603678385417,
+            "maj_at_k": 0.2069580078125,
+            "valid_answer_entropy_nats": 1.7351037037206662,
+            "abstention_rate": 0.06871612548828125,
+            "majority_tie_rate": 0.48982666015625,
+            "all_abstain_rate": 2.8483072916666667e-05,
+            "no_strict_majority_rate": 0.964755859375,
+            "winner_vote_fraction_all_samples": 0.17630686442057292,
+            "predictive_entropy_sequence_mean_nats": 0.7443036453747741,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.7323572192287512,
+            "mean_at_k": 0.13625590006510416,
+            "maj_at_k": 0.2881103515625,
+            "valid_answer_entropy_nats": 2.23949943858465,
+            "abstention_rate": 0.06868006388346354,
+            "majority_tie_rate": 0.32845458984375,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.9738606770833333,
+            "winner_vote_fraction_all_samples": 0.1743165079752604,
+            "predictive_entropy_sequence_mean_nats": 0.7441920760085424,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.8633333333333333,
+            "mean_at_k": 0.13625,
+            "maj_at_k": 0.37,
+            "valid_answer_entropy_nats": 2.678597690009388,
+            "abstention_rate": 0.06864583333333334,
+            "majority_tie_rate": 0.21666666666666667,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.98,
+            "winner_vote_fraction_all_samples": 0.17333333333333334,
+            "predictive_entropy_sequence_mean_nats": 0.7442162419184344,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.7442162419184344,
+          "question_weighted_mean_nats": 0.7442162419184344,
+          "token_weighted_mean_nats": 0.840916253695482,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 2242446,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 0.9189852560857272,
+      "own_nll_sequence": 0.7638627034384331,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/g12b_base__x32_medium/traces/g12b_base__x32_medium__id_medium.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "192a11af28415423f9928dc578e07a00cc238b4c553906c3d01bce10d3ac0be4"
+    },
+    {
+      "model": "g12b_base",
+      "label": "12B base teacher",
+      "band": "hard",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 5.9,
+        "pass@k": 63.33,
+        "maj@k": 15.0,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.05895833333333331,
+            "mean_at_k": 0.05897786458333333,
+            "maj_at_k": 0.05897786458333333,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.09661702473958333,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.09661702473958333,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.9033829752604167,
+            "predictive_entropy_sequence_mean_nats": 0.8486465013721691,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.11007392473118277,
+            "mean_at_k": 0.058877360026041665,
+            "maj_at_k": 0.018036295572916666,
+            "valid_answer_entropy_nats": 0.5467237872589941,
+            "abstention_rate": 0.09661539713541667,
+            "majority_tie_rate": 0.7887556966145833,
+            "all_abstain_rate": 0.022383626302083334,
+            "no_strict_majority_rate": 0.93721923828125,
+            "winner_vote_fraction_all_samples": 0.11462890625,
+            "predictive_entropy_sequence_mean_nats": 0.84885424825858,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.19477437893956245,
+            "mean_at_k": 0.05901896158854167,
+            "maj_at_k": 0.03466145833333333,
+            "valid_answer_entropy_nats": 1.1759062285743775,
+            "abstention_rate": 0.09647379557291667,
+            "majority_tie_rate": 0.7990486653645833,
+            "all_abstain_rate": 0.004202473958333334,
+            "no_strict_majority_rate": 0.973349609375,
+            "winner_vote_fraction_all_samples": 0.10017679850260416,
+            "predictive_entropy_sequence_mean_nats": 0.8491306207492214,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.31827950619396667,
+            "mean_at_k": 0.058930155436197916,
+            "maj_at_k": 0.07013671875,
+            "valid_answer_entropy_nats": 1.7819914578869696,
+            "abstention_rate": 0.09653391520182292,
+            "majority_tie_rate": 0.5919677734375,
+            "all_abstain_rate": 0.00054931640625,
+            "no_strict_majority_rate": 0.9868815104166667,
+            "winner_vote_fraction_all_samples": 0.12615397135416667,
+            "predictive_entropy_sequence_mean_nats": 0.8491191023488635,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.470904320241313,
+            "mean_at_k": 0.058942159016927086,
+            "maj_at_k": 0.10318440755208333,
+            "valid_answer_entropy_nats": 2.3359584126616784,
+            "abstention_rate": 0.09656748453776041,
+            "majority_tie_rate": 0.41795166015625,
+            "all_abstain_rate": 5.696614583333334e-06,
+            "no_strict_majority_rate": 0.9919099934895833,
+            "winner_vote_fraction_all_samples": 0.12405598958333333,
+            "predictive_entropy_sequence_mean_nats": 0.8491473958921163,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.6333333333333333,
+            "mean_at_k": 0.058958333333333335,
+            "maj_at_k": 0.15,
+            "valid_answer_entropy_nats": 2.827466055365057,
+            "abstention_rate": 0.0965625,
+            "majority_tie_rate": 0.28,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.9933333333333333,
+            "winner_vote_fraction_all_samples": 0.1203125,
+            "predictive_entropy_sequence_mean_nats": 0.849097827174261,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.849097827174261,
+          "question_weighted_mean_nats": 0.849097827174261,
+          "token_weighted_mean_nats": 0.9384065116050617,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 3065696,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 1.0699088951523965,
+      "own_nll_sequence": 0.8801156541595141,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/g12b_base__x32_hard/traces/g12b_base__x32_hard__id_hard.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "ff7a640dab1fbd4942806c955132c4a6cf7081277c9513cd8d9b5f47c8ee74af"
+    },
+    {
+      "model": "e4bp_s1000",
+      "label": "E4B\u2032 step 1000",
+      "band": "easy",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 27.52,
+        "pass@k": 92.67,
+        "maj@k": 62.67,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.2752083333333332,
+            "mean_at_k": 0.27457112630208336,
+            "maj_at_k": 0.27457112630208336,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.03929931640625,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.03929931640625,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.96070068359375,
+            "predictive_entropy_sequence_mean_nats": 0.6937322395387454,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.42421370967741934,
+            "mean_at_k": 0.27536661783854166,
+            "maj_at_k": 0.1391552734375,
+            "valid_answer_entropy_nats": 0.5371258874565629,
+            "abstention_rate": 0.039125162760416665,
+            "majority_tie_rate": 0.7749088541666667,
+            "all_abstain_rate": 0.00439453125,
+            "no_strict_majority_rate": 0.8443701171875,
+            "winner_vote_fraction_all_samples": 0.18596598307291667,
+            "predictive_entropy_sequence_mean_nats": 0.6935262128469565,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.5884803485354098,
+            "mean_at_k": 0.27532389322916667,
+            "maj_at_k": 0.30175374348958334,
+            "valid_answer_entropy_nats": 1.0760089536587358,
+            "abstention_rate": 0.039220174153645836,
+            "majority_tie_rate": 0.5808235677083333,
+            "all_abstain_rate": 0.0006892903645833333,
+            "no_strict_majority_rate": 0.8389363606770833,
+            "winner_vote_fraction_all_samples": 0.26062703450520835,
+            "predictive_entropy_sequence_mean_nats": 0.6937945537815701,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.7399020193377256,
+            "mean_at_k": 0.27530059814453123,
+            "maj_at_k": 0.4397216796875,
+            "valid_answer_entropy_nats": 1.5623713791141258,
+            "abstention_rate": 0.039250691731770836,
+            "majority_tie_rate": 0.35516194661458333,
+            "all_abstain_rate": 2.8483072916666667e-05,
+            "no_strict_majority_rate": 0.832919921875,
+            "winner_vote_fraction_all_samples": 0.28901123046875,
+            "predictive_entropy_sequence_mean_nats": 0.6934626435990986,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.8548989900169595,
+            "mean_at_k": 0.2752301025390625,
+            "maj_at_k": 0.5426163736979167,
+            "valid_answer_entropy_nats": 1.9918044271281716,
+            "abstention_rate": 0.039173736572265624,
+            "majority_tie_rate": 0.22560872395833334,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.8270719401041666,
+            "winner_vote_fraction_all_samples": 0.2892755635579427,
+            "predictive_entropy_sequence_mean_nats": 0.6936563758638614,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.9266666666666666,
+            "mean_at_k": 0.27520833333333333,
+            "maj_at_k": 0.6266666666666667,
+            "valid_answer_entropy_nats": 2.364001792977032,
+            "abstention_rate": 0.03916666666666667,
+            "majority_tie_rate": 0.15333333333333332,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.8266666666666667,
+            "winner_vote_fraction_all_samples": 0.28822916666666665,
+            "predictive_entropy_sequence_mean_nats": 0.693541556448094,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.693541556448094,
+          "question_weighted_mean_nats": 0.693541556448094,
+          "token_weighted_mean_nats": 0.8262758770845854,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 1299241,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 0.8674691514261423,
+      "own_nll_sequence": 0.7024510344965913,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/e4bp_s1000__x32_easy/traces/e4bp_s1000__x32_easy__id_easy.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "f1bedd3838f5c37281a025d06ebe1c3c7f9d4f2d7655d7e165bb6a63287e02c7"
+    },
+    {
+      "model": "e4bp_s1000",
+      "label": "E4B\u2032 step 1000",
+      "band": "medium",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 7.76,
+        "pass@k": 69.33,
+        "maj@k": 17.0,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.07760416666666663,
+            "mean_at_k": 0.0775244140625,
+            "maj_at_k": 0.0775244140625,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.08808837890625,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.08808837890625,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.91191162109375,
+            "predictive_entropy_sequence_mean_nats": 0.9102079065202452,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.1406115591397849,
+            "mean_at_k": 0.0773193359375,
+            "maj_at_k": 0.025548502604166665,
+            "valid_answer_entropy_nats": 0.5515292241333349,
+            "abstention_rate": 0.08813761393229166,
+            "majority_tie_rate": 0.7956884765625,
+            "all_abstain_rate": 0.01581298828125,
+            "no_strict_majority_rate": 0.9403377278645834,
+            "winner_vote_fraction_all_samples": 0.11617390950520834,
+            "predictive_entropy_sequence_mean_nats": 0.9105558673053376,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.23906377456433073,
+            "mean_at_k": 0.077567138671875,
+            "maj_at_k": 0.05424886067708334,
+            "valid_answer_entropy_nats": 1.1839236281954577,
+            "abstention_rate": 0.08814961751302083,
+            "majority_tie_rate": 0.793486328125,
+            "all_abstain_rate": 0.0017789713541666668,
+            "no_strict_majority_rate": 0.9717692057291667,
+            "winner_vote_fraction_all_samples": 0.10688802083333333,
+            "predictive_entropy_sequence_mean_nats": 0.9105062943999369,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.37493560524672875,
+            "mean_at_k": 0.07766337076822917,
+            "maj_at_k": 0.10267415364583334,
+            "valid_answer_entropy_nats": 1.7882745774844235,
+            "abstention_rate": 0.087991943359375,
+            "majority_tie_rate": 0.571796875,
+            "all_abstain_rate": 0.00014892578125,
+            "no_strict_majority_rate": 0.9833203125,
+            "winner_vote_fraction_all_samples": 0.1358033243815104,
+            "predictive_entropy_sequence_mean_nats": 0.910549088943067,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.5355737776162242,
+            "mean_at_k": 0.07760787963867187,
+            "maj_at_k": 0.13881673177083334,
+            "valid_answer_entropy_nats": 2.3371556494890044,
+            "abstention_rate": 0.08806594848632812,
+            "majority_tie_rate": 0.4009505208333333,
+            "all_abstain_rate": 1.6276041666666668e-06,
+            "no_strict_majority_rate": 0.989677734375,
+            "winner_vote_fraction_all_samples": 0.13398895263671876,
+            "predictive_entropy_sequence_mean_nats": 0.9104709801525868,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.6933333333333334,
+            "mean_at_k": 0.07760416666666667,
+            "maj_at_k": 0.17,
+            "valid_answer_entropy_nats": 2.822614142370826,
+            "abstention_rate": 0.08802083333333334,
+            "majority_tie_rate": 0.27666666666666667,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 0.9966666666666667,
+            "winner_vote_fraction_all_samples": 0.13135416666666666,
+            "predictive_entropy_sequence_mean_nats": 0.910493964881764,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 0.910493964881764,
+          "question_weighted_mean_nats": 0.910493964881764,
+          "token_weighted_mean_nats": 1.0742679144028946,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 2402083,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 1.1735835724092414,
+      "own_nll_sequence": 0.9365409090357213,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/e4bp_s1000__x32_medium/traces/e4bp_s1000__x32_medium__id_medium.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "192a11af28415423f9928dc578e07a00cc238b4c553906c3d01bce10d3ac0be4"
+    },
+    {
+      "model": "e4bp_s1000",
+      "label": "E4B\u2032 step 1000",
+      "band": "hard",
+      "metrics": {
+        "k": 32,
+        "n_questions": 300,
+        "mean@k": 3.72,
+        "pass@k": 51.33,
+        "maj@k": 6.33,
+        "n_samples": 9600,
+        "samples_per_question": [
+          32
+        ],
+        "k_values": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32
+        ],
+        "policies": {
+          "pass_at_k": "unbiased without-replacement estimator computed from all n observed samples",
+          "mean_maj_subset_strategy": "monte_carlo",
+          "prefix_order": "ascending sample_index, or trace-file order when every sample_index is absent",
+          "prefix_warning": "prefix metrics are deterministic diagnostics, not expected random-subset estimates",
+          "monte_carlo_seed": 0,
+          "monte_carlo_resamples": 4096,
+          "majority_rule": "plurality",
+          "majority_ties": "wrong; no order-based tie breaker",
+          "invalid_predictions": "abstain from answer selection, remain in the k-sample denominator; all-abstain is wrong",
+          "answer_classes": "exact values from 'answer_class'",
+          "answer_class_methods": [],
+          "valid_answer_entropy": "Shannon entropy in nats, conditional on non-abstaining answer classes",
+          "predictive_entropy_kind": "topk_plus_residual_bucket_lower_bound"
+        },
+        "scientific_ambiguities": [
+          {
+            "id": "answer_equivalence",
+            "resolved": false,
+            "selected_field": "answer_class",
+            "selected_methods": [],
+            "note": "The field name alone cannot prove semantic math equivalence. Record how answer classes were built."
+          },
+          {
+            "id": "mean_maj_subset_semantics",
+            "resolved": true,
+            "note": "For k<n choose a preregistered estimator. full_only intentionally suppresses mean@k/maj@k; prefix is diagnostic; monte_carlo estimates expected random-subset performance."
+          },
+          {
+            "id": "plurality_vs_strict_majority",
+            "resolved": false,
+            "selected_for_run": "plurality",
+            "note": "The project has not yet preregistered whether a unique plurality must exceed half of all k samples."
+          },
+          {
+            "id": "predictive_entropy_definition",
+            "resolved": true,
+            "note": "Declare exact full-vocabulary entropy versus a top-k-plus-residual-bucket approximation."
+          }
+        ],
+        "by_k": {
+          "1": {
+            "pass_at_k": 0.03718749999999999,
+            "mean_at_k": 0.03708821614583333,
+            "maj_at_k": 0.03708821614583333,
+            "valid_answer_entropy_nats": 0.0,
+            "abstention_rate": 0.13067626953125,
+            "majority_tie_rate": 0.0,
+            "all_abstain_rate": 0.13067626953125,
+            "no_strict_majority_rate": 0.0,
+            "winner_vote_fraction_all_samples": 0.86932373046875,
+            "predictive_entropy_sequence_mean_nats": 1.034814772065069,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "2": {
+            "pass_at_k": 0.07131048387096772,
+            "mean_at_k": 0.03715779622395833,
+            "maj_at_k": 0.010694173177083334,
+            "valid_answer_entropy_nats": 0.5146172188808112,
+            "abstention_rate": 0.13071451822916666,
+            "majority_tie_rate": 0.7424357096354167,
+            "all_abstain_rate": 0.030790201822916665,
+            "no_strict_majority_rate": 0.9422843424479167,
+            "winner_vote_fraction_all_samples": 0.12684977213541668,
+            "predictive_entropy_sequence_mean_nats": 1.0348922111054923,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "4": {
+            "pass_at_k": 0.13171357063403782,
+            "mean_at_k": 0.037017415364583334,
+            "maj_at_k": 0.015450846354166667,
+            "valid_answer_entropy_nats": 1.1552945966894168,
+            "abstention_rate": 0.13086710611979166,
+            "majority_tie_rate": 0.8425716145833333,
+            "all_abstain_rate": 0.004715983072916667,
+            "no_strict_majority_rate": 0.9836116536458334,
+            "winner_vote_fraction_all_samples": 0.07348714192708333,
+            "predictive_entropy_sequence_mean_nats": 1.0352020168393836,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "8": {
+            "pass_at_k": 0.22840510000031689,
+            "mean_at_k": 0.037266438802083336,
+            "maj_at_k": 0.03489664713541667,
+            "valid_answer_entropy_nats": 1.7896744076617135,
+            "abstention_rate": 0.13081217447916665,
+            "majority_tie_rate": 0.6621329752604167,
+            "all_abstain_rate": 0.00042724609375,
+            "no_strict_majority_rate": 0.9949503580729167,
+            "winner_vote_fraction_all_samples": 0.09828470865885416,
+            "predictive_entropy_sequence_mean_nats": 1.0351850168965593,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "16": {
+            "pass_at_k": 0.3615129567832571,
+            "mean_at_k": 0.037211100260416664,
+            "maj_at_k": 0.05086507161458333,
+            "valid_answer_entropy_nats": 2.379038365777305,
+            "abstention_rate": 0.13088648478190104,
+            "majority_tie_rate": 0.47515869140625,
+            "all_abstain_rate": 1.6276041666666668e-06,
+            "no_strict_majority_rate": 0.9988338216145833,
+            "winner_vote_fraction_all_samples": 0.09915995279947917,
+            "predictive_entropy_sequence_mean_nats": 1.0350785810220116,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 4096
+          },
+          "32": {
+            "pass_at_k": 0.5133333333333333,
+            "mean_at_k": 0.0371875,
+            "maj_at_k": 0.06333333333333334,
+            "valid_answer_entropy_nats": 2.910494666607084,
+            "abstention_rate": 0.13083333333333333,
+            "majority_tie_rate": 0.41,
+            "all_abstain_rate": 0.0,
+            "no_strict_majority_rate": 1.0,
+            "winner_vote_fraction_all_samples": 0.0871875,
+            "predictive_entropy_sequence_mean_nats": 1.0350970993967854,
+            "predictive_entropy_sequence_coverage": 1.0,
+            "subset_draws_per_question": 1
+          }
+        },
+        "predictive_entropy": {
+          "source_kind": "topk_plus_residual_bucket_lower_bound",
+          "sequence_weighted_mean_nats": 1.0350970993967856,
+          "question_weighted_mean_nats": 1.0350970993967854,
+          "token_weighted_mean_nats": 1.1879898103564834,
+          "n_sequences_with_entropy": 9600,
+          "n_response_tokens_with_entropy": 3273992,
+          "sequence_coverage": 1.0,
+          "question_coverage": 1.0
+        }
+      },
+      "own_nll_token": 1.3342025926498895,
+      "own_nll_sequence": 1.0744949545029472,
+      "trace_key": "genai/rl-distill/gemma4-12b-base-distill-evals-v1/12b-base-all-to-e4b-bs128-s1000-lr2e-6/e4bp_s1000__x32_hard/traces/e4bp_s1000__x32_hard__id_hard.jsonl",
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": -1,
+        "max_tokens": 8192,
+        "predictive_topk_width": 128
+      },
+      "validation_sha256": "ff7a640dab1fbd4942806c955132c4a6cf7081277c9513cd8d9b5f47c8ee74af"
+    }
+  ]
+}

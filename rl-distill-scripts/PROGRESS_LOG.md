@@ -12,6 +12,42 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-10-27 19:15Z — Full run inventory and final Gemma pre-distillation eval report
+
+Read ScaleTrain's complete 2604-job inventory, current EKS pods, live supervisor logs and W&B per-metric histories.
+Seven current runs have allocations, no current experiment is queued: 38 H100s (22 borrowing false, 16 true), all high priority.
+- 14B easy: admitted 18:50Z, first training step at 19:14Z, borrowing true, 8 GPUs.
+- 14B hard: admitted 19:04Z, initializing vLLM/CUDA graphs at snapshot, borrowing true, 8 GPUs. W&B's old `crashed`
+  status predates this startup; current pod logs show initialization, no new traceback.
+- 14B medium: step ~247, best 72.19 @240 (8B RL best 68.3; 4B 65.8), borrowing false, 8 GPUs.
+- 4B' RL easy/medium/hard: steps ~656/561/489; recorded W&B best 88.54 @640 / 59.02 @540 / 28.21 @390.
+  Each uses 4 GPUs, borrowing false. Plain 4B RL best is 89.1 / 65.8 / 41.2.
+- Medium OPD v1 continuation: step ~439/560; new best 38.29 @380, up 0.31 from 37.98 @360. Latest recorded
+  validation 37.44 @430; 5/10 early-stopping misses. 2 GPUs, borrowing false. All OPD v2 remains stopped.
+- The full inventory also exposes legacy GKE records outside the current experiment set: July-29 E2B NeMo-RL repro
+  `job_d9l4hgurkvuh0qheo3rg` is PENDING; July-25 GRPO jobs `job_d9i8101q1fpbsmkj2650`, `job_d9i7uhhq1fpbsmkj264g`,
+  `job_d9i7s7s89ikadt8gnp20`, `job_d9i7prpq1fpbsmkj2640` are UNKNOWN. All report borrowing false / a3.megagpu.8g.
+  Their live GKE resource status is unverified; no action taken on these records.
+
+Gemma evals: all 9 reference/final-student band evaluations completed 16:15Z, none running or queued. Aggregated
+own-sample NLL from all 86,400 root trace rows (DP duplicates excluded), verified 9600 responses per model/band,
+and matched sampling settings plus per-band validation SHA256 across models. Final report, curves and JSON:
+`figures/gemma4_12b_base_to_e4b_step1000_eval_20261027.{md,png,json}`; canonical summary in GEMMA4_RESULTS §4.6.
+The E4B' student does not match the 12B teacher's accuracy; entropy/NLL increase above both base references.
+Val KL 0.13568 -> 0.09873. E4B' RL is still gated on user inspection; no new runs launched for this status request.
+
+Recommended next work: finish current run selection; OPD each 4B'-RL best into 1.7B base to finish the capacity/
+pre-training ablation; then 14B-RL -> 4B/1.7B v1 grid and best-checkpoint math-suite evals. Diagnose the unsuccessful
+12B-base -> E4B-base transfer before using E4B' RL as a clean pre-training control. Retire legacy GKE records separately.
+
+## 2026-10-27 — All OPD v2 runs stopped at user request
+
+At 17:25Z, disabled the remaining hard-band v2 supervisor and janitor, then cancelled
+`job_dbfpia0cdkag08afnhjg` (4B hard @560 -> 1.7B base, `pgk1-base-lr1e6w50`, 2 H100s, borrowing true).
+ScaleTrain returned `Result: True` and the worker pod disappeared. Easy/medium v2 had already completed;
+all four 8B-teacher v2 jobs were verified CANCELED. All seven v2 supervisor directories have STOP markers.
+No OPD v2 job remains active; the medium OPD v1 continuation supervisor remains active.
+
 ## 2026-10-27 — OPD v1 medium continuation SUBMITTED, student step 360 -> cap 560
 
 User approved the audit's main recommendation. Same 4B medium RL @510 teacher, 1.7B student, PG-k1 v1 recipe
