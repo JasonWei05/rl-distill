@@ -169,3 +169,36 @@ def test_borrowing_fallback_requires_verified_cancellation(tmp_path, cancel_ok):
     assert (tmp_path / "restarted").exists() == cancel_ok
     assert (sup / "BORROW_SWITCHED").exists() == cancel_ok
     assert (sup / "STOP").exists()
+
+
+@pytest.fixture
+def promotion(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    module_spec = importlib.util.spec_from_file_location("promotion", SCRIPTS / "run_qwen3_14b_easy_opd_after_canary.py")
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("loss,grad,length", [("nan", "1.0", "100"), ("inf", "1.0", "100"), ("0.2", "0.0", "100"), ("0.2", "1.0", "0")])
+def test_canary_rejects_invalid_training_metrics(promotion, loss, grad, length):
+    line = f"step:1 - actor/distillation/loss:np.float64({loss}) - actor/grad_norm:np.float64({grad}) - response_length/mean:{length}"
+    with pytest.raises(ValueError):
+        promotion.check_training_metrics([line])
+
+
+@pytest.mark.parametrize("phase", ["Running", "Succeeded"])
+def test_canary_requires_successful_worker_exit(promotion, monkeypatch, tmp_path, phase):
+    monkeypatch.setattr(promotion, "ROOT", tmp_path)
+    monkeypatch.setattr(promotion.checkpoints, "read_run_completion_receipt", lambda _: {"hf_repo": "example"})
+    monkeypatch.setattr(promotion.checkpoints, "check_run_completion_at_most", lambda **_: {})
+    monkeypatch.setattr(promotion.checkpoints, "check_best_hf_export", lambda _: {})
+    monkeypatch.setattr(promotion.subprocess, "check_output", lambda *a, **k: json.dumps({"items": [{"status": {"phase": phase}}]}))
+    sup = tmp_path / ".scale_train_supervisors/q3-opd-q14be-s300-to-q1p7b-base-pgk1-base-v1-canary"
+    (sup / "pod-logs").mkdir(parents=True)
+    (sup / "state.json").write_text(json.dumps({"job_id": "job_canary"}))
+    (sup / "pod-logs/job_canary.log").write_text(
+        "step:1 - actor/distillation/loss:np.float64(0.2) - actor/grad_norm:np.float64(1.0) - response_length/mean:100\n"
+    )
+    result = promotion.canary_ready("q1p7b")
+    assert (result is not None) == (phase == "Succeeded")
