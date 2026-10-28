@@ -12,7 +12,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-10-28 20:04Z — Launch 4B' medium OPD and both 14B easy student sizes, borrowing false
+## 2026-10-28 20:04–20:29Z — Three full OPD v1 runs launched, borrowing false
 
 User's final scope: **three** new OPD v1 runs: 4B' medium -> 1.7B, 14B easy -> 1.7B, and 14B easy -> 4B.
 4B' hard RL keeps training; its existing after-completion OPD gate remains. All new jobs must stay **borrowing false,
@@ -26,11 +26,19 @@ priority high**, including all retries; no borrowing fallback for these runs. Re
   `RUN_TAG=pgk1-base-v1`, cap500, 2 H100s. Admitted immediately; pod running after image pull at20:07Z.
 - **14B easy -> 1.7B one-step canary:** `job_dbh5aid7pc1g07glc8k0`, 2 H100s.
 - **14B easy -> 4B one-step canary:** `job_dbh5aid7pc1g08b980bg`, 4 H100s.
-  Canary specs `q14be-s300-to-{q1p7b,q4b}-base`, `RUN_TAG=pgk1-base-v1-canary`. Both admitted, startup in progress.
+  Canary specs `q14be-s300-to-{q1p7b,q4b}-base`, `RUN_TAG=pgk1-base-v1-canary`. Both completed successfully.
+  1.7B: loss0.183170, grad_norm3.88616, mean response637.81 tokens; 4B: loss0.124488, grad_norm2.04248,
+  mean response838.66 tokens. All checkpoint and HF objects verified; both worker pods Succeeded / RUN_DONE rc=0.
+- **14B easy -> 1.7B production:** `job_dbh5ked7pc1g08b980cg`, submitted20:25Z, 2 H100s.
+- **14B easy -> 4B production:** `job_dbh5m9pju7t008am9qdg`, submitted20:29Z, 4 H100s.
+  Both use their respective `q14be-s300-to-<student>-base` spec with `RUN_TAG=pgk1-base-v1`, cap500.
+  At20:29Z all three full jobs are IN_PROGRESS with Running pods. Verified live job configs: pinned teacher paths,
+  correct base student, v1 lr/warmup, ES10/min_delta0.005, borrowing=false, priority=high. 8 H100s total.
 - Persistent tmux `q3-opd-14b-easy-promotion` runs `scale_train/run_qwen3_14b_easy_opd_after_canary.py`.
   Per student, it verifies one-step completion, all checkpoint/HF object sizes, finite loss, nonzero gradients/tokens,
   and successful worker exit, then starts the full cap500 run with `RUN_TAG=pgk1-base-v1` and the same pinned teacher.
-  State/log: `.scale_train_supervisors/q3-opd-14b-easy-promotion/{state.json,watcher.log}`. Never switches borrowing on.
+  State/log: `.scale_train_supervisors/q3-opd-14b-easy-promotion/{state.json,watcher.log}`. Both students are now
+  registered as supervised; the promotion watcher completed. Never switches borrowing on.
 - Full recipe unchanged: fresh base student, lr2e-6 / warmup20 / constant, batch128 x1, validation/save10,
   rolling5, ES patience10 / min_delta0.005, seed42, EKS / egp / train.enterprise_rlvr.
 - Marked the generic 4B' medium follow-up superseded by the explicit step870 run, with a STOP guard on the old
