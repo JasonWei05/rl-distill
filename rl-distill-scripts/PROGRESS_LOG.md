@@ -12,6 +12,32 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-10-28 20:04Z — Launch 4B' medium OPD and both 14B easy student sizes, borrowing false
+
+User's final scope: **three** new OPD v1 runs: 4B' medium -> 1.7B, 14B easy -> 1.7B, and 14B easy -> 4B.
+4B' hard RL keeps training; its existing after-completion OPD gate remains. All new jobs must stay **borrowing false,
+priority high**, including all retries; no borrowing fallback for these runs. Removed the old medium/hard 4B' fallback entries.
+
+- Teachers pinned to verified permanent HF exports: 4B' medium @870 (62.0208 mean@16), 14B easy @300 (93.625).
+- Added 14B teacher tags `q14b{e,m,h}` for both base student sizes. Teacher TP2, utilization0.32,
+  student actor offload and teacher/rollout sleep; existing 30B TP2 memory layout adapted to the smaller dense teacher.
+  Runtime code pinned `a4626fec`.
+- **4B' medium -> 1.7B production:** `job_dbh5aid7pc1g07glc8jg`, spec `q4bpm-s870-to-q1p7b-base`,
+  `RUN_TAG=pgk1-base-v1`, cap500, 2 H100s. Admitted immediately; pod running after image pull at20:07Z.
+- **14B easy -> 1.7B one-step canary:** `job_dbh5aid7pc1g07glc8k0`, 2 H100s.
+- **14B easy -> 4B one-step canary:** `job_dbh5aid7pc1g08b980bg`, 4 H100s.
+  Canary specs `q14be-s300-to-{q1p7b,q4b}-base`, `RUN_TAG=pgk1-base-v1-canary`. Both admitted, startup in progress.
+- Persistent tmux `q3-opd-14b-easy-promotion` runs `scale_train/run_qwen3_14b_easy_opd_after_canary.py`.
+  Per student, it verifies one-step completion, all checkpoint/HF object sizes, finite loss, nonzero gradients/tokens,
+  and successful worker exit, then starts the full cap500 run with `RUN_TAG=pgk1-base-v1` and the same pinned teacher.
+  State/log: `.scale_train_supervisors/q3-opd-14b-easy-promotion/{state.json,watcher.log}`. Never switches borrowing on.
+- Full recipe unchanged: fresh base student, lr2e-6 / warmup20 / constant, batch128 x1, validation/save10,
+  rolling5, ES patience10 / min_delta0.005, seed42, EKS / egp / train.enterprise_rlvr.
+- Marked the generic 4B' medium follow-up superseded by the explicit step870 run, with a STOP guard on the old
+  generic spec. Restarted the completion watcher with medium registered as supervised and hard still waiting.
+- Validation: 25 focused tests passed, shell syntax and three real ScaleTrain launcher dry-runs passed;
+  both source HF exports verified by HEAD/size. ScaleTrain confirms borrowing=false / priority=high on all three allocations.
+
 ## 2026-10-28 04:19Z — Automatic 4B'-RL -> 1.7B-base OPD v1 follow-up armed
 
 User authorized all three 4B' teachers to be distilled after RL reaches max steps or early stopping.

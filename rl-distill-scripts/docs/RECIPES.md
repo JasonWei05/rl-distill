@@ -474,11 +474,13 @@ checkpoint after a v2 run finishes.
 | `q4b{e,m,h,vh}` | 4B RL `best_hf` / `-s<STEP>` | 1 | 0.20 | 8 GiB bf16 weights |
 | `q4bp{e,m,h}` | 4B' RL `p4b1000-es10/best_hf` / `-s<STEP>` | 1 | 0.20 | 4B initialized from pre-distillation step1000, then RL; base students only |
 | `q8b{e,m,h}` | 8B RL `best_hf` / `-s<STEP>` | 1 | 0.32 | 16.4 GiB weights + ~9 GiB KV; `-base` students only |
+| `q14b{e,m,h}` | 14B RL `es10/best_hf` / `-s<STEP>` | 2 | 0.32 | Both 1.7B and 4B base students; actor offload enabled |
 | `q30b{m,h,vh}` | 30B-A3B RL `best_hf` / `-s<STEP>` | **2** | 0.45 | about 30.5 GiB/GPU weights; forces actor `OFFLOAD=True` |
 | `qb1p7b{e,m,h}` / `qb4b{e,m,h}` | **untrained** base, pinned Hub revision (`ea980cb0` / `906bfd4b`) | 1 | 0.15 / 0.20 | no `-s<STEP>`; the band letter picks the prompts. Used for the abandoned on-policy pre-distillation |
 
 The intermediate-checkpoint teacher path is `qwen3-<size>-base-rl-full-checkpoints/qwen30b-<band>-es5/global_step_<STEP>/actor/huggingface`.
 For 4B' tags (`q4bp*`), the size is `4b` and the run tag is `p4b1000-es10` instead of `es5`.
+For 14B tags (`q14b*`), the size is `14b` and the run tag is `es10`.
 The completion watcher `scale_train/run_qwen3_4bp_opd_followup.py` starts one 1.7B-base student per finished
 4B'-RL band: cap500, v1 lr2e-6 / 20 warmup, early stopping patience10 / min_delta0.005, val/save every10.
 
