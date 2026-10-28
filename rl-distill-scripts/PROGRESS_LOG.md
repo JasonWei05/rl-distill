@@ -12,6 +12,30 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-10-28 04:19Z — Automatic 4B'-RL -> 1.7B-base OPD v1 follow-up armed
+
+User authorized all three 4B' teachers to be distilled after RL reaches max steps or early stopping.
+Started tmux `q3-opd-4bp-followup`, running `scale_train/run_qwen3_4bp_opd_followup.py` every 60 seconds.
+State/log: `.scale_train_supervisors/q3-opd-4bp-followup/{state.json,watcher.log}`; code pinned `bdc90176`.
+All easy/medium/hard entries are `waiting_for_teacher`; no student GPU job submitted yet.
+
+- Each band launches independently after its `qwen30b-<band>-p4b1000-es10/run_complete.json` validates
+  against the model, seed, W&B ID, world size 4 and complete terminal checkpoint (step <=1000), and the
+  artifact `best_hf` passes object-size verification with matching final/best-step metadata.
+- Teachers are the selected 4B'-RL best exports, not the original 4B RL. Added distinct launcher tags
+  `q4bpe`, `q4bpm`, `q4bph` (also support explicit `-s<STEP>` checkpoints).
+- Students: fresh Qwen3-1.7B-Base @ea980cb0, matching teacher band, seed42. Specs
+  `q4bp{e,m,h}-to-q1p7b-base`, `RUN_TAG=pgk1-base-v1`; separate S3/W&B namespaces.
+- Recipe: PG-k1 v1, lr2e-6 / 20 warmup / constant, batch128 x1, cap500, validation and permanent
+  checkpoints every10, rolling every5; early stopping patience10 / min_delta0.005.
+- EKS, team egp, product train.enterprise_rlvr, high priority, 2 H100s per student, borrowing false.
+  Registered all three in the borrowing fallback watcher (same pinned code/config; >60 minutes queued
+  switches to true) and restarted that watcher. It now requires `Result: True` before replacement.
+- Persistent launch-intent state, an exclusive watcher lock, existing-supervisor detection and STOP guards
+  prevent duplicate submissions or resuming explicitly stopped students.
+- Validation: 13 focused CPU tests passed (teacher paths, v1 config, completion gating, duplicate/STOP
+  handling, verified-cancel fallback), shell syntax checks, real ScaleTrain launcher dry-run passed.
+
 ## 2026-10-27 19:15Z — Full run inventory and final Gemma pre-distillation eval report
 
 Read ScaleTrain's complete 2604-job inventory, current EKS pods, live supervisor logs and W&B per-metric histories.

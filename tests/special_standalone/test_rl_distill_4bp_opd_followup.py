@@ -109,3 +109,35 @@ def test_uncertain_submission_and_stop_are_not_retried(tmp_path, monkeypatch):
     stop.touch()
     followup.process_band("easy", state, tmp_path / "state.json")
     assert state["bands"]["easy"]["status"] == "launching"
+
+
+@pytest.mark.parametrize("cancel_ok", [False, True])
+def test_borrowing_fallback_requires_verified_cancellation(tmp_path, cancel_ok):
+    scripts = tmp_path / "rl-distill-scripts/scale_train"
+    scripts.mkdir(parents=True)
+    shutil.copy(SCRIPTS / "borrowing_fallback_watcher.sh", scripts)
+    (scripts / "start_qwen3_onpolicy_distill_supervisor.sh").write_text(
+        "#!/bin/bash\ntouch restarted\n"
+    )
+    sup = tmp_path / ".scale_train_supervisors/q3-opd-q4bpe-to-q1p7b-base-pgk1-base-v1"
+    sup.mkdir(parents=True)
+    (sup / "supervisor.out").write_text(
+        "2026-01-01T00:00:00+00:00 job_id=job_test123 submitted\n"
+        "2026-01-01T00:00:01+00:00 job_id=job_test123 status=QUEUED\n"
+    )
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    for name, body in {
+        "tmux": "exit 0",
+        "scale-train": f"echo 'Result: {cancel_ok}'",
+    }.items():
+        p = bins / name
+        p.write_text(f"#!/bin/bash\n{body}\n")
+        p.chmod(0o755)
+    subprocess.run(
+        ["bash", str(scripts / "borrowing_fallback_watcher.sh")], check=True, capture_output=True,
+        env={**os.environ, "PATH": f"{bins}:{os.environ['PATH']}", "ONCE": "1"},
+    )
+    assert (tmp_path / "restarted").exists() == cancel_ok
+    assert (sup / "BORROW_SWITCHED").exists() == cancel_ok
+    assert (sup / "STOP").exists()
