@@ -49,6 +49,34 @@ def test_launcher_selects_prime_teacher_and_fresh_student(tmp_path, band, tag, s
     assert "--allow-borrowing" not in lines
 
 
+@pytest.mark.parametrize("band,tag", [("easy", "q14be"), ("medium", "q14bm"), ("hard", "q14bh")])
+@pytest.mark.parametrize("student,model,gpus", [("q1p7b", "Qwen/Qwen3-1.7B-Base", "2"), ("q4b", "Qwen/Qwen3-4B-Base", "4")])
+def test_14b_teacher_supports_both_base_students(tmp_path, band, tag, student, model, gpus):
+    shutil.copy(SCRIPTS / "launch_qwen3_onpolicy_distill.sh", tmp_path)
+    (tmp_path / "launch_st_with_code.sh").write_text("#!/bin/bash\nprintf '%s\\n' \"$@\"\n")
+    env = followup.launch_environment(band, "12345678")
+    env["SPEC"] = f"{tag}-s300-to-{student}-base"
+    result = subprocess.run(
+        ["bash", str(tmp_path / "launch_qwen3_onpolicy_distill.sh")],
+        env={**os.environ, **env}, capture_output=True, text=True, check=True,
+    )
+    lines = result.stdout.splitlines()
+    config = dict(x.split("=", 1) for x in lines[lines.index("--env-vars") + 1].split(","))
+    assert config["ONPOLICY_DISTILL_TEACHER_S3_URI"] == (
+        f"{followup.BASE}/qwen3-14b-base-rl-full-checkpoints/qwen30b-{band}-es10/global_step_300/actor/huggingface"
+    )
+    assert config["GEMMA4_MODEL"] == model
+    assert "GEMMA4_INIT_MODEL_S3_URI" not in config
+    assert config["DIFFICULTY_DATASET"] == band
+    assert config["ONPOLICY_DISTILL_TEACHER_TP"] == "2"
+    assert config["ONPOLICY_DISTILL_TEACHER_GPU_MEM_UTIL"] == "0.32"
+    assert config["OFFLOAD"] == "True"
+    assert config["ACTOR_LR"] == "2e-6"
+    assert config["ACTOR_LR_WARMUP_STEPS"] == "20"
+    assert lines[lines.index("--gpus-per-instance") + 1] == gpus
+    assert "--allow-borrowing" not in lines
+
+
 @pytest.mark.parametrize("stop_reason,final_step", [("early_stopping", 930), ("max_steps", 1000)])
 def test_ready_requires_matching_verified_receipts(monkeypatch, stop_reason, final_step):
     receipt = {"checkpoint_step": final_step, "hf_repo": "example"}
