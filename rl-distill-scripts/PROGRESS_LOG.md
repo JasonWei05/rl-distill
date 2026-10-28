@@ -29,8 +29,19 @@ distillations with borrowing matching the teacher allocation. Both newly selecte
 - Supersede the generic 4B' hard completion follow-up with the explicit @750 run and guard the generic spec
   against duplicates. Remove the remaining active 4B' easy OPD borrowing-fallback registration; all active
   OPD runs now stay borrowing false on retries. Other watcher entries are preserved.
-- Local execution audit and verified cancellations: `.scale_train_supervisors/q3-opd-teacher-cutover-20261028/`.
-  Production submission IDs and final live verification will be recorded below after launch.
+- ScaleTrain returned `Result: True` for all three cancellations at22:57Z and reports all three CANCELED.
+  Medium and 4B' hard pods disappeared; easy's worker exited successfully and is awaiting Kubernetes deletion.
+- Production jobs submitted22:58Z:
+  - 14B medium @460 -> 1.7B: **`job_dbh7rsl7pc1g08b980hg`**.
+  - 14B medium @460 -> 4B: **`job_dbh7rshju7t008am9qr0`**.
+  - 4B' hard @750 -> 1.7B: **`job_dbh7rshju7t007lude00`**.
+  All three are IN_PROGRESS with Running pods and CODE_BOOTSTRAPPED. Live job configs verified the exact
+  teacher paths, fresh students, runtime commit, cap500, optimizer/early-stopping settings, high priority and
+  borrowing false. The existing 14B easy / 4B' easy / 4B' medium distillations continue without restart.
+- The 4B' completion watcher is retired with every band marked supervised; the hard entry records its explicit
+  step750 job, so no generic hard OPD launches later. Only 14B hard RL remains active in this experiment set.
+- Local execution audit, verified cancellations and sanitized live configs:
+  `.scale_train_supervisors/q3-opd-teacher-cutover-20261028/`.
 
 ## 2026-10-28 20:04–20:29Z — Three full OPD v1 runs launched, borrowing false
 
