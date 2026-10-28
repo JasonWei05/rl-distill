@@ -13,7 +13,6 @@ RETRY="MAX_RELAUNCHES=200 FAILURE_BACKOFF_SECONDS=3600 MAX_FAILURE_BACKOFF_SECON
 S=rl-distill-scripts/scale_train
 # name | supervisor state dir (borrowing false) | restart command (borrowing true)
 JOBS=(
-  "q3-opd-q4bpe-to-q1p7b-base|${SUP_ROOT}/q3-opd-q4bpe-to-q1p7b-base-pgk1-base-v1|CODE_REF=bdc90176 SPEC=q4bpe-to-q1p7b-base RUN_TAG=pgk1-base-v1 TOTAL_TRAINING_STEPS=500 TEST_FREQ=10 SAVE_FREQ=10 EARLY_STOPPING_PATIENCE=10 EARLY_STOPPING_MIN_DELTA=0.005 OPD_LR=2e-6 OPD_LR_WARMUP_STEPS=20 ${RETRY} bash ${S}/start_qwen3_onpolicy_distill_supervisor.sh"
   "q3-opd-q4bm-s510-to-q1p7b-base|${SUP_ROOT}/q3-opd-q4bm-s510-to-q1p7b-base-pgk1-base-v1-to560|CODE_REF=c2241151 SPEC=q4bm-s510-to-q1p7b-base RUN_TAG=pgk1-base-v1 TOTAL_TRAINING_STEPS=560 TEST_FREQ=10 SAVE_FREQ=10 EARLY_STOPPING_PATIENCE=10 EARLY_STOPPING_MIN_DELTA=0.005 EARLY_STOPPING_RESET_PATIENCE_AT_STEP=360 OPD_LR=2e-6 OPD_LR_WARMUP_STEPS=20 ${RETRY} bash ${S}/start_qwen3_onpolicy_distill_supervisor.sh"
   "q3-30bvh-dist-4b|${SUP_ROOT}/q3-30bvh-dist-4b-20261013-r2|TEACHER_SPEC=q30bvh-very_hard GPUS=8 EXTRA_ENV_VARS=TRACE_TP=1,MAX_NUM_SEQS=48,GPU_MEMORY_UTILIZATION=0.92,TRACE_PIN_ENGINE_IDENTITY=1,TRACE_VALIDATION_WORKERS=16 ${RETRY} bash ${S}/start_qwen3_30bm_to_4b_distill_supervisor.sh"
   "q3-30bvh-dist-1p7b|${SUP_ROOT}/q3-30bvh-dist-1p7b-20261013|TEACHER_SPEC=q30bvh-very_hard STUDENT=q1p7b GPUS=2 ${RETRY} bash ${S}/start_qwen3_30bm_to_4b_distill_supervisor.sh"

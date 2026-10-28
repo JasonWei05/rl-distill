@@ -12,6 +12,26 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-10-28 22:58Z — Cut over remaining selected RL teachers to OPD v1
+
+User requested stopping all remaining selected RL teachers except **14B hard**, and starting their missing
+distillations with borrowing matching the teacher allocation. Both newly selected teachers use borrowing false.
+
+- Stop 14B easy (`job_dbfreflegg5g07kc3o00`), 14B medium (`job_dbfreflegg5g08bj7ckg`), and 4B' hard
+  (`job_dbfnko0cdkag08afngt0`). STOP guards and exact supervisor/janitor shutdown prevent relaunch.
+  Preserve **14B hard** (`job_dbgiu944553g0894fnvg`) and all four existing OPD jobs.
+- Selected verified permanent HF exports: 14B medium **@460, 77.1458%**; 4B' hard **@750, 31.3333%**.
+  New specs: `q14bm-s460-to-q1p7b-base` (2 H100s), `q14bm-s460-to-q4b-base` (4),
+  `q4bph-s750-to-q1p7b-base` (2). All high priority, borrowing false, no borrowing fallback.
+- Same previously canary-validated 14B/student layouts and OPD v1 runtime `a4626fec`; fresh base students,
+  `RUN_TAG=pgk1-base-v1`, cap500, lr2e-6/warmup20/constant, batch128 x1, validation/save10, rolling5,
+  early stopping patience10/min_delta0.005. All three real launcher dry-runs passed.
+- Supersede the generic 4B' hard completion follow-up with the explicit @750 run and guard the generic spec
+  against duplicates. Remove the remaining active 4B' easy OPD borrowing-fallback registration; all active
+  OPD runs now stay borrowing false on retries. Other watcher entries are preserved.
+- Local execution audit and verified cancellations: `.scale_train_supervisors/q3-opd-teacher-cutover-20261028/`.
+  Production submission IDs and final live verification will be recorded below after launch.
+
 ## 2026-10-28 20:04–20:29Z — Three full OPD v1 runs launched, borrowing false
 
 User's final scope: **three** new OPD v1 runs: 4B' medium -> 1.7B, 14B easy -> 1.7B, and 14B easy -> 4B.
