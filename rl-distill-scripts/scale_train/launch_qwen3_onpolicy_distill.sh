@@ -3,6 +3,7 @@
 #   SPEC=<teacher><band>-to-<student>: q4bm|q4bh|q4bvh|q30bm|q30bh|q30bvh - to - q1p7b|q4b (q4b* teachers only -> q1p7b)
 #   q8be|q8bm|q8bh (Qwen3-8B RL teachers) exist only for base students: SPEC=q8b<band>-s<STEP>-to-<q1p7b|q4b>-base
 #   q1p7be|q1p7bm|q1p7bh = Qwen3-1.7B RL teachers (same-size control: SPEC=q1p7b<band>-s<STEP>-to-q1p7b-base)
+#   q4bp<e|m|h> = 4B' RL teachers initialized from pre-distillation step 1000 (p4b1000-es10); base students only.
 #   qb1p7b<e|m|h> / qb4b<e|m|h> = the UNTRAINED base model as teacher (pinned Hub revision; base->base pre-distillation on that
 #   band's prompts), e.g. SPEC=qb1p7bm-to-q4b-base, SPEC=qb4bh-to-q1p7b-base
 #   student = that off-policy distillation's global_step_1000 HF export; teacher = the teacher's RL best_hf; band = its band
@@ -30,6 +31,7 @@ TEACHER_STEP=""
 if [[ "${TEACHER_TAG}" == *-s[0-9]* ]]; then TEACHER_STEP="${TEACHER_TAG##*-s}"; TEACHER_TAG="${TEACHER_TAG%-s*}"; fi
 case "${TEACHER_TAG}" in
   q4be) T_SIZE=4b; BAND=easy ;; q4bm) T_SIZE=4b; BAND=medium ;; q4bh) T_SIZE=4b; BAND=hard ;; q4bvh) T_SIZE=4b; BAND=very_hard ;;
+  q4bpe) T_SIZE=4bp; BAND=easy ;; q4bpm) T_SIZE=4bp; BAND=medium ;; q4bph) T_SIZE=4bp; BAND=hard ;;
   q8be) T_SIZE=8b; BAND=easy ;; q8bm) T_SIZE=8b; BAND=medium ;; q8bh) T_SIZE=8b; BAND=hard ;;
   q1p7be) T_SIZE=1p7b; BAND=easy ;; q1p7bm) T_SIZE=1p7b; BAND=medium ;; q1p7bh) T_SIZE=1p7b; BAND=hard ;;
   qb1p7be|qb1p7bm|qb1p7bh) T_SIZE=base1p7b ;; qb4be|qb4bm|qb4bh) T_SIZE=base4b ;;
@@ -52,9 +54,10 @@ elif [ "${T_SIZE}" = 1p7b ]; then
   TEACHER_S3="${B}/qwen3-1.7b-base-rl/qwen3-1.7b-${BAND}-es5/best_hf"; DIST=""
   [ -z "${TEACHER_STEP}" ] || TEACHER_S3="${B}/qwen3-1.7b-base-rl-full-checkpoints/qwen30b-${BAND}-es5/global_step_${TEACHER_STEP}/actor/huggingface"
   TEACHER_UTIL=0.15; TEACHER_TP=1
-elif [ "${T_SIZE}" = 4b ]; then
-  TEACHER_S3="${B}/qwen3-4b-base-rl/qwen3-4b-${BAND}-es5/best_hf"; DIST="${B}/qwen3-4b-rl-distill-ckpts-v1"
-  [ -z "${TEACHER_STEP}" ] || TEACHER_S3="${B}/qwen3-4b-base-rl-full-checkpoints/qwen30b-${BAND}-es5/global_step_${TEACHER_STEP}/actor/huggingface"
+elif [ "${T_SIZE}" = 4b ] || [ "${T_SIZE}" = 4bp ]; then
+  TEACHER_RUN_TAG=es5; [ "${T_SIZE}" = 4bp ] && TEACHER_RUN_TAG=p4b1000-es10
+  TEACHER_S3="${B}/qwen3-4b-base-rl/qwen3-4b-${BAND}-${TEACHER_RUN_TAG}/best_hf"; DIST="${B}/qwen3-4b-rl-distill-ckpts-v1"
+  [ -z "${TEACHER_STEP}" ] || TEACHER_S3="${B}/qwen3-4b-base-rl-full-checkpoints/qwen30b-${BAND}-${TEACHER_RUN_TAG}/global_step_${TEACHER_STEP}/actor/huggingface"
   TEACHER_UTIL=0.20; TEACHER_TP=1   # 8 GiB bf16 weights + KV
 elif [ "${T_SIZE}" = 8b ]; then
   TEACHER_S3="${B}/qwen3-8b-base-rl/qwen3-8b-${BAND}-es5/best_hf"; DIST=""
@@ -66,7 +69,7 @@ else
   TEACHER_UTIL=0.45; TEACHER_TP=2   # 61 GiB bf16 weights -> ~30.5 GiB per GPU at TP 2 + ~5 GiB KV
 fi
 STUDENT_INIT=distilled; [[ "${STUDENT}" == *-base ]] && { STUDENT_INIT=base; STUDENT="${STUDENT%-base}"; }
-case "${T_SIZE}" in 8b|1p7b|base*) [ "${STUDENT_INIT}" = base ] || { echo "FATAL: ${T_SIZE} teachers have no off-policy students; use a -base student" >&2; exit 2; } ;; esac
+case "${T_SIZE}" in 4bp|8b|1p7b|base*) [ "${STUDENT_INIT}" = base ] || { echo "FATAL: ${T_SIZE} teachers have no off-policy students; use a -base student" >&2; exit 2; } ;; esac
 case "${STUDENT}" in
   q1p7b) MODEL=Qwen/Qwen3-1.7B-Base; REVISION=ea980cb0a6c2ae4b936e82123acc929f1cec04c1; GPUS=2 ;;
   q4b) MODEL=Qwen/Qwen3-4B-Base; REVISION=906bfd4b4dc7f14ee4320094d8b41684abff8539; GPUS=4
