@@ -36,6 +36,9 @@ borrowing-policy instruction. Existing medium/hard student runs retain their bor
   Fixed the host supervisor to accept an unambiguous printed ID field when the title is unavailable and to
   persist `LAUNCH_UNCERTAIN` + STOP instead of resubmitting an unidentified successful launch. Added regression
   coverage; **51 focused tests passed**. Restore supervision by adopting the retained IDs, without new submission.
+- Final verification at03:30Z: exactly the retained pair is IN_PROGRESS with Running pods, CODE_BOOTSTRAPPED
+  and active adopted supervisors. All ten duplicate jobs are CANCELED and their pods are gone. The teacher RL
+  pod is also gone; no Qwen RL jobs remain active. Both new students are initializing, with no traceback seen.
 
 ## 2026-10-28 22:58Z — Cut over remaining selected RL teachers to OPD v1
 
