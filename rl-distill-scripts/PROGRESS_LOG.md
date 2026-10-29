@@ -12,6 +12,31 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-10-29 03:25Z — Stop 14B hard RL and distill checkpoint160 into both students
+
+User approved stopping the last RL run and starting 14B-hard OPD into fresh 1.7B and 4B base students.
+Use **borrowing true / high priority**, matching the teacher RL allocation per the user's most recent
+borrowing-policy instruction. Existing medium/hard student runs retain their borrowing-false settings.
+
+- Teacher RL `job_dbgiu944553g0894fnvg`: best **50.2292% mean@16 @160**; latest recorded validation
+  before cutover **48.4375% @220**, training around230. Selected fixed checkpoint160 HF export verified
+  by S3 HEAD/size, including its 29.54 GB weight file. No previous hard-teacher OPD jobs or output prefixes.
+- Added STOP guard, stopped exact RL supervisor/janitor sessions, and received ScaleTrain **Result: True**
+  for cancellation. Audit: `.scale_train_supervisors/q3-opd-14b-hard-cutover-20261029/`.
+- New specs: `q14bh-s160-to-q1p7b-base` (2 H100s) and `q14bh-s160-to-q4b-base` (4 H100s).
+  Both use `RUN_TAG=pgk1-base-v1`, runtime `a4626fec`, cap500, lr2e-6 / warmup20 / constant,
+  batch128 x1, validation/save10, rolling5, ES patience10/min_delta0.005. Reuse the validated 14B
+  teacher TP2/offloaded-student layouts. Both real launcher dry-runs passed.
+- Supervised retries retain borrowing true, priority high, code/recipe and checkpoint prefixes.
+  Retained production jobs: **`job_dbhbp47e9i0g088itvn0`** (1.7B) and **`job_dbhbp47e9i0g07i30qvg`** (4B).
+  Live configs verified exact teacher/student, cap, optimizer, early stopping, runtime commit and borrowing policy.
+- Submission incident: the supervisor did not extract an ID from successful CLI submissions, then retried,
+  producing six submissions per student. Stopped both supervisors and cancelled all ten extras with verified
+  `Result: True`, retaining the original pair. Inventory/cancellation IDs are in the local cutover audit directory.
+  Fixed the host supervisor to accept an unambiguous printed ID field when the title is unavailable and to
+  persist `LAUNCH_UNCERTAIN` + STOP instead of resubmitting an unidentified successful launch. Added regression
+  coverage; **51 focused tests passed**. Restore supervision by adopting the retained IDs, without new submission.
+
 ## 2026-10-28 22:58Z — Cut over remaining selected RL teachers to OPD v1
 
 User requested stopping all remaining selected RL teachers except **14B hard**, and starting their missing

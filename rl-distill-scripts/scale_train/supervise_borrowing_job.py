@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import IO
 
 JOB_ID_RE = re.compile(r"Created job:\s*(job_[a-z0-9]+)")
+JOB_ID_FIELD_RE = re.compile(r"^[\s│┃]*id:\s*(job_[a-z0-9]+)\s*[│┃]?\s*$", re.MULTILINE)
 IMAGE_RE = re.compile(r"^image:\s*(\S+)\s*$", re.MULTILINE)
 CANCEL_SUCCESS_RE = re.compile(r"Result:\s*True", re.IGNORECASE)
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -23,6 +24,10 @@ SCALE_TRAIN_STATUS_RE = re.compile(
     r"CANCELED|CANCELLED|PREEMPTED)\b",
     re.IGNORECASE,
 )
+
+
+class UncertainLaunchError(RuntimeError):
+    """A successful submission cannot be identified safely for supervision."""
 
 
 def _utc_now() -> str:
@@ -74,13 +79,15 @@ def _launch(command: list[str], launch_log: Path) -> tuple[str, str | None]:
         with launch_log.open("a", encoding="utf-8") as stream:
             stream.write(f"{_utc_now()} launcher_returncode={completed.returncode}\n")
         raise RuntimeError(f"launcher exited with code {completed.returncode}")
-    matches = JOB_ID_RE.findall(clean_output)
-    if not matches:
+    # Rich can clip the panel title in a narrow terminal. Its separate id row
+    # is also authoritative, but never adopt conflicting IDs from one launch.
+    matches = set(JOB_ID_RE.findall(clean_output)) | set(JOB_ID_FIELD_RE.findall(clean_output))
+    if len(matches) != 1:
         with launch_log.open("a", encoding="utf-8") as stream:
-            stream.write(f"{_utc_now()} launcher_returncode=0 job_id=missing\n")
-        raise RuntimeError("launcher succeeded but no ScaleTrain job ID was found")
+            stream.write(f"{_utc_now()} launcher_returncode=0 job_id=uncertain candidates={len(matches)}\n")
+        raise UncertainLaunchError("launcher succeeded without one unambiguous ScaleTrain job ID")
     images = IMAGE_RE.findall(clean_output)
-    job_id = matches[-1]
+    job_id = next(iter(matches))
     image_uri = images[-1] if images else None
     with launch_log.open("a", encoding="utf-8") as stream:
         stream.write(
@@ -689,6 +696,18 @@ def main() -> None:
                 launch_command = _with_image(command, image_uri)
                 job_id, launched_image = _launch(launch_command, args.launch_log)
                 image_uri = _resolved_image_uri(launch_command, launched_image)
+            except UncertainLaunchError as error:
+                # Retrying here can submit duplicate GPU jobs sharing the same
+                # checkpoint/W&B paths. Hold until a known job ID is adopted.
+                args.stop_file.parent.mkdir(parents=True, exist_ok=True)
+                args.stop_file.touch()
+                _write_state(args.state_file, {
+                    "name": args.name, "attempt": attempt, "status": "LAUNCH_UNCERTAIN",
+                    "updated_at": _utc_now(),
+                })
+                _log(args.monitor_log, f"name={args.name} launch_attempt={attempt} error={error}; "
+                     "supervisor stopped; identify and adopt the submitted job before restarting")
+                return
             except Exception as error:
                 _log(args.monitor_log, f"name={args.name} launch_attempt={attempt} error={error}")
                 time.sleep(args.retry_seconds)
