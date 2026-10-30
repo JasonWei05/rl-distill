@@ -38,6 +38,29 @@ The supervisor pins the current commit. The stages reuse completed S3 artifacts 
 State: `.scale_train_supervisors/q3-0p6bbase-dist-1p7b-20261030-g2-nocanary-r2/`.
 Tmux: `rl-q3-0p6bbase-dist-1p7b`.
 
+### Continuous collection restart (2026-10-30)
+
+At the user's request, canceled `job_dbi13hpir1lg08a79br0` after preserving 125 complete
+shards (32,000 responses) in S3. The replacement uses `TRACE_STREAMING=true` and
+`TRACE_PIN_ENGINE_IDENTITY=1` to reuse those shards with the same sampling contract.
+Each worker keeps 256 requests in flight across shard boundaries and replenishes
+them as responses finish. It writes ungraded responses atomically under
+`<split>/raw/shard-N/row-N.npz`, with background S3 mirroring and bounded buffering.
+Grading, rank validation and parquet conversion run in eight CPU processes only
+after both train and validation generation finish. Full bundle validation still
+gates training. Partial raw shards can resume response by response.
+
+The collector uses vLLM's flat logprob representation and skips decoding unused
+alternative-token strings. Response decoding and stop conditions remain intact.
+The per-question seeds, eight samples, 8,192 response cap, top-128 targets and tail
+bucket are unchanged; changing batch composition need not be bitwise reproducible.
+Actual runtime/source changes are recorded in `engine_changes.jsonl` while preserving
+the original artifact identity. No extra GPU allocation or canary is introduced.
+
+Use a new `SUP_TAG=-g2-streaming-r3` and append
+`TRACE_STREAMING=true,TRACE_PIN_ENGINE_IDENTITY=1,TRACE_FINALIZE_WORKERS=8` to the
+launch overrides above. The replacement ID and pinned commit are in `PROGRESS_LOG.md`.
+
 Under `s3://scale-ml/genai/rl-distill/`:
 
 - Traces: `qwen3-0p6b-base-traces-topk128-v1/q0p6b-base-all/`.

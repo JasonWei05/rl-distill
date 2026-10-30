@@ -182,6 +182,7 @@ def repository_state(repo_root: Path) -> tuple[str, bool]:
 
 def generator_source_hash() -> str:
     source_paths = [Path(__file__), Path(__file__).with_name("gemma4_distill_trace_schema.py")]
+    source_paths.append(Path(__file__).with_name("stream_gemma4_distill_traces.py"))
     payload = []
     for path in source_paths:
         payload.append({"name": path.name, "sha256": sha256_file(path)})
@@ -348,6 +349,7 @@ def build_trace_record(
     strict_grade: float,
     strict_prediction: str,
     generation_timestamp: str,
+    precomputed_topk: tuple[Any, Any, Any] | None = None,
 ) -> dict[str, Any]:
     if len(output.outputs) != 1:
         raise ValueError(f"expected one vLLM completion, got {len(output.outputs)}")
@@ -355,19 +357,21 @@ def build_trace_record(
         raise ValueError("vLLM conditioned on prompt_token_ids different from the captured request")
     completion = output.outputs[0]
     response_ids = [int(token_id) for token_id in completion.token_ids]
-    if completion.logprobs is None or len(completion.logprobs) != len(response_ids):
-        raise ValueError("vLLM did not return one logprob mapping per generated response token")
-
     topk_ids: list[list[int]] = []
     topk_logprobs: list[list[float]] = []
     sampled_logprobs: list[float] = []
-    for position_logprobs, sampled_token_id in zip(completion.logprobs, response_ids, strict=True):
-        if position_logprobs is None:
-            raise ValueError("vLLM returned null logprobs for a response position")
-        ranked_ids, ranked_logprobs, sampled_logprob = extract_ranked_topk(position_logprobs, sampled_token_id)
-        topk_ids.append(ranked_ids)
-        topk_logprobs.append(ranked_logprobs)
-        sampled_logprobs.append(sampled_logprob)
+    if precomputed_topk is None:
+        if completion.logprobs is None or len(completion.logprobs) != len(response_ids):
+            raise ValueError("vLLM did not return one logprob mapping per generated response token")
+        for position_logprobs, sampled_token_id in zip(completion.logprobs, response_ids, strict=True):
+            if position_logprobs is None:
+                raise ValueError("vLLM returned null logprobs for a response position")
+            ranked_ids, ranked_logprobs, sampled_logprob = extract_ranked_topk(position_logprobs, sampled_token_id)
+            topk_ids.append(ranked_ids)
+            topk_logprobs.append(ranked_logprobs)
+            sampled_logprobs.append(sampled_logprob)
+    else:
+        topk_ids, topk_logprobs, sampled_logprobs = precomputed_topk
 
     semantic = run_config["semantic_config"]
     sampling = semantic["sampling"]
@@ -902,12 +906,23 @@ def run_generation(args: argparse.Namespace) -> None:
         teacher_identity=teacher_identity,
     )
     run_config["runtime"] = {"llm_kwargs": llm_kwargs, "creator_worker_id": args.worker_id}
+    if args.streaming:
+        run_config["runtime"]["streaming"] = {
+            "grading": "after_all_generation", "flat_logprobs": True,
+            "decode_alternative_tokens": False, "raw_write_workers": args.raw_write_workers,
+            "raw_write_backlog": args.raw_write_backlog,
+        }
     if args.pin_engine_identity:
         run_config = _pin_engine_identity(run_config, Path(args.pin_engine_identity), output_dir, args.worker_id, mirror)
     ensure_run_config(output_dir, run_config)
     if mirror is not None:
         mirror.upload_file(output_dir / "run_config.json", root=output_dir)
     print(json.dumps(run_config, indent=2, sort_keys=True), flush=True)
+    if args.streaming:
+        from stream_gemma4_distill_traces import run_streaming_generation
+
+        run_streaming_generation(args, llm, SamplingParams, tokenizer, prompts, chat_template, run_config, mirror)
+        return
     grader = _load_grader()
 
     semantic = run_config["semantic_config"]
@@ -1057,6 +1072,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--s3-mirror-uri", default=None)
     # Path to a run_config.json whose engine/generator identity this worker records (see _pin_engine_identity).
     parser.add_argument("--pin-engine-identity", default=None)
+    parser.add_argument("--streaming", action="store_true", help="Continuously refill requests; grade only in finalization")
+    parser.add_argument("--raw-write-workers", type=int, default=4)
+    parser.add_argument("--raw-write-backlog", type=int, default=32)
     return parser.parse_args(argv)
 
 

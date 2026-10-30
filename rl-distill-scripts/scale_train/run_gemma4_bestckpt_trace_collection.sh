@@ -431,6 +431,10 @@ run_worker() {
     if [[ ${TRACE_PIN_ENGINE_IDENTITY:-0} == 1 ]]; then
       generator_args+=(--pin-engine-identity "${TRAIN_DIR}/run_config.json")
     fi
+    if [[ ${TRACE_STREAMING:-false} == true ]]; then
+      generator_args+=(--streaming --raw-write-workers "${TRACE_RAW_WRITE_WORKERS:-4}"
+        --raw-write-backlog "${TRACE_RAW_WRITE_BACKLOG:-32}")
+    fi
     echo "[supervisor] split=${split} worker=${worker_id}/${NUM_WORKERS} gpus=${gpu_slice} attempt=${attempt}" | tee -a "${log_path}"
     # Per-worker compile caches: 8 TP-1 workers compiling into one shared vLLM/inductor/Triton cache raced at startup
     # (2026-10-09: 4 of 8 workers exited 2 during engine init; their retries on the same GPUs then ran fine).
@@ -464,7 +468,7 @@ _progress_to_pod_log() {
   local worker=$1 last=-60 line
   { stdbuf -oL tr '\r' '\n' 2>/dev/null || tr '\r' '\n'; } | while IFS= read -r line; do
     case "${line}" in
-      *TRACE_SHARD_DONE*|*pin-engine*) echo "${line}" ;;
+      *TRACE_SHARD_DONE*|*TRACE_STREAM_*|*pin-engine*) echo "${line}" ;;
       ERROR:*|*Traceback*|*Error:*|*": error:"*|*"out of memory"*) echo "[worker ${worker}] ${line}" ;;   # include argparse failures
       *"est. speed"*) if (( SECONDS - last >= 60 )); then echo "[progress] worker=${worker} ${line##*|}"; last=${SECONDS}; fi ;;
     esac
@@ -489,6 +493,20 @@ run_split() {
 
 run_split train      "${TRAIN_SAMPLES_PER_QUESTION}"      "${TRAIN_PARQUET}"      "${TRAIN_DIR}"      train
 run_split validation "${VALIDATION_SAMPLES_PER_QUESTION}" "${VALIDATION_PARQUET}" "${VALIDATION_DIR}" validation
+
+# Grading, rank/schema validation and parquet conversion start only after BOTH
+# splits have finished generation and their ungraded responses are durable.
+if [[ ${TRACE_STREAMING:-false} == true ]]; then
+  for split in train validation; do
+    finalize_args=(--root "${OUTPUT_ROOT}/${split}" --tokenizer-model "${MODEL_DIR}"
+      --workers "${TRACE_FINALIZE_WORKERS:-8}")
+    if [[ ${TRACE_S3_MIRROR_ENABLE,,} == true ]]; then
+      finalize_args+=(--s3-mirror-uri "${TRACE_OUTPUT_S3_URI}/${split}")
+    fi
+    "${VENV}/bin/python" rl-distill-scripts/data/stream_gemma4_distill_traces.py "${finalize_args[@]}" \
+      2>&1 | tee "${OUTPUT_ROOT}/logs/finalize-${split}.log"
+  done
+fi
 
 "${VENV}/bin/python" rl-distill-scripts/data/validate_gemma4_distill_traces.py \
   --workers "${TRACE_VALIDATION_WORKERS:-16}" \
