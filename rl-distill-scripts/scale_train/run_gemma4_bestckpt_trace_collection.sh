@@ -72,6 +72,7 @@ case "${TRACE_SPEC}" in
   # Untrained Gemma 4 12B PT base as teacher on the union of the easy + medium + hard 26B-PT bands (BAND=all: 9000 train q x 8 samples,
   # 900 val q x 1), student = the E4B base (E4B' pre-training ablation of the medium E4B/12B case, PROGRESS_LOG 2026-10-27).
   12b-base-all) RUN_KEY=12b-base; BAND=all; BEST_STEP=0; DIRECTION=12b_base_all_to_e4b; TEACHER_HF_REPO=google/gemma-4-12B; TEACHER_HF_REVISION=023679ed352de9bb66cc873c9009ce3482585c08; TEACHER_HF_ROOT=1 ;;
+  q0p6b-base-all) RUN_KEY=qwen3-0.6b-base; BAND=all; BEST_STEP=0; DIRECTION=q0p6b_base_all_to_1p7b; TEACHER_HF_REPO=Qwen/Qwen3-0.6B-Base; TEACHER_HF_REVISION=da87bfb608c14b7cf20ba1ce41287e8de496c0cd; TEACHER_HF_ROOT=1 ;;
   q1p7b-base-all) RUN_KEY=qwen3-1.7b-base; BAND=all; BEST_STEP=0; DIRECTION=q1p7b_base_all_to_4b; TEACHER_HF_REPO=Qwen/Qwen3-1.7B-Base; TEACHER_HF_REVISION=ea980cb0a6c2ae4b936e82123acc929f1cec04c1; TEACHER_HF_ROOT=1 ;;
   q4b-base-all)   RUN_KEY=qwen3-4b-base;   BAND=all; BEST_STEP=0; DIRECTION=q4b_base_all_to_1p7b; TEACHER_HF_REPO=Qwen/Qwen3-4B-Base;   TEACHER_HF_REVISION=906bfd4b4dc7f14ee4320094d8b41684abff8539; TEACHER_HF_ROOT=1 ;;
   # Qwen3-30B-A3B-Base medium RL (es5 run: early stop @420, best val mean@16 0.7575 @ step 320) as the teacher for a Qwen3-4B-Base
@@ -275,6 +276,7 @@ MAX_WORKER_ATTEMPTS="${MAX_WORKER_ATTEMPTS:-5}"
 case "${TRACE_SPEC}" in
   e4b-base-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/gemma4_e4b_base_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/gemma4-e4b-base-traces-topk128-v1}" ;;
   12b-base-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/gemma4_12b_base_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/gemma4-12b-base-traces-topk128-v1}" ;;
+  q0p6b-base-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_0p6b_base_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-0p6b-base-traces-topk128-v1}" ;;
   q4b-base-*|q1p7b-base-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_4b_base_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-4b-base-traces-topk128-v1}" ;;
   q30bm-*|q30bh-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_30b_rl_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-30b-rl-traces-topk128-v1}" ;;
   q4bm-*|q4bh-*)   TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_4b_rl_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-4b-rl-traces-topk128-v1}" ;;

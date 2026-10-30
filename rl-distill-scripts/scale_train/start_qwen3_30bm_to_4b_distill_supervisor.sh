@@ -18,8 +18,11 @@ case "${TEACHER_SPEC}" in
   q4bvh-very_hard)  name=q3-4bvh-dist-${stag};  FAMILY=qwen3-4b-rl ;;    # 4B very_hard RL teacher (step 620), use STUDENT=q1p7b
   q1p7b-base-all) name=q3-1p7bbase-dist-${stag}; FAMILY=qwen3-4b-base ;;   # untrained 1.7B base teacher, all bands -> use STUDENT=q4b (4B')
   q4b-base-all)   name=q3-4bbase-dist-${stag};   FAMILY=qwen3-4b-base ;;   # untrained 4B base teacher, all bands -> use STUDENT=q1p7b (1.7B')
-  *) echo "FATAL: TEACHER_SPEC must be q30bm-medium|q30bh-hard|q4bm-medium|q4bh-hard|q30bvh-very_hard|q4bvh-very_hard|q1p7b-base-all|q4b-base-all" >&2; exit 2 ;;
+  q0p6b-base-all) name=q3-0p6bbase-dist-${stag}; FAMILY=qwen3-0p6b-base ;;
+  *) echo "FATAL: unsupported TEACHER_SPEC=${TEACHER_SPEC}" >&2; exit 2 ;;
 esac
+# Pin this run's code across retries, including after unrelated commits on the shared checkout.
+CODE_REF="$(git rev-parse "${CODE_REF:-HEAD}")"
 EVAL_S3=s3://scale-ml/genai/rl-distill/${FAMILY}-distill-evals-v1/${TEACHER_SPEC}-to-${STUDENT}-bs128-s1000-lr2e-6
 # ScaleTrain can report a preempted borrowing pod as COMPLETED: done = all four eval summaries on S3, otherwise relaunch.
 MARKERS=""
@@ -27,10 +30,13 @@ case "${TEACHER_SPEC}" in
   *-all) for s in 0 250 500 750 1000; do for b in easy medium hard; do MARKERS+=" --completion-marker-s3-uri ${EVAL_S3}/step_${s}/${b}/summary.json"; done; done ;;
   *) for s in 250 500 750 1000; do MARKERS+=" --completion-marker-s3-uri ${EVAL_S3}/step_${s}/summary.json"; done ;;
 esac
+if [[ ${TEACHER_SPEC} == q0p6b-base-all ]]; then
+  for b in easy medium hard; do MARKERS+=" --completion-marker-s3-uri ${EVAL_S3}/teacher/${b}/summary.json"; done
+fi
 sup=".scale_train_supervisors/${name}-$(date -u +%Y%m%d)${SUP_TAG:-}"; mkdir -p "${sup}/pod-logs"; rm -f "${sup}/STOP"
 tmux kill-session -t "=rl-${name}" 2>/dev/null || true
 tmux new-session -d -s "rl-${name}" "env -u AWS_PROFILE python3 rl-distill-scripts/scale_train/supervise_borrowing_job.py --name ${name} \
   --relaunch-on-cancel --relaunch-on-failure --max-relaunches ${MAX_RELAUNCHES:-40} --quick-cancel-seconds 300 --max-quick-cancels 3 --failure-backoff-seconds ${FAILURE_BACKOFF_SECONDS:-900} --max-failure-backoff-seconds ${MAX_FAILURE_BACKOFF_SECONDS:-0} \
   --launch-log ${sup}/launch.log --monitor-log ${sup}/monitor.log --state-file ${sup}/state.json --stop-file ${sup}/STOP --pod-log-dir ${sup}/pod-logs${MARKERS}${INITIAL_JOB_ID:+ --initial-job-id ${INITIAL_JOB_ID}} \
-  -- env JOB_NAME=${name} TEACHER_SPEC=${TEACHER_SPEC} STUDENT=${STUDENT} GPUS=${GPUS:-4} ALLOW_BORROWING=${ALLOW_BORROWING:-true} EXTRA_ENV_VARS=${EXTRA_ENV_VARS:-} bash rl-distill-scripts/scale_train/launch_qwen3_30bm_to_4b_distill_st.sh --image ${IMG} 2>&1 | tee -a ${sup}/supervisor.out"
+  -- env CODE_REF=${CODE_REF} JOB_NAME=${name} TEACHER_SPEC=${TEACHER_SPEC} STUDENT=${STUDENT} GPUS=${GPUS:-4} ALLOW_BORROWING=${ALLOW_BORROWING:-true} EXTRA_ENV_VARS=${EXTRA_ENV_VARS:-} bash rl-distill-scripts/scale_train/launch_qwen3_30bm_to_4b_distill_st.sh --image ${IMG} 2>&1 | tee -a ${sup}/supervisor.out"
 echo "started supervisor rl-${name} (state ${sup})"

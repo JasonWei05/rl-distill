@@ -36,7 +36,13 @@ case "${TEACHER_SPEC}" in
   q30bvh-very_hard) BAND=very_hard; FAMILY=qwen3-30b-rl; TRACE_TP_DEFAULT=1 ;;   # TP-1 engines (8 per node), as the q30bh-hard cutover
   q4bvh-very_hard)  BAND=very_hard; FAMILY=qwen3-4b-rl;  TRACE_TP_DEFAULT=1 ;;
   q1p7b-base-all|q4b-base-all) BAND=all; FAMILY=qwen3-4b-base; TRACE_TP_DEFAULT=1; SPQ_DEFAULT=8; TEACHER_SOURCE_DEFAULT=hf ;;   # teacher = pinned Hub base
-  *) echo "FATAL: TEACHER_SPEC must be q30bm-medium|q30bh-hard|q4bm-medium|q4bh-hard|q30bvh-very_hard|q4bvh-very_hard|q1p7b-base-all|q4b-base-all" >&2; exit 2 ;;
+  q0p6b-base-all)
+    BAND=all; FAMILY=qwen3-0p6b-base; TRACE_TP_DEFAULT=1; SPQ_DEFAULT=8; TEACHER_SOURCE_DEFAULT=hf
+    TEACHER_EVAL_HF=Qwen/Qwen3-0.6B-Base@da87bfb608c14b7cf20ba1ce41287e8de496c0cd
+    DISTILL_CANARY="${DISTILL_CANARY:-true}"
+    [[ ${STUDENT} == q1p7b ]] || { echo "FATAL: q0p6b-base-all requires STUDENT=q1p7b" >&2; exit 2; }
+    ;;
+  *) echo "FATAL: unsupported TEACHER_SPEC=${TEACHER_SPEC}" >&2; exit 2 ;;
 esac
 if [ -f .env ]; then set -a; source .env; set +a; fi
 : "${HF_TOKEN:?HF_TOKEN missing (forward it with --dotenv-keys)}"
@@ -87,6 +93,26 @@ export REMOTE_CHECKPOINT_ENABLE=true ROLLING_CHECKPOINT_FREQ="${ROLLING_CHECKPOI
 export REMOTE_CHECKPOINT_S3_URI="${REMOTE_CHECKPOINT_S3_URI:-s3://scale-ml/genai/rl-distill/${FAMILY}-distill-ckpts-v1/${TEACHER_SPEC}-to-${STUDENT}-bs${TRAIN_BATCH_SIZE}-s${TOTAL_TRAINING_STEPS}-lr${LR}}"
 export HF_PUSH_ENABLE=false HF_PUSH_DELETE_LOCAL=false PROJECT_NAME="${PROJECT_NAME:-${FAMILY}-distill-v1}" FSDP_OFFLOAD=false ALLOW_UNDERSIZED_STUDENT_LAYOUT=true
 export EXP_NAME="${EXP_NAME:-${TEACHER_SPEC}-to-${STUDENT}-base-bs${TRAIN_BATCH_SIZE}-s${TOTAL_TRAINING_STEPS}-lr${LR}-g${n_gpus}}"
+# A separate one-step run verifies the production trace/view/loss path before the full fit.
+# Its checkpoint directory and remote prefix are unique; production starts from the original base.
+if [[ ${DISTILL_CANARY:-false} == true ]] && ! aws s3 ls "${REMOTE_CHECKPOINT_S3_URI}/canary_pass.json" >/dev/null 2>&1; then
+  canary_id="$(date -u +%Y%m%dT%H%M%S)-$$"
+  canary_uri="${REMOTE_CHECKPOINT_S3_URI}-canary/${canary_id}"
+  canary_log="/tmp/${TEACHER_SPEC}-${STUDENT}-canary-${canary_id}.log"
+  echo "DISTILL_CANARY_START ${canary_uri}"
+  (
+    export TOTAL_TRAINING_STEPS=1 LR_WARMUP_STEPS=0 LR_SCHEDULER_TYPE=constant TEST_FREQ=1 SAVE_FREQ=1
+    export REMOTE_CHECKPOINT_S3_URI="${canary_uri}" CKPTS_DIR="/tmp/distill-canary-${canary_id}"
+    export EXP_NAME="${EXP_NAME}-canary-${canary_id}" TRAIN_LOGGER='["console"]' VERL_FAIL_ON_NONFINITE_GRAD=1
+    TEACHER_SPEC="${TEACHER_SPEC}" STUDENT="${STUDENT}" DISTILL_GPU_IDS="${GPU_IDS_CSV}" \
+      bash rl-distill-scripts/scale_train/run_gemma4_distill_one.sh 2>&1 | tee "${canary_log}"
+  )
+  "${VENV}/bin/python" rl-distill-scripts/scale_train/verify_qwen3_distill_canary.py \
+    --log "${canary_log}" --s3-uri "${canary_uri}" --world-size "${n_gpus}" --output "${canary_log}.json"
+  aws s3 cp --only-show-errors "${canary_log}" "${canary_uri}/canary.log"
+  aws s3 cp --only-show-errors "${canary_log}.json" "${REMOTE_CHECKPOINT_S3_URI}/canary_pass.json"
+  echo "DISTILL_CANARY_PASSED ${canary_uri}"
+fi
 if aws s3 ls "${REMOTE_CHECKPOINT_S3_URI}/global_step_${TOTAL_TRAINING_STEPS}/_REMOTE_COMPLETE.json" >/dev/null 2>&1; then
   echo "Q30BM stage2: step ${TOTAL_TRAINING_STEPS} already on S3 -> skipping"
 else
@@ -100,7 +126,9 @@ fi
 # --- stage 3: band-val evals of the saved checkpoints ----------------------------------------------------------------------------
 EVAL_S3="${EVAL_S3:-s3://scale-ml/genai/rl-distill/${FAMILY}-distill-evals-v1/${TEACHER_SPEC}-to-${STUDENT}-bs${TRAIN_BATCH_SIZE}-s${TOTAL_TRAINING_STEPS}-lr${LR}}"
 if [ "${BAND}" = all ]; then
-  EVAL_BANDS="easy medium hard"; EVAL_STEPS="${EVAL_STEPS:-0 250 500 750 1000}"; N="${EVAL_N:-32}"; EVAL_OWN_NLL="${EVAL_OWN_NLL:-true}"
+  eval_steps_default="0 250 500 750 1000"
+  [[ -n ${TEACHER_EVAL_HF:-} ]] && eval_steps_default="teacher ${eval_steps_default}"
+  EVAL_BANDS="easy medium hard"; EVAL_STEPS="${EVAL_STEPS:-${eval_steps_default}}"; N="${EVAL_N:-32}"; EVAL_OWN_NLL="${EVAL_OWN_NLL:-true}"
 else
   EVAL_BANDS="${BAND}"; EVAL_STEPS="${EVAL_STEPS:-250 500 750 1000}"; N="${EVAL_N:-16}"; EVAL_OWN_NLL="${EVAL_OWN_NLL:-false}"
 fi
@@ -119,7 +147,11 @@ shutil.copy(p, sys.argv[1])
 PY
 done
 # one band -> step_<s>/ (unchanged layout of the earlier runs); band union -> step_<s>/<band>/
-eval_prefix() { if [ "${BAND}" = all ]; then echo "${EVAL_S3}/step_$1/$2"; else echo "${EVAL_S3}/step_$1"; fi; }
+eval_prefix() {
+  if [[ $1 == teacher ]]; then echo "${EVAL_S3}/teacher/$2"
+  elif [[ ${BAND} == all ]]; then echo "${EVAL_S3}/step_$1/$2"
+  else echo "${EVAL_S3}/step_$1"; fi
+}
 DEFAULT_INSTRUCTION='Please reason step by step, and put your final answer within \boxed{}.'
 NL=$'\n'; STOP_STRINGS="<|im_end|>,${NL}Human:,${NL}user${NL}"; STOP_TOKEN_IDS=151645,151643,151644
 tasks=()
@@ -136,8 +168,10 @@ for g in $(seq 0 $((n_gpus - 1))); do
     for ((i = g; i < ${#tasks[@]}; i += n_gpus)); do
       s="${tasks[$i]%%:*}"; band="${tasks[$i]##*:}"; dest="$(eval_prefix "${s}" "${band}")"
       out="${WORK}/step_${s}/${band}"; model="${WORK}/models/step_${s}"; mkdir -p "${out}" "${model}"
-      if [ "${s}" = 0 ]; then   # step 0 = the untrained student base (pinned Hub revision)
-        ( flock 9; [ -f "${model}/.complete" ] || { "${VENV}/bin/python" -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])" "${STUDENT_HF%@*}" "${STUDENT_HF#*@}" "${model}" >/dev/null && touch "${model}/.complete"; } ) 9>"${model}.lock"
+      if [[ ${s} == 0 || ${s} == teacher ]]; then
+        eval_hf="${STUDENT_HF}"
+        [[ ${s} == teacher ]] && eval_hf="${TEACHER_EVAL_HF:?teacher evaluation needs a pinned model}"
+        ( flock 9; [ -f "${model}/.complete" ] || { "${VENV}/bin/python" -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])" "${eval_hf%@*}" "${eval_hf#*@}" "${model}" >/dev/null && touch "${model}/.complete"; } ) 9>"${model}.lock"
       else
         ( flock 9; [ -f "${model}/.complete" ] || { aws s3 sync --only-show-errors "${REMOTE_CHECKPOINT_S3_URI}/global_step_${s}/huggingface/" "${model}/" && touch "${model}/.complete"; } ) 9>"${model}.lock"
       fi
@@ -162,9 +196,11 @@ rows = json.load(open(sys.argv[1])); n = len(rows[0]["acc"])
 c = [sum(r["acc"]) for r in rows]; q = len(rows)
 pass_k = {k: 100 * sum(1 - comb(n - ci, k) / comb(n, k) for ci in c) / q for k in range(1, n + 1)}
 pass_hat_k = {k: 100 * sum(comb(ci, k) / comb(n, k) for ci in c) / q for k in (2, 4, 8, 16, 32) if k <= n}
-summary = {"step": int(sys.argv[3]), "band": sys.argv[4], "questions": q, "n": n, "mean_at_n": 100 * sum(c) / (q * n), "pass_at_k": pass_k,
+summary = {"step": None if sys.argv[3] == "teacher" else int(sys.argv[3]), "band": sys.argv[4], "questions": q, "n": n, "mean_at_n": 100 * sum(c) / (q * n), "pass_at_k": pass_k,
            "pass_hat_k": pass_hat_k, "boxed_frac": sum(r["boxed"] for r in rows) / (q * n),
            "trunc_frac": sum(r["trunc"] for r in rows) / (q * n), "mean_response_len": sum(r["mean_len"] for r in rows) / q}
+if sys.argv[3] == "teacher":
+    summary["model_role"] = "teacher"
 if os.path.exists(sys.argv[5]):
     summary["own_nll"] = json.load(open(sys.argv[5]))
 json.dump(summary, open(sys.argv[2], "w"), indent=2)
