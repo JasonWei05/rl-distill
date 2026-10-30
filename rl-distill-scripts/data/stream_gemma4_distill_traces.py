@@ -297,7 +297,46 @@ def init_finalizer(model):
     _FINAL_GRADER = gen._load_grader()
 
 
+def close_grader_pool():
+    """Stop this worker's nested verifier pool after its shard is durable.
+
+    math_verify's future timeout does not cancel the running verifier. Leaving
+    that pool alive can hang the outer finalizer pool at interpreter shutdown.
+    All requested scores have returned before this cleanup; only abandoned
+    verifier work and idle processes remain.
+    """
+    pool = getattr(_FINAL_GRADER, "_pool", None)
+    if pool is None:
+        return
+    _FINAL_GRADER._pool = None
+    processes = list((pool._processes or {}).values())
+    manager = pool._executor_manager_thread
+    for process in processes:
+        if process.is_alive():
+            process.terminate()
+    for process in processes:
+        process.join(timeout=2)
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=2)
+    pool.shutdown(wait=False, cancel_futures=True)
+    if manager is not None:
+        manager.join(timeout=10)
+        if manager.is_alive():
+            # Do not leave this finalizer process hanging at interpreter exit.
+            # Its already-published shard will be reused on the supervisor retry.
+            print("ERROR: verifier manager did not stop after terminating its workers", flush=True)
+            os._exit(2)
+
+
 def finalize_shard(task):
+    try:
+        return _finalize_shard(task)
+    finally:
+        close_grader_pool()
+
+
+def _finalize_shard(task):
     import generate_gemma4_distill_traces as gen
     root_string, shard, mirror_uri = task
     root = Path(root_string)

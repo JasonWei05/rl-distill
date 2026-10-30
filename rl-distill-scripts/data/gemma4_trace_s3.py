@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -118,43 +120,69 @@ class TraceS3Mirror:
             self.upload_file(manifest_path, root=root),
         ]
 
-    def restore_directory(self, output_dir: str | Path) -> int:
+    def restore_directory(self, output_dir: str | Path, *, skip_finalized_raw: bool = False) -> int:
         output_dir = Path(output_dir).resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
         prefix = f"{self.location.prefix}/" if self.location.prefix else ""
         paginator = self.client.get_paginator("list_objects_v2")
+        items = [item for page in paginator.paginate(Bucket=self.location.bucket, Prefix=prefix)
+                 for item in page.get("Contents", [])]
+        keys = {str(item["Key"]) for item in items}
+        finalized = set()
+        if skip_finalized_raw:
+            for key in keys:
+                match = re.fullmatch(r"traces-(?:train|validation)-(\d+)\.manifest\.json", key[len(prefix):])
+                if match and key.removesuffix(".manifest.json") + ".parquet" in keys:
+                    finalized.add(int(match[1]))
+        skipped = 0
+        restore_items = []
+        for item in items:
+            relative = str(item["Key"])[len(prefix):]
+            match = re.fullmatch(r"raw/shard-(\d+)/row-\d+\.npz", relative)
+            if match and int(match[1]) in finalized:
+                skipped += 1
+            else:
+                restore_items.append(item)
+        if skip_finalized_raw:
+            print(f"TRACE_RESTORE files={len(restore_items)} skipped_finalized_raw={skipped}", flush=True)
         restored = 0
-        for page in paginator.paginate(Bucket=self.location.bucket, Prefix=prefix):
-            for item in page.get("Contents", []):
-                key = str(item["Key"])
-                relative = key[len(prefix) :] if prefix else key
-                if not relative or relative.startswith("."):
-                    continue
-                relative_path = Path(relative)
-                if relative_path.is_absolute() or ".." in relative_path.parts:
-                    raise ValueError(f"unsafe object key below trace prefix: {key}")
-                destination = output_dir / relative_path
-                if destination.exists() and destination.stat().st_size == int(item["Size"]):
-                    continue
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".s3-download", delete=False) as handle:
-                    temporary = Path(handle.name)
-                try:
-                    self.client.download_file(
-                        self.location.bucket,
-                        key,
-                        str(temporary),
-                        Config=self.transfer_config,
-                    )
-                    metadata = self.client.head_object(Bucket=self.location.bucket, Key=key).get("Metadata", {})
-                    expected_sha256 = metadata.get("sha256")
-                    if expected_sha256 and sha256_file(temporary) != expected_sha256:
-                        raise RuntimeError(f"downloaded S3 object failed SHA256 verification: {key}")
-                    os.replace(temporary, destination)
-                finally:
-                    temporary.unlink(missing_ok=True)
-                restored += 1
-                print(f"[s3] restored s3://{self.location.bucket}/{key} -> {destination}", flush=True)
+
+        def restore_one(item):
+            key = str(item["Key"])
+            relative = key[len(prefix) :] if prefix else key
+            if not relative or relative.startswith("."):
+                return 0
+            relative_path = Path(relative)
+            if relative_path.is_absolute() or ".." in relative_path.parts:
+                raise ValueError(f"unsafe object key below trace prefix: {key}")
+            destination = output_dir / relative_path
+            if destination.exists() and destination.stat().st_size == int(item["Size"]):
+                return 0
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".s3-download", delete=False) as handle:
+                temporary = Path(handle.name)
+            try:
+                self.client.download_file(
+                    self.location.bucket,
+                    key,
+                    str(temporary),
+                    Config=self.transfer_config,
+                )
+                metadata = self.client.head_object(Bucket=self.location.bucket, Key=key).get("Metadata", {})
+                expected_sha256 = metadata.get("sha256")
+                if expected_sha256 and sha256_file(temporary) != expected_sha256:
+                    raise RuntimeError(f"downloaded S3 object failed SHA256 verification: {key}")
+                os.replace(temporary, destination)
+            finally:
+                temporary.unlink(missing_ok=True)
+            print(f"[s3] restored s3://{self.location.bucket}/{key} -> {destination}", flush=True)
+            return 1
+
+        with ThreadPoolExecutor(max_workers=4 if skip_finalized_raw else 1) as executor:
+            for count in executor.map(restore_one, restore_items):
+                restored += count
+        if skip_finalized_raw:
+            print(f"TRACE_RESTORE_DONE restored={restored} skipped_finalized_raw={skipped}", flush=True)
         return restored
 
 

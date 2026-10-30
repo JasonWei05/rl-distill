@@ -872,7 +872,7 @@ def run_generation(args: argparse.Namespace) -> None:
         # shared output directory.  Serialize S3 restoration so they cannot
         # download/replace the same shard concurrently at startup.
         with file_lock(output_dir / ".s3_restore.lock"):
-            restored = mirror.restore_directory(output_dir)
+            restored = mirror.restore_directory(output_dir, skip_finalized_raw=args.streaming)
         print(f"[s3] restored {restored} files before generation", flush=True)
     source_sha256 = sha256_file(input_path)
     chat_template = template_path.read_text(encoding="utf-8")

@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -216,3 +218,72 @@ def test_shell_defers_finalization_until_both_splits_finish():
     text = (ROOT / "rl-distill-scripts/scale_train/run_gemma4_bestckpt_trace_collection.sh").read_text()
     assert text.index("run_split validation ") < text.index("for split in train validation; do")
     assert "--streaming --raw-write-workers" in text
+
+
+def test_nested_verifier_that_ignores_termination_cannot_hang_shutdown(tmp_path):
+    script = tmp_path / "nested_pool.py"
+    script.write_text('''
+import os, signal, time
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor, TimeoutError
+from types import SimpleNamespace
+import stream_gemma4_distill_traces as stream
+
+def abandoned_verifier():
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(120)
+
+def finalize_worker():
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+    pool.submit(os.getpid).result(timeout=10)
+    future = pool.submit(abandoned_verifier)
+    try:
+        future.result(timeout=0.5)
+    except TimeoutError:
+        pass
+    processes = list(pool._processes.values())
+    stream._FINAL_GRADER = SimpleNamespace(_pool=pool)
+    stream.close_grader_pool()
+    assert stream._FINAL_GRADER._pool is None
+    assert all(not process.is_alive() for process in processes)
+    return "clean"
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as outer:
+        assert outer.submit(finalize_worker).result(timeout=20) == "clean"
+    print("nested pool exited")
+''')
+    result = subprocess.run([sys.executable, str(script)], check=True, capture_output=True,
+                            text=True, timeout=30,
+                            env={"PATH": os.environ["PATH"], "PYTHONPATH": str(DATA)})
+    assert "nested pool exited" in result.stdout
+
+
+@pytest.mark.parametrize("has_parquet", [False, True])
+def test_restore_skips_raw_only_when_finalized_pair_exists(tmp_path, has_parquet):
+    import gemma4_trace_s3 as mirror_module
+    import hashlib
+    prefix = "traces/train/"
+    files = {
+        prefix + "traces-train-000000.manifest.json": b"receipt",
+        prefix + "raw/shard-000000/row-0000.npz": b"raw complete shard",
+        prefix + "raw/shard-000001/row-0000.npz": b"raw incomplete shard",
+    }
+    if has_parquet:
+        files[prefix + "traces-train-000000.parquet"] = b"finalized parquet"
+    class Client:
+        def get_paginator(self, name):
+            # Deliberately put raw files and final manifests on different pages.
+            return SimpleNamespace(paginate=lambda **kw: [
+                {"Contents": [{"Key": key, "Size": len(value)}]}
+                for key, value in sorted(files.items())])
+        def download_file(self, bucket, key, destination, **kw):
+            Path(destination).write_bytes(files[key])
+        def head_object(self, **kw):
+            return {"Metadata": {"sha256": hashlib.sha256(files[kw["Key"]]).hexdigest()}}
+    mirror = object.__new__(mirror_module.TraceS3Mirror)
+    mirror.client, mirror.transfer_config = Client(), None
+    mirror.location = mirror_module.S3Location("bucket", prefix.rstrip("/"))
+    mirror.restore_directory(tmp_path, skip_finalized_raw=True)
+    assert (tmp_path / "raw/shard-000001/row-0000.npz").exists()
+    assert (tmp_path / "raw/shard-000000/row-0000.npz").exists() == (not has_parquet)

@@ -468,7 +468,7 @@ _progress_to_pod_log() {
   local worker=$1 last=-60 line
   { stdbuf -oL tr '\r' '\n' 2>/dev/null || tr '\r' '\n'; } | while IFS= read -r line; do
     case "${line}" in
-      *TRACE_SHARD_DONE*|*TRACE_STREAM_*|*pin-engine*) echo "${line}" ;;
+      *TRACE_SHARD_DONE*|*TRACE_STREAM_*|*TRACE_RESTORE*|*pin-engine*) echo "${line}" ;;
       ERROR:*|*Traceback*|*Error:*|*": error:"*|*"out of memory"*) echo "[worker ${worker}] ${line}" ;;   # include argparse failures
       *"est. speed"*) if (( SECONDS - last >= 60 )); then echo "[progress] worker=${worker} ${line##*|}"; last=${SECONDS}; fi ;;
     esac

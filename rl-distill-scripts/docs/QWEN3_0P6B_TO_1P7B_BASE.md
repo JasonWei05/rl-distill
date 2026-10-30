@@ -61,6 +61,15 @@ Use a new `SUP_TAG=-g2-streaming-r3` and append
 `TRACE_STREAMING=true,TRACE_PIN_ENGINE_IDENTITY=1,TRACE_FINALIZE_WORKERS=8` to the
 launch overrides above. The replacement ID and pinned commit are in `PROGRESS_LOG.md`.
 
+The streaming run completed its remaining 40,000 training responses in 71 minutes,
+and all 900 validation responses by 16:21Z. All 282 training shards were graded,
+validated and saved by 16:42Z, but the finalizer hung during nested verifier-pool
+shutdown. The 17:52Z recovery adds explicit cleanup of each finalizer's owned verifier
+processes after its shard returns. A regression reproduces the timed-out nested
+process and verifies that even a process ignoring SIGTERM cannot prevent shutdown.
+The recovery also skips raw files backed by complete final parquet/manifest pairs
+when restoring. Use `SUP_TAG=-g2-streaming-r4`; all generated responses are retained.
+
 Under `s3://scale-ml/genai/rl-distill/`:
 
 - Traces: `qwen3-0p6b-base-traces-topk128-v1/q0p6b-base-all/`.
