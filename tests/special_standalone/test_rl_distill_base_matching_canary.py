@@ -39,6 +39,38 @@ def test_canary_rejects_invalid_or_unvalidated_update(before, after):
         canary.training_metrics(GOOD_LOG.replace(before, after))
 
 
+def test_0p6b_direction_passes_generator_and_training_preflight(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "rl-distill-scripts" / "data"))
+    import generate_gemma4_distill_traces as generator
+    import preflight_gemma4_distill_training_view as preflight
+
+    direction = "q0p6b_base_all_to_1p7b"
+    args = generator.parse_args([
+        "--teacher-model", "Qwen/Qwen3-0.6B-Base", "--input-parquet", "train.parquet",
+        "--output-dir", "traces", "--direction", direction, "--split", "train",
+        "--samples-per-question", "8", "--stop-token-ids", "151645,151643,151644",
+        "--restrict-to-tokenizer-vocab",
+    ])
+    assert args.direction == direction
+    assert args.samples_per_question == 8
+    semantic = {
+        "schema_version": preflight.SCHEMA_VERSION,
+        "topk_width": 128,
+        "direction": args.direction,
+        "teacher": {"model": args.teacher_model},
+        "tokenizer": {"sha256": "a" * 64},
+        "chat_template": {"sha256": "b" * 64},
+        "sampling": {**preflight.source_preflight.EXPECTED_SAMPLING,
+                     **preflight.QWEN3_SAMPLING_OVERRIDES},
+    }
+    index = {
+        **semantic,
+        "generation_semantic_config": semantic,
+        "source_trace": {"generation_config_sha256": preflight.hash_json(semantic)},
+    }
+    preflight._verify_generation(index, expected_direction=direction)
+
+
 @pytest.mark.parametrize("teacher,markers", [("q0p6b-base-all", 18), ("q1p7b-base-all", 15), ("q30bm-medium", 4)])
 def test_supervisor_pins_code_borrowing_and_complete_eval_matrix(tmp_path, teacher, markers):
     scripts = tmp_path / "rl-distill-scripts" / "scale_train"
