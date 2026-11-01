@@ -1,0 +1,146 @@
+# Distilled 1.7B: direct RL versus 1.7B RL teacher on-policy distillation
+
+Prepared 2026-11-01. **Not launched.** Six training runs, no active supervisors or
+evaluation watchers for this experiment. Scheduling: EKS, borrowing **false**,
+priority **high**, **2 H100s per job** (12 if all six run concurrently), team `egp`,
+product `train.enterprise_rlvr`. No borrowing fallback.
+
+## Question and initialization
+
+Can direct RL recover the performance of a 1.7B model whose behavior was first
+distilled toward 0.6B, and how does this compare with OPD from an RL-trained
+original 1.7B base? Teacher and student have the same architecture and tokenizer.
+Their training histories and starting behavior differ.
+
+Every new run independently starts from this **same weight-only initialization**:
+
+```text
+s3://scale-ml/genai/rl-distill/qwen3-0p6b-base-distill-ckpts-v1/q0p6b-base-all-to-q1p7b-bs128-s1000-lr2e-6/global_step_1000/huggingface
+```
+
+This is Qwen3-1.7B-Base after 1,000 off-policy distillation steps from
+Qwen3-0.6B-Base: 9,000 pooled training questions × 8 teacher responses, incorrect
+responses retained, forward KL with top-128 plus a tail bucket. There was no RL in
+that initialization. Both new arms reset optimizer, scheduler, data cursor and
+training step; resumable checkpoints subsequently belong only to each new run.
+OPD does **not** wait for, or start from, the new distilled-student RL outputs.
+
+Existing pass@1 (%), evaluated with 32 samples per held-out question:
+
+| Starting policy | Easy | Medium | Hard |
+|---|---:|---:|---:|
+| Original 1.7B base | 31.20 | 9.34 | 3.67 |
+| 0.6B base teacher used for initialization | 11.65 | 3.14 | 1.57 |
+| Distilled 1.7B, step 1,000 | 10.23 | 2.82 | 1.52 |
+
+Full provenance, pass@32 and approximate entropy are in
+[QWEN3_0P6B_TO_1P7B_BASE.md](QWEN3_0P6B_TO_1P7B_BASE.md).
+
+## Six-run matrix
+
+| Run | Student update | Frozen OPD teacher | Teacher validation mean@16 | Step cap |
+|---|---|---|---:|---:|
+| `rl-easy` | Direct RL on easy | — | — | 1,000 |
+| `rl-medium` | Direct RL on medium | — | — | 1,000 |
+| `rl-hard` | Direct RL on hard | — | — | 1,000 |
+| `opd-easy` | OPD v1 on easy | Original 1.7B base → easy RL, step 470 | 72.60% | 500 |
+| `opd-medium` | OPD v1 on medium | Original 1.7B base → medium RL, step 680 | 34.73% | 500 |
+| `opd-hard` | OPD v1 on hard | Original 1.7B base → hard RL, step 910 | 14.06% | 500 |
+
+The original-base RL runs already exist and will not be repeated. Teachers use
+fixed checkpoint exports, not mutable `best_hf` paths:
+
+```text
+s3://scale-ml/genai/rl-distill/qwen3-1.7b-base-rl-full-checkpoints/qwen30b-{easy|medium|hard}-es5/global_step_{470|680|910}/actor/huggingface
+```
+
+All four source exports were verified on S3 on 2026-11-01: completion receipt,
+config, tokenizer and 4,063,515,640-byte model weights present; all have
+`Qwen3ForCausalLM`, hidden size 2048, 28 layers, vocabulary 151936 and tied
+embeddings. Teacher scores above were read from their checkpoint early-stopping
+states. Easy ended at step 600, medium at 760, and hard at 1,000; easy/hard hit
+their caps, so these are best observed teachers, not proof of full convergence.
+
+## Training and stopping rules
+
+The proposed caps and early stopping preserve the existing recipes; they are not
+equal-step or equal-compute budgets.
+
+| Setting | Direct RL | OPD v1 |
+|---|---|---|
+| Objective | GRPO/DAPO math reward | PG-k1 teacher log-probability advantage |
+| Batch | 64 prompts × 16 responses | 128 prompts × 1 response |
+| Optimizer updates per training step | 2 | 1 |
+| Learning rate | 1e-6 | 2e-6 |
+| Warmup / schedule | 20 steps / constant | 20 steps / constant |
+| Task reward in objective | Yes; strict final boxed answer | No |
+| Overlong penalty | 2,048-token soft buffer | Off |
+| Advantage / rollout correction | GRPO; token TIS threshold 2 | Clip advantage ±5; IcePop mask [0.5, 2] |
+| Early stopping | 5 consecutive validations >1 percentage point below best | 10 validations without an improvement >0.5 percentage point over tracked best |
+
+RL's one-point tolerance means a flat curve near its best can continue to the cap.
+OPD has no miss tolerance. Both use the same data seed 42, 8,192-token response
+limit, 4,096-token prompt limit, temperature 1, top-p 1 and no top-k truncation.
+No KL penalty or entropy bonus is added to RL. OPD's PG-k1 recipe is distinct from
+the off-policy forward-KL recipe that produced the initial student.
+
+Data: `JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k` at
+`be4dcd8b1fad7d5eb7bf721f0210baf78277aaa9`; 3,000 training / 300 held-out questions
+per band. Difficulty is defined by the 30B-A3B base model: easy 4–8/8, medium
+2–3/8, hard 1/8. Both arms use the same native Qwen ChatML prompt and boxed-answer
+instruction. These are the same held-out questions used for the earlier controls.
+
+Validate before training and every 10 steps, 300 questions × 16 samples. Save
+permanent checkpoints/HF exports every 10 steps and resumable rolling checkpoints
+every 5. The existing supervisor handles recovery; each run has separate S3,
+W&B, supervisor and checkpoint-janitor names. The 1.7B teacher is colocated within
+the OPD job's two GPUs and sleeps between phases; it needs no extra teacher job.
+
+## Evaluation and interpretation
+
+Compare each new arm with its initialization, the corresponding original-base RL
+curve, and existing original-base-student same-size OPD v1 controls. Report raw
+validation mean@16 curves, final and best observed scores, steps, generated tokens,
+and FLOPs. Trainer mean@16 estimates single-sample accuracy; its `best@16` is a
+bootstrap statistic and must not be labeled true pass@16.
+
+After training, audit the full validation history to select the raw maximum and
+evaluate that checkpoint and the final checkpoint with 32 samples per question:
+actual pass@1/2/4/8/16/32, response lengths, truncation, and own-sample NLL as an
+approximate entropy measure. OPD's automatic `best_hf` follows the 0.005 improvement
+threshold and can differ slightly from the raw maximum; resolve exact checkpoint
+steps before final evaluation. Reuse existing initialization evals where protocols
+match. Offline evals are specified in the manifest; no eval jobs are submitted.
+
+Performance recovery would be consistent with retained capabilities that are hard
+to elicit after distillation. This design controls architecture and the initial
+student across RL/OPD, but does not demonstrate erased pretraining knowledge or
+isolate a pure pretraining effect. The distilled student's entropy is still lower
+than 0.6B's, and this is one seed per condition. Best-checkpoint comparisons use
+the validation set for selection. Account for the shared initial distillation and
+the original teacher RL cost separately from each arm's student training cost.
+
+## Prepared files and launch procedure
+
+- [JSON manifest](QWEN3_DISTILLED_1P7B_RL_VS_OPD.plan.json): all six source/output paths,
+  environments, W&B IDs, supervisor names and exact commands.
+- [Offline planner](../scale_train/plan_qwen3_distilled_1p7b_rl_vs_opd.py): prints JSON
+  by default; `--commands` prints commands without executing them. It has no launch mode.
+- OPD launcher now accepts explicit `q1p7b-init` / `q4b-init` students with
+  `INIT_MODEL_S3_URI`; existing base/legacy-distilled modes are preserved. Both
+  supervisor wrappers accept distinct names and forward job names; OPD forwards the
+  initialization on every relaunch.
+
+The prepared runtime is pinned to `a9c23926fee7bbb524ef888bb7067019cb4e314c` (already
+supports these training settings). Changes here affect devbox planning and
+launching, not the pod trainer. Before an authorized launch, commit/review the
+launcher changes, retain or deliberately update the runtime pin, recheck for
+existing sessions/output receipts, then execute the selected manifest commands
+from the repository root. No command was executed against the real submission
+boundary while preparing this experiment.
+
+Validation: CPU tests replace tmux and the upload/submission boundary with local
+captures, then resolve all six supervisors through the real shell launchers. They
+check sources, output isolation, borrowing, allocation, OPD v1 settings, legacy
+student behavior, and rejection of missing/ambiguous initialization. This verifies
+configuration wiring, not GPU runtime behavior.

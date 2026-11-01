@@ -24,6 +24,8 @@
 # EARLY_STOPPING_PATIENCE=<evals> [EARLY_STOPPING_MIN_DELTA=<abs>] turns validation early stopping on (no miss tolerance), e.g. for
 # extending a finished run; EARLY_STOPPING_LEGACY_STATE_B64 seeds its history when the restored checkpoint predates it.
 # EARLY_STOPPING_RESET_PATIENCE_AT_STEP=N clears an already-triggered miss streak only when resuming at step N.
+# A -init student (q1p7b-init or q4b-init) requires INIT_MODEL_S3_URI=<HF export> and starts from those weights.
+# Use a distinct RUN_TAG / S3_BASE / supervisor name for each custom initialization.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 SPEC="${SPEC:?SPEC=<teacher><band>-to-<student>, e.g. q4bm-to-q1p7b}"
@@ -74,15 +76,26 @@ else
   [ -z "${TEACHER_STEP}" ] || TEACHER_S3="${B}/qwen3-30b-a3b-base-rl-full-checkpoints/qwen30b-${BAND}-es5/global_step_${TEACHER_STEP}/actor/huggingface"
   TEACHER_UTIL=0.45; TEACHER_TP=2   # 61 GiB bf16 weights -> ~30.5 GiB per GPU at TP 2 + ~5 GiB KV
 fi
-STUDENT_INIT=distilled; [[ "${STUDENT}" == *-base ]] && { STUDENT_INIT=base; STUDENT="${STUDENT%-base}"; }
-case "${T_SIZE}" in 4bp|8b|14b|1p7b|base*) [ "${STUDENT_INIT}" = base ] || { echo "FATAL: ${T_SIZE} teachers have no off-policy students; use a -base student" >&2; exit 2; } ;; esac
+STUDENT_INIT=distilled
+case "${STUDENT}" in
+  *-base) STUDENT_INIT=base; STUDENT="${STUDENT%-base}" ;;
+  *-init) STUDENT_INIT=custom; STUDENT="${STUDENT%-init}"
+    [[ "${INIT_MODEL_S3_URI:-}" == s3://*/* ]] && [[ "${INIT_MODEL_S3_URI}" != *[[:space:],]* ]] || {
+      echo "FATAL: -init students require INIT_MODEL_S3_URI=s3://<bucket>/<HF export> (no whitespace or commas)" >&2; exit 2;
+    } ;;
+esac
+if [ "${STUDENT_INIT}" != custom ] && [ -n "${INIT_MODEL_S3_URI:-}" ]; then
+  echo "FATAL: INIT_MODEL_S3_URI requires an explicit -init student in SPEC" >&2; exit 2
+fi
+case "${T_SIZE}" in 4bp|8b|14b|1p7b|base*) [ "${STUDENT_INIT}" != distilled ] || { echo "FATAL: ${T_SIZE} teachers have no off-policy students; use a -base or -init student" >&2; exit 2; } ;; esac
 case "${STUDENT}" in
   q1p7b) MODEL=Qwen/Qwen3-1.7B-Base; REVISION=ea980cb0a6c2ae4b936e82123acc929f1cec04c1; GPUS=2 ;;
   q4b) MODEL=Qwen/Qwen3-4B-Base; REVISION=906bfd4b4dc7f14ee4320094d8b41684abff8539; GPUS=4
-       [ "${T_SIZE}" = 30b ] || [ "${STUDENT_INIT}" = base ] || { echo "FATAL: distilled q4b students exist only for 30B teachers" >&2; exit 2; } ;;
+       [ "${T_SIZE}" = 30b ] || [ "${STUDENT_INIT}" != distilled ] || { echo "FATAL: distilled q4b students exist only for 30B teachers" >&2; exit 2; } ;;
   *) echo "FATAL: unknown student in SPEC=${SPEC}" >&2; exit 2 ;;
 esac
 STUDENT_S3="${DIST}/${TEACHER_TAG}-${BAND}-to-${STUDENT}-bs128-s1000-lr2e-6/global_step_1000/huggingface"
+[ "${STUDENT_INIT}" != custom ] || STUDENT_S3="${INIT_MODEL_S3_URI}"
 TOTAL_TRAINING_STEPS="${TOTAL_TRAINING_STEPS:-120}"
 RUN_TAG="${RUN_TAG:-pgk1-v1}"
 S3_BASE="${S3_BASE:-${B}/qwen3-opd}"
