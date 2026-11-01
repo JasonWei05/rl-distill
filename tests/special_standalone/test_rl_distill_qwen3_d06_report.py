@@ -125,3 +125,16 @@ def test_compute_identity_and_contiguous_coverage_are_required():
     ledger["compute"]["runs"]["rl-easy"]["steps"].pop(3)
     with pytest.raises(ValueError, match="contiguous"):
         report.compute_comparison(ledger)
+
+
+def test_original_base_opd_charges_teacher_without_extra_initial_distillation():
+    ledger = compute_fixture()
+    ledger["references"].append({"arm": "original_base_opd_v1", "band": "easy", "validation": {
+        "curve": [{"step": 0, "accuracy_pct": 30}, {"step": 10, "accuracy_pct": 50}]}})
+    ledger["compute"]["runs"]["original-opd-easy"] = ledger["compute"]["runs"]["opd-easy"]
+    ledger["compute"]["shared_initial_distillation"] = None
+    result = next(r for r in report.compute_comparison(ledger) if r["id"] == "original-opd-easy")
+    assert result["points"][0]["pipeline_essential_flops"] == 200
+    assert result["points"][-1]["phase_essential_flops"] == 100
+    assert result["points"][-1]["pipeline_essential_flops"] == 300
+    assert result["points"][-1]["pipeline_all_samples_flops"] == 600

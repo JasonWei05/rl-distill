@@ -81,3 +81,22 @@ def test_resumed_run_uses_logged_table_identity_not_ambiguous_file_list():
     with pytest.raises(ValueError, match="conflicting"):
         flops.logged_tables([{"_step": 129, "train/generations": chosen},
                              {"_step": 129, "train/generations": {**chosen, "sha256": "b"*64}}])
+
+
+def test_historical_opd_reuse_requires_same_teacher_student_and_pg_recipe():
+    import copy
+    import hashlib
+    uri = "s3://bucket/original-base-rl/global_step_470/actor/huggingface"
+    config = {"data": {"train_batch_size": 128},
+              "actor_rollout_ref": {"actor": {"ppo_mini_batch_size": 128}, "rollout": {"n": 1},
+                  "model": {"path": "/cache/models--Qwen--Qwen3-1.7B-Base/snapshots/" + flops.TOKENIZER_REVISION}},
+              "distillation": {"teacher_model": {"model_path": "/tmp/onpolicy_teacher/s3_" + hashlib.md5(uri.encode()).hexdigest()[:12]},
+                  "distillation_loss": {"loss_mode": "k1", "use_policy_gradient": True, "use_task_rewards": False}}}
+    assert flops.verify_original_opd(config, uri)["teacher_s3_uri"] == uri
+    with pytest.raises(ValueError, match="identity/recipe"):
+        flops.verify_original_opd(config, uri.replace("470", "460"))
+    for key, value in (("use_policy_gradient", False), ("use_task_rewards", True), ("loss_mode", "k3")):
+        changed = copy.deepcopy(config)
+        changed["distillation"]["distillation_loss"][key] = value
+        with pytest.raises(ValueError, match="identity/recipe"):
+            flops.verify_original_opd(changed, uri)

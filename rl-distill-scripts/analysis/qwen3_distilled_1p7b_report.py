@@ -189,21 +189,22 @@ def compute_comparison(ledger):
     initial_cost = initial["total_flops"] if initial and initial["verified_training_steps"] == 1000 else None
     curves = []
     for run in ledger["runs"] + ledger["references"]:
-        if run["validation"] is None or run["arm"] == "original_base_opd_v1":
-            continue  # No compute ledger for the historical OPD control yet.
-        reference = run["arm"] == "original_base_rl"
-        name = f"teacher-{run['band']}" if reference else run["id"]
+        if run["validation"] is None:
+            continue
+        reference = run["arm"].startswith("original_")
+        arm = "rl" if run["arm"].endswith("rl") else "opd"
+        name = (f"teacher-{run['band']}" if arm == "rl" else f"original-opd-{run['band']}") if reference else run["id"]
         phase = phases.get(name)
         if phase is None:
             continue
-        if phase["band"] != run["band"] or phase["arm"] != ("rl" if reference else run["arm"]):
+        if phase["band"] != run["band"] or phase["arm"] != arm:
             raise ValueError("compute/validation run identity mismatch")
         by_step = {r["step"]: r for r in phase["steps"]}
         through = phase["counted_through_step"]
         if sorted(by_step) != list(range(1, through + 1)):
             raise ValueError("compute ledger is not a contiguous prefix")
         teacher_costs = {"essential": 0.0, "all_samples": 0.0}
-        if run["arm"] == "opd":
+        if arm == "opd":
             teacher = phases.get(f"teacher-{run['band']}")
             if (teacher is None or not teacher["steps"] or teacher.get("limit") is None
                     or teacher["counted_through_step"] != teacher["limit"]
@@ -221,10 +222,10 @@ def compute_comparison(ledger):
             for convention in ("essential", "all_samples"):
                 phase_cost = by_step[step][f"cumulative_{convention}"] if step else 0.0
                 point[f"phase_{convention}_flops"] = phase_cost
+                start_cost = 0.0 if reference else initial_cost
                 point[f"pipeline_{convention}_flops"] = (
-                    phase_cost if reference else
-                    initial_cost + teacher_costs[convention] + phase_cost
-                    if initial_cost is not None and teacher_costs is not None else None
+                    start_cost + teacher_costs[convention] + phase_cost
+                    if start_cost is not None and teacher_costs is not None else None
                 )
             points.append(point)
         curves.append({"id": name, "arm": run["arm"], "band": run["band"], "points": points,
@@ -268,7 +269,7 @@ def render_compute(ledger, output):
         for handle, label in zip(*ax.get_legend_handles_labels()):
             handles[label] = handle
     fig.legend(handles.values(), handles.keys(), loc="lower center", bbox_to_anchor=(0.5, 0.045),
-               ncol=3, frameon=False)
+               ncol=2, frameon=False)
     fig.suptitle("Distilled 1.7B: direct RL vs 1.7B RL-teacher OPD v1 — compute comparison")
     fig.text(0.5, 0.022, "Essential FLOPs; validation excluded. Bottom row charges each new model its initialization,"
              " and each OPD model its full teacher RL cost.", ha="center", fontsize=9)
@@ -346,7 +347,7 @@ def render(ledger, output):
                       "This common cost is listed once, separately from the six new training phases.", ""]
         if compute_plot:
             lines += [f"![Compute comparison]({compute_plot.name})", "",
-                      "Top row: each model's training phase only. Bottom row: cumulative cost including the common initialization for each new model, plus the full frozen-teacher RL cost for each OPD model. Teacher cost is not amortized across students; pretraining cost is outside this comparison. Original-base RL starts without the extra initial distillation. Historical original-base OPD is omitted because its compute has not been collected.", "",
+                      "Top row: each model's training phase only. Bottom row: cumulative cost including the common initialization for each new model, plus the full frozen-teacher RL cost for each OPD model. Teacher cost is not amortized across students; pretraining cost is outside this comparison. Original-base RL and OPD start without the extra initial distillation. Historical OPD references appear only when their identity, recipe and compute have been verified.", "",
                       "Latest validation with matching, consecutive compute coverage (these are partial-run observations, not final results):", "",
                       "| Model | Difficulty | Step | Validation (%) | Phase essential EFLOP | Pipeline essential EFLOP |",
                       "|---|---|---:|---:|---:|---:|"]

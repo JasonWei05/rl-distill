@@ -146,7 +146,30 @@ def run_specs(plan):
     for band, step in (("easy", 470), ("medium", 680), ("hard", 910)):
         specs.append({"id": f"teacher-{band}", "arm": "rl", "band": band,
                       "wandb_path": f"rl-distill/DAPO/q3-1.7b-{band}-es5-s42-v1", "limit": step})
+        teacher_uri = next(r["teacher_s3_uri"] for r in plan["runs"] if r["id"] == f"opd-{band}")
+        specs.append({"id": f"original-opd-{band}", "arm": "opd", "band": band, "limit": None,
+                      "teacher_s3_uri": teacher_uri,
+                      "wandb_path": f"rl-distill/DAPO/q3-opd-q1p7b{band[0]}-s{step}-to-q1p7b-base-pgk1-base-v1-s42"})
     return specs
+
+
+def verify_original_opd(config, teacher_uri):
+    """Check historical OPD's student, teacher, objective and batch before reuse."""
+    actor = config["actor_rollout_ref"]
+    distill = config["distillation"]
+    loss = distill["distillation_loss"]
+    expected_teacher = "/tmp/onpolicy_teacher/s3_" + hashlib.md5(teacher_uri.encode()).hexdigest()[:12]
+    student = actor["model"]["path"]
+    if ("models--Qwen--Qwen3-1.7B-Base/snapshots/" + TOKENIZER_REVISION not in student
+            or distill["teacher_model"]["model_path"] != expected_teacher
+            or config["data"]["train_batch_size"] != 128 or actor["rollout"]["n"] != 1
+            or actor["actor"]["ppo_mini_batch_size"] != 128
+            or loss["loss_mode"] != "k1" or loss["use_policy_gradient"] is not True
+            or loss["use_task_rewards"] is not False):
+        raise ValueError("historical OPD identity/recipe mismatch")
+    return {"student_path": student, "teacher_s3_uri": teacher_uri,
+            "teacher_local_path": expected_teacher, "batch_prompts": 128, "responses_per_prompt": 1,
+            "loss_mode": "pg-k1", "use_task_rewards": False}
 
 
 def refresh(specs, selected, raw_root):
@@ -180,6 +203,7 @@ def refresh(specs, selected, raw_root):
         prior = cache["runs"].get(spec["id"], {})
         try:
             remote = api.run(spec["wandb_path"])
+            recipe = verify_original_opd(remote.config, spec["teacher_s3_uri"]) if spec["id"].startswith("original-opd-") else None
             rows = {}
             for key in SCALARS:
                 for item in remote.history(keys=[key], samples=100000, pandas=False):
@@ -220,7 +244,7 @@ def refresh(specs, selected, raw_root):
                         raise ValueError(f"ambiguous trace tables at step {step}")
                 tables[str(step)] = lengths
             cache["runs"][spec["id"]] = {**spec, "observed_at": now(), "history": [rows[s] for s in sorted(rows)],
-                                         "table_references": references, "tables": tables}
+                                         "table_references": references, "tables": tables, "verified_recipe": recipe}
             print(json.dumps({"run": spec["id"], "history_rows": len(rows), "trace_steps": len(tables)}), flush=True)
         except Exception as error:
             errors.append({"run": spec["id"], "error": f"{type(error).__name__}: {error}"})
@@ -259,6 +283,7 @@ def main():
         if spec["id"] in cache["runs"]:
             run = cache["runs"][spec["id"]]
             ledger["runs"][spec["id"]] = {**spec, "observed_at": run["observed_at"],
+                "verified_recipe": run.get("verified_recipe"),
                 **accumulate(spec["arm"], consts, run["history"], run["tables"], spec["limit"])}
     write_json(GRID / "flops_ledger.json", ledger)
     for name, run in ledger["runs"].items():

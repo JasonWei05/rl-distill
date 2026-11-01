@@ -243,10 +243,14 @@ initialization once and each OPD model its full frozen-teacher RL cost, without
 amortizing that teacher across students. This is a per-model pipeline estimate,
 not the aggregate compute consumed by the six-run study. Pretraining and
 validation are excluded. Original-base RL references stop at the selected teacher
-checkpoint; original-base OPD references remain off the FLOPs plot until their
-compute is collected. The JSON records essential and all-sample alternatives,
-omitted validation steps and compute observation timestamps. Three additional
-tests cover exact-step pairing, cost allocation, and missing/invalid coverage.
+checkpoint. Original-base OPD references use the same teacher plus their own OPD
+phase, without the extra 0.6B→1.7B initialization. Their collector verifies the
+actual student checkpoint revision, the teacher URI against its hashed local
+cache path, 128×1 batch, and PG-k1/no-task-reward configuration before reusing them.
+The JSON records essential and all-sample alternatives, omitted validation steps,
+compute observation timestamps and the verified historical recipe. Tests cover
+exact-step pairing, cost allocation, missing/invalid coverage, and rejection of
+a different historical teacher or objective.
 
 [FLOP ledger](../analysis/qwen3_d06_flops.py) counts each phase from same-step
 100-trace W&B tables, rescaled to the logged batch means. It preserves the earlier
@@ -263,7 +267,8 @@ TOKENIZERS_PARALLELISM=false .venv/bin/python rl-distill-scripts/analysis/qwen3_
 ```
 
 Use `--runs rl-medium opd-easy` (or `teacher-easy teacher-medium teacher-hard`) to
-refresh a subset. Raw trace tables stay on local storage under
+refresh a subset. Historical original-base-student OPD runs are selected with
+`--runs original-opd-easy original-opd-medium original-opd-hard`. Raw trace tables stay on local storage under
 `/tmp/qwen3_d06_flops`; only numeric lengths, hashes, histories and ledgers are
 cached in the grid directory. Token counting uses the initialization checkpoint's
 actual tokenizer JSON; it matched Transformers on all 15 initial cached tables.
