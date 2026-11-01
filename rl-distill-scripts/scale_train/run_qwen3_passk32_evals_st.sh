@@ -9,6 +9,8 @@
 # Tasks are pulled from a shared queue by n_gpus/2 TP-2 vLLM engines (step-1000 students and the bases first); each task writes
 # log.txt / samples.parquet / grades.json / summary.json (last = done) under ${EVAL_S3}/<model>/<band>/, so a relaunch skips them.
 #   launched by launch_qwen3_passk32_evals_st.sh / start_qwen3_passk32_evals_supervisor.sh
+# EVAL_TASK_MANIFEST_S3_URI + EVAL_TASK_MANIFEST_SHA256 replace the legacy task list with explicit pinned tasks.
+# EVAL_TP=1 and EVAL_OWN_NLL=true support the distilled-1.7B RL/OPD comparison on two GPUs.
 set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; cd "${PROJECT_ROOT}"
 export PATH="${PROJECT_ROOT}/.venv/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
@@ -51,6 +53,13 @@ ALL_TASKS=(
   "q4b30b-medium-s250 medium $(student medium 250)" "q4b30b-medium-s500 medium $(student medium 500)" "q4b30b-medium-s750 medium $(student medium 750)"
 )
 WORK=/tmp/passk32_evals; mkdir -p "${WORK}/models"
+if [ -n "${EVAL_TASK_MANIFEST_S3_URI:-}" ]; then
+  : "${EVAL_TASK_MANIFEST_SHA256:?manifest SHA-256 required}"
+  aws s3 cp --only-show-errors "${EVAL_TASK_MANIFEST_S3_URI}" "${WORK}/tasks.json"
+  "${VENV}/bin/python" rl-distill-scripts/scale_train/qwen3_eval_manifest.py \
+    "${WORK}/tasks.json" --sha256 "${EVAL_TASK_MANIFEST_SHA256}" > "${WORK}/tasks.txt"
+  mapfile -t ALL_TASKS < "${WORK}/tasks.txt"
+fi
 tasks=()
 for t in "${ALL_TASKS[@]}"; do
   read -r name band src <<<"${t}"
@@ -59,7 +68,7 @@ done
 echo "PASSK32 evals todo ${#tasks[@]} / ${#ALL_TASKS[@]} slots=${n_slots}xTP${TP} n=${N} ($(date -u +%FT%TZ)) out=${EVAL_S3}"
 (( ${#tasks[@]} > 0 )) || { echo "PASSK32_DONE $(date -u +%FT%TZ) (all on S3)"; exit 0; }
 
-for band in medium hard; do
+for band in $(printf '%s\n' "${tasks[@]}" | awk '{print $2}' | sort -u); do
   "${VENV}/bin/python" - "${WORK}/${band}_validation.parquet" "${band}" <<'PY'
 import shutil, sys
 from huggingface_hub import hf_hub_download
@@ -116,8 +125,15 @@ run_task() {   # slot gpus name band src
     sleep 30
   done
   PYTHONPATH="${PROJECT_ROOT}" "${VENV}/bin/python" rl-distill-scripts/data/grade_band_eval_samples.py "${out}/samples.parquet"
-  "${VENV}/bin/python" - "${out}/grades.json" "${out}/summary.json" "${name}" "${band}" "${src}" <<'PY'
-import json, sys
+  if [ "${EVAL_OWN_NLL:-false}" = true ]; then
+    CUDA_VISIBLE_DEVICES="${gpus}" VLLM_CACHE_ROOT="/tmp/vllm_cache_slot${slot}" TORCHINDUCTOR_CACHE_DIR="/tmp/inductor_cache_slot${slot}" \
+      TRITON_CACHE_DIR="/tmp/triton_cache_slot${slot}" "${VENV}/bin/python" rl-distill-scripts/data/score_own_sample_nll.py \
+      --model "${model}" --samples "${out}/samples.parquet" --chat-template rl-distill-scripts/data/qwen3_base_native_chat.jinja \
+      --per-question 8 --tensor-parallel-size "${TP}" --output "${out}/nll.json" >> "${out}/log.txt" 2>&1 \
+      || { tail -n 30 "${out}/log.txt" >&2; aws s3 cp --only-show-errors "${out}/log.txt" "${EVAL_S3}/${name}/${band}/log.failed.txt"; return 1; }
+  fi
+  "${VENV}/bin/python" - "${out}/grades.json" "${out}/summary.json" "${name}" "${band}" "${src}" "${out}/nll.json" <<'PY'
+import json, os, sys
 from math import comb
 rows = json.load(open(sys.argv[1])); n = len(rows[0]["acc"])
 c = [sum(r["acc"]) for r in rows]; q = len(rows)
@@ -127,10 +143,14 @@ summary = {"model": sys.argv[3], "band": sys.argv[4], "source": sys.argv[5], "qu
            "pass_hat_k": {k: 100 * sum(comb(ci, k) / comb(n, k) for ci in c) / q for k in ks},
            "boxed_frac": sum(r["boxed"] for r in rows) / (q * n), "trunc_frac": sum(r["trunc"] for r in rows) / (q * n),
            "mean_response_len": sum(r["mean_len"] for r in rows) / q}
+if os.path.exists(sys.argv[6]):
+    summary["own_nll"] = json.load(open(sys.argv[6]))
 json.dump(summary, open(sys.argv[2], "w"), indent=2)
 print("EVAL_SUMMARY", json.dumps(summary))
 PY
-  for f in log.txt samples.parquet grades.json summary.json; do aws s3 cp --only-show-errors "${out}/${f}" "${EVAL_S3}/${name}/${band}/${f}"; done   # summary last: marks done
+  for f in log.txt samples.parquet samples.parquet.manifest.json grades.json nll.json summary.json; do
+    if [ -f "${out}/${f}" ]; then aws s3 cp --only-show-errors "${out}/${f}" "${EVAL_S3}/${name}/${band}/${f}"; fi
+  done   # summary last: marks done
   echo "EVAL_DONE $(date -u +%FT%TZ) ${name}/${band}"
 }
 

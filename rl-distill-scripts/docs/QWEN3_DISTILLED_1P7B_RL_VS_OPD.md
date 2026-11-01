@@ -1,9 +1,26 @@
 # Distilled 1.7B: direct RL versus 1.7B RL teacher on-policy distillation
 
-Prepared 2026-11-01. **Not launched.** Six training runs, no active supervisors or
-evaluation watchers for this experiment. Scheduling: EKS, borrowing **false**,
+Submitted 2026-11-01 **21:39Z** after user approval. All six supervisors are active;
+the latest check found all six jobs **QUEUED for team GPU quota**, with no worker
+pods yet. No evaluation jobs have been submitted. Scheduling: EKS, borrowing **false**,
 priority **high**, **2 H100s per job** (12 if all six run concurrently), team `egp`,
 product `train.enterprise_rlvr`. No borrowing fallback.
+
+| Run | Initial ScaleTrain job |
+|---|---|
+| RL easy | `job_dbjr351juu4g08aqbce0` |
+| RL medium | `job_dbjr355saclg07ls0leg` |
+| RL hard | `job_dbjr35dsaclg089fm9ig` |
+| OPD easy | `job_dbjr351juu4g07jqgs1g` |
+| OPD medium | `job_dbjr35dsaclg089fm9j0` |
+| OPD hard | `job_dbjr359juu4g08aqbceg` |
+
+The current job IDs after any recovery live in
+`.scale_train_supervisors/q3-d06-1p7b-*/state.json`; the launch record and status
+snapshots are in `.scale_train_supervisors/d06-grid-20261101/`. The JSON plan below
+is the original configuration, not a live status file. Monitor live ScaleTrain
+status and worker logs alongside the supervisor's state; do not restart a job on
+an observation timeout or merely because it is queued.
 
 ## Question and initialization
 
@@ -126,18 +143,28 @@ the original teacher RL cost separately from each arm's student training cost.
   environments, W&B IDs, supervisor names and exact commands.
 - [Offline planner](../scale_train/plan_qwen3_distilled_1p7b_rl_vs_opd.py): prints JSON
   by default; `--commands` prints commands without executing them. It has no launch mode.
+  These are now submitted runs: do not execute those commands again without resolving
+  the existing jobs and supervisor states.
 - OPD launcher now accepts explicit `q1p7b-init` / `q4b-init` students with
   `INIT_MODEL_S3_URI`; existing base/legacy-distilled modes are preserved. Both
   supervisor wrappers accept distinct names and forward job names; OPD forwards the
   initialization on every relaunch.
 
-The prepared runtime is pinned to `a9c23926fee7bbb524ef888bb7067019cb4e314c` (already
-supports these training settings). Changes here affect devbox planning and
-launching, not the pod trainer. Before an authorized launch, commit/review the
-launcher changes, retain or deliberately update the runtime pin, recheck for
-existing sessions/output receipts, then execute the selected manifest commands
-from the repository root. No command was executed against the real submission
-boundary while preparing this experiment.
+The training runtime is pinned to `a9c23926fee7bbb524ef888bb7067019cb4e314c` (already
+supports these settings). Devbox launcher changes were committed as `f0f0d375`
+before submission. All six actual API job configs were checked for high priority,
+borrowing false, one `p5.48xlarge:2` instance, team and product.
+
+The shared pass@32 evaluator now accepts a SHA-256-pinned task manifest through
+`EVAL_TASK_MANIFEST_S3_URI` / `EVAL_TASK_MANIFEST_SHA256`. Each task names an exact
+checkpoint, difficulty and unique output label; mutable `best_hf` aliases are
+rejected. Use `EVAL_TP=1,EVAL_N=32,EVAL_OWN_NLL=true` on two GPUs when completed
+checkpoints become available. The existing generation/grading protocol is
+preserved, and each task publishes its summary last. Evaluation jobs must use a
+commit containing `scale_train/qwen3_eval_manifest.py` and the evaluator extension;
+they must not use the older training runtime pin. Six manifest validation tests
+passed. Evaluation jobs will be supervised with completion markers for their
+exact summaries, independently of the training supervisors.
 
 Validation: CPU tests replace tmux and the upload/submission boundary with local
 captures, then resolve all six supervisors through the real shell launchers. They
