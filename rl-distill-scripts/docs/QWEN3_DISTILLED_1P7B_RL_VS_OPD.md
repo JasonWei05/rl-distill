@@ -210,3 +210,25 @@ captures, then resolve all six supervisors through the real shell launchers. The
 check sources, output isolation, borrowing, allocation, OPD v1 settings, legacy
 student behavior, and rejection of missing/ambiguous initialization. This verifies
 configuration wiring, not GPU runtime behavior.
+
+## Comparison report
+
+[Report generator](../analysis/qwen3_distilled_1p7b_report.py) reads W&B histories
+and verified S3 evaluation summaries without submitting or changing jobs:
+
+```bash
+.venv/bin/python rl-distill-scripts/analysis/qwen3_distilled_1p7b_report.py --refresh
+```
+
+Outputs: [Markdown report](../figures/qwen3_distilled_1p7b_rl_vs_opd.md),
+[validation curves](../figures/qwen3_distilled_1p7b_rl_vs_opd.png), and a JSON ledger
+with source URIs and observation timestamps. Re-render the saved cache by omitting
+`--refresh`. Run `monitor_once.py` first to update job status; the report displays
+the status observation time separately from its generation time.
+
+The report includes all nine baseline evaluations (original 1.7B, distilled
+initialization, and 0.6B teacher, across three difficulties). New actual pass@k
+results appear only after the evaluation watcher validates their summaries.
+Training validation remains a separate metric, and raw-best selection includes
+step 0. Six CPU report tests passed. Compute matching remains pending the
+per-step trace-length ledger; the step-axis chart is not a FLOPs comparison.
