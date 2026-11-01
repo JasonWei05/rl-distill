@@ -236,9 +236,11 @@ step 0. Six CPU report tests passed. The step-axis chart is not a FLOPs comparis
 100-trace W&B tables, rescaled to the logged batch means. It preserves the earlier
 user-selected essential-FLOP convention and also reports the version counting
 all RL training samples. Missing metrics/tables stop the cumulative ledger;
-later steps are never spliced across a gap. Original teacher phases stop at
-470/680/910. Shared initial off-policy distillation is still pending, so the
-partial report does not claim a complete pipeline cost.
+later steps are never spliced across a gap. Each table is selected by its
+step-specific immutable W&B history pointer and verified SHA-256, resolving
+duplicate trace files from historical resumption. Original teacher phases stop
+at470/680/910. The partial report does not claim a complete pipeline cost while
+student training is unfinished.
 
 ```bash
 TOKENIZERS_PARALLELISM=false .venv/bin/python rl-distill-scripts/analysis/qwen3_d06_flops.py --refresh
@@ -249,5 +251,23 @@ refresh a subset. Raw trace tables stay on local storage under
 `/tmp/qwen3_d06_flops`; only numeric lengths, hashes, histories and ledgers are
 cached in the grid directory. Token counting uses the initialization checkpoint's
 actual tokenizer JSON; it matched Transformers on all 15 initial cached tables.
-Six arithmetic/coverage tests passed, including prompt prefill sharing, teacher
+Seven arithmetic/coverage tests passed, including prompt prefill sharing, teacher
 scoring, zero-group accounting, selected-checkpoint limits, and missing-step gaps.
+
+[Initial-distillation ledger](../analysis/qwen3_d06_initial_flops.py) reconstructs
+the shared 0.6B→1.7B initialization. It reads only prompt/response length columns
+from the1125 S3 training-view shards, verifies the dataset identity and file order
+against W&B, and replays the seeded distributed sampler. Prompt/response totals
+matched **all1000 logged training batches exactly**. Under the same arithmetic
+convention, the initialization cost is **3.235544 EFLOP**: **0.239437** for teacher
+trace generation and **2.996108** for off-policy student training. Validation,
+retries, checkpoint recomputation and pretraining remain excluded. This shared
+cost is reported separately from the six new training phases.
+
+```bash
+.venv/bin/python rl-distill-scripts/analysis/qwen3_d06_initial_flops.py
+```
+
+The derived length cache and `initial_flops.json` are in the grid state directory.
+Use `--refresh` to re-read S3/W&B inputs. The replay refuses to publish a total if
+any logged batch is missing or disagrees with the reconstructed token counts.

@@ -231,7 +231,14 @@ def render(ledger, output):
                 continue
             last = run["steps"][-1]
             lines.append(f"| {name} | {run['counted_through_step']} | {last['cumulative_essential']/1e18:.4f} | {last['cumulative_all_samples']/1e18:.4f} |")
-        lines += ["", "These phase costs stop at the last consecutive step with verified input data. Teacher phases, when available, stop at the selected frozen checkpoint. Shared initial distillation is still pending; no full-pipeline total is claimed.", ""]
+        lines += ["", "These phase costs stop at the last consecutive step with verified input data. Teacher phases, when available, stop at the selected frozen checkpoint. No full-pipeline total is claimed for unfinished runs.", ""]
+        initial = ledger["compute"].get("shared_initial_distillation")
+        if initial:
+            lines += [f"Shared 0.6B → 1.7B initialization: **{initial['total_flops']/1e18:.4f} EFLOP** "
+                      f"({initial['trace_generation_flops']/1e18:.4f} trace generation + "
+                      f"{initial['student_training_flops']/1e18:.4f} off-policy training). "
+                      "Replayed prompt/response token totals matched all 1,000 logged batches. "
+                      "This common cost is listed once, separately from the six new training phases.", ""]
     lines += [
               "Report the shared initial off-policy distillation cost, original teacher RL cost, and student RL/OPD cost separately. Equal steps do not imply equal samples, optimizer updates, or compute. Performance recovery does not establish that initial distillation erased pretraining knowledge. These are single-seed experiments; validation selects the best checkpoint.", ""]
     if ledger["observation_errors"]:
@@ -254,6 +261,14 @@ def main():
     if compute_path.exists():
         ledger["compute"] = json.loads(compute_path.read_text())
         ledger["flops_status"] = "Partial phase-by-phase FLOP ledger available. Shared initial distillation and complete end-to-end comparison remain pending."
+        initial_path = GRID / "initial_flops.json"
+        if initial_path.exists():
+            initial = json.loads(initial_path.read_text())
+            if initial["verified_training_steps"] != 1000 or initial["student_config_sha256"] != ledger["compute"]["model_sha256"]:
+                raise ValueError("shared-initialization ledger identity/coverage mismatch")
+            ledger["compute"]["shared_initial_distillation"] = initial
+            ledger["flops_status"] = "Shared initialization is verified; the six new training phases and full end-to-end comparison remain in progress."
+        ledger["observation_errors"] += [{**error, "stage": "compute"} for error in ledger["compute"].get("observation_errors", [])]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     write_json(args.output.with_suffix(".json"), ledger)
     render(ledger, args.output)

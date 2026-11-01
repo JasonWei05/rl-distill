@@ -20,6 +20,36 @@ CACHE = GRID / "flops_cache.json"
 METHOD = "d06_essential_flops_v1"
 
 
+def load_model_config():
+    path = GRID / "flops_model_config.json"
+    if not path.exists():
+        import boto3
+        source = json.loads(PLAN.read_text())["runs"][0]["student_init_s3_uri"] + "/config.json"
+        bucket, key = source[5:].split("/", 1)
+        raw = boto3.Session(profile_name="ml-worker").client("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
+        write_json(path, {"source": source, "sha256": hashlib.sha256(raw).hexdigest(), "config": json.loads(raw)})
+    return json.loads(path.read_text())
+
+
+def logged_tables(history):
+    """Use W&B's step-specific immutable table pointer, not file-list order."""
+    result = {}
+    for row in history:
+        value = row.get("train/generations")
+        if value is None:
+            continue
+        step = row["_step"]
+        if (type(step) is not int or step < 1 or not isinstance(value, dict)
+                or not str(value.get("path", "")).startswith("media/table/train/generations_")
+                or len(value.get("sha256", "")) != 64):
+            raise ValueError("invalid logged training-table identity")
+        entry = {"file": value["path"], "sha256": value["sha256"]}
+        if str(step) in result and result[str(step)] != entry:
+            raise ValueError(f"conflicting logged training-table references at step {step}")
+        result[str(step)] = entry
+    return result
+
+
 def model_constants(config):
     h, layers, width = (config[k] for k in ("hidden_size", "num_hidden_layers", "intermediate_size"))
     q, kv, d = (config[k] for k in ("num_attention_heads", "num_key_value_heads", "head_dim"))
@@ -148,8 +178,6 @@ def refresh(specs, selected, raw_root):
         if selected and spec["id"] not in selected:
             continue
         prior = cache["runs"].get(spec["id"], {})
-        tables = prior.get("tables", {})
-        names = {t["file"] for t in tables.values()}
         try:
             remote = api.run(spec["wandb_path"])
             rows = {}
@@ -158,12 +186,21 @@ def refresh(specs, selected, raw_root):
                     if item.get(key) is not None:
                         step = int(item["_step"])
                         rows.setdefault(step, {"_step": step})[key] = float(item[key])
+            references = logged_tables(remote.history(keys=["train/generations"], samples=100000, pandas=False))
+            references = {s: r for s, r in references.items() if spec["limit"] is None or int(s) <= spec["limit"]}
+            by_path = {r["file"]: (int(s), r["sha256"]) for s, r in references.items()}
+            tables = {s: t for s, t in prior.get("tables", {}).items()
+                      if s in references and all(t[k] == references[s][k] for k in ("file", "sha256"))}
+            names = {t["file"] for t in tables.values()}
             for file in remote.files(per_page=1000):
-                if not file.name.startswith("media/table/train/generations_") or file.name in names:
+                if file.name not in by_path or file.name in names:
                     continue
                 target = raw_root / spec["id"]
                 file.download(root=str(target), replace=False, exist_ok=True)
                 raw = (target / file.name).read_bytes()
+                expected_step, expected_sha = by_path[file.name]
+                if hashlib.sha256(raw).hexdigest() != expected_sha:
+                    raise ValueError("trace-table content differs from the logged SHA256")
                 table = json.loads(raw)
                 columns = table["columns"]
                 idx = {k: columns.index(k) for k in ("step", "input", "output", "score")}
@@ -171,8 +208,8 @@ def refresh(specs, selected, raw_root):
                 if len(steps) != 1:
                     raise ValueError("trace table mixes training steps")
                 step = steps.pop()
-                if spec["limit"] is not None and step > spec["limit"]:
-                    continue
+                if step != expected_step:
+                    raise ValueError("trace-table step differs from its history reference")
                 lengths = {key: [len(encoded.ids) for encoded in tokenizer.encode_batch([r[idx[column]] for r in table["data"]],
                             add_special_tokens=False)] for key, column in (("prompt", "input"), ("response", "output"))}
                 lengths.update(score=[float(r[idx["score"]]) for r in table["data"]], file=file.name,
@@ -182,10 +219,12 @@ def refresh(specs, selected, raw_root):
                     if any(old[k] != lengths[k] for k in ("prompt", "response", "score")):
                         raise ValueError(f"ambiguous trace tables at step {step}")
                 tables[str(step)] = lengths
-            cache["runs"][spec["id"]] = {**spec, "observed_at": now(), "history": [rows[s] for s in sorted(rows)], "tables": tables}
+            cache["runs"][spec["id"]] = {**spec, "observed_at": now(), "history": [rows[s] for s in sorted(rows)],
+                                         "table_references": references, "tables": tables}
             print(json.dumps({"run": spec["id"], "history_rows": len(rows), "trace_steps": len(tables)}), flush=True)
         except Exception as error:
             errors.append({"run": spec["id"], "error": f"{type(error).__name__}: {error}"})
+            print(json.dumps(errors[-1]), flush=True)
         cache.update(observed_at=now(), observation_errors=errors, tokenizer=tokenizer_identity)
         write_json(CACHE, cache)
     return cache
@@ -199,16 +238,23 @@ def main():
     args = parser.parse_args()
     specs = run_specs(json.loads(PLAN.read_text()))
     cache = refresh(specs, args.runs, args.raw_cache) if args.refresh else json.loads(CACHE.read_text())
-    model = json.loads((GRID / "flops_model_config.json").read_text())
+    model = load_model_config()
     consts = model_constants(model["config"])
     ledger = {"method": METHOD, "generated_at": now(), "model_source": model["source"], "model_sha256": model["sha256"],
               "model_constants": consts, "tokenizer": cache["tokenizer"], "runs": {},
+              "observation_errors": cache.get("observation_errors", []),
               "shared_initial_distillation": None,
               "notes": ["Algorithmic estimates, not GPU hardware counters.",
                         "Essential RL training counts only mixed-correctness groups; all-sample count is also shown.",
                         "Excludes validation, padding, checkpoint recompute, old-logprob recompute, and prompt-position LM head.",
                         "Same-step sampled trace lengths are rescaled to exact logged batch means; quadratic attention is estimated.",
-                        "Shared initial distillation remains uncounted; no full-pipeline total is claimed."]}
+                        "Shared initialization is reported separately; no full-pipeline total is claimed for unfinished runs."]}
+    initial_path = GRID / "initial_flops.json"
+    if initial_path.exists():
+        initial = json.loads(initial_path.read_text())
+        if initial["verified_training_steps"] != 1000 or initial["student_config_sha256"] != model["sha256"]:
+            raise ValueError("shared-initialization ledger identity/coverage mismatch")
+        ledger["shared_initial_distillation"] = initial
     for spec in specs:
         if spec["id"] in cache["runs"]:
             run = cache["runs"][spec["id"]]

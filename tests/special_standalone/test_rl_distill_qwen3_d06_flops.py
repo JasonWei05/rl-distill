@@ -70,3 +70,14 @@ def test_recipe_or_group_count_mismatch_fails(change):
     bad.update(change)
     with pytest.raises(ValueError):
         flops.step_cost("rl", toy_model(), bad, LENGTHS)
+
+
+def test_resumed_run_uses_logged_table_identity_not_ambiguous_file_list():
+    chosen = {"path": "media/table/train/generations_128_original.table.json", "sha256": "a"*64}
+    refs = flops.logged_tables([{"_step": 129, "train/generations": chosen}])
+    assert refs["129"] == {"file": chosen["path"], "sha256": "a"*64}
+    # A replayed table can exist among run files without being the table logged at this step.
+    assert refs["129"]["file"] != "media/table/train/generations_129_replayed.table.json"
+    with pytest.raises(ValueError, match="conflicting"):
+        flops.logged_tables([{"_step": 129, "train/generations": chosen},
+                             {"_step": 129, "train/generations": {**chosen, "sha256": "b"*64}}])
