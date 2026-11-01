@@ -27,6 +27,8 @@ PLAN = ROOT / "rl-distill-scripts/docs/QWEN3_DISTILLED_1P7B_RL_VS_OPD.plan.json"
 EVAL_ROOT = "s3://scale-ml/genai/rl-distill/qwen3-1p7b-d06s1000-evals-v1"
 EVAL_CODE_REF = "0773a137"
 VAL = "val-core/math/acc/mean@16"
+# Confirmed from the live d06 worker logs and W&B API. Historical controls remain in rl-distill.
+WANDB_ENTITY = "egarcial-cmu"
 
 
 def read_json(s3, uri):
@@ -77,7 +79,8 @@ def select_tasks(run, final_step, history):
     if run["teacher_s3_uri"]:
         tasks.append({"name": f"original-1p7b-rl-{run['difficulty']}", "band": run["difficulty"],
                       "source": "s3:" + run["teacher_s3_uri"], "roles": ["teacher", "original_base_rl"]})
-    return {"schema_version": 1, "run": run["id"], "best_step": best, "best_mean_at_16": rows[best],
+    return {"schema_version": 1, "run": run["id"], "wandb_path": f"{WANDB_ENTITY}/DAPO/{run['wandb_run_id']}",
+            "best_step": best, "best_mean_at_16": rows[best],
             "final_step": final_step, "validation_history": [{"step": s, "mean_at_16": rows[s]} for s in sorted(expected)],
             "tasks": tasks}
 
@@ -199,7 +202,7 @@ def main():
         if api is None:
             import wandb
             api = wandb.Api(timeout=60)
-        return api.run("rl-distill/DAPO/" + run_id).history(keys=[VAL], samples=100000, pandas=False)
+        return api.run(f"{WANDB_ENTITY}/DAPO/{run_id}").history(keys=[VAL], samples=100000, pandas=False)
 
     previous = None
     while True:
@@ -210,7 +213,7 @@ def main():
             except Exception as error:
                 states[run["id"]] = f"NEEDS_REVIEW: {type(error).__name__}: {error}"
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        payload = {"observed_at": now, "launch_enabled": args.launch, "runs": states}
+        payload = {"observed_at": now, "launch_enabled": args.launch, "wandb_entity": WANDB_ENTITY, "runs": states}
         temporary = GRID / "eval_watcher_state.tmp"
         temporary.write_text(json.dumps(payload, indent=2) + "\n")
         temporary.replace(GRID / "eval_watcher_state.json")

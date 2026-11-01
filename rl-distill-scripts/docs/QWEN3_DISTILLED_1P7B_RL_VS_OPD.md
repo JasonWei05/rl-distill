@@ -1,8 +1,9 @@
 # Distilled 1.7B: direct RL versus 1.7B RL teacher on-policy distillation
 
-Submitted 2026-11-01 **21:39Z** after user approval. All six supervisors are active;
-the latest check found all six jobs **QUEUED for team GPU quota**, with no worker
-pods yet. No evaluation jobs have been submitted. Scheduling: EKS, borrowing **false**,
+Submitted 2026-11-01 **21:39Z** after user approval. At **22:14Z**, OPD easy and RL
+medium have running worker containers and are setting up their training environments;
+the other four jobs remain queued for team GPU quota. All six supervisors are active,
+with no failures or restarts. No evaluation jobs have been submitted. Scheduling: EKS, borrowing **false**,
 priority **high**, **2 H100s per job** (12 if all six run concurrently), team `egp`,
 product `train.enterprise_rlvr`. No borrowing fallback.
 
@@ -21,6 +22,13 @@ snapshots are in `.scale_train_supervisors/d06-grid-20261101/`. The JSON plan be
 is the original configuration, not a live status file. Monitor live ScaleTrain
 status and worker logs alongside the supervisor's state; do not restart a job on
 an observation timeout or merely because it is queued.
+
+**W&B workspace:** new d06 runs are in `egarcial-cmu/DAPO`; historical reference
+runs remain in `rl-distill/DAPO`. This was verified against the live RL-medium and
+OPD-easy runs through both worker logs and the W&B API. Their old-workspace lookups
+returned not found. The evaluation handoff uses the new workspace and records its
+full history path in each evaluation manifest. Verification evidence is in
+`.scale_train_supervisors/d06-grid-20261101/verified_wandb_paths.json`.
 
 ## Question and initialization
 
