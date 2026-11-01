@@ -230,5 +230,24 @@ The report includes all nine baseline evaluations (original 1.7B, distilled
 initialization, and 0.6B teacher, across three difficulties). New actual pass@k
 results appear only after the evaluation watcher validates their summaries.
 Training validation remains a separate metric, and raw-best selection includes
-step 0. Six CPU report tests passed. Compute matching remains pending the
-per-step trace-length ledger; the step-axis chart is not a FLOPs comparison.
+step 0. Six CPU report tests passed. The step-axis chart is not a FLOPs comparison.
+
+[FLOP ledger](../analysis/qwen3_d06_flops.py) counts each phase from same-step
+100-trace W&B tables, rescaled to the logged batch means. It preserves the earlier
+user-selected essential-FLOP convention and also reports the version counting
+all RL training samples. Missing metrics/tables stop the cumulative ledger;
+later steps are never spliced across a gap. Original teacher phases stop at
+470/680/910. Shared initial off-policy distillation is still pending, so the
+partial report does not claim a complete pipeline cost.
+
+```bash
+TOKENIZERS_PARALLELISM=false .venv/bin/python rl-distill-scripts/analysis/qwen3_d06_flops.py --refresh
+```
+
+Use `--runs rl-medium opd-easy` (or `teacher-easy teacher-medium teacher-hard`) to
+refresh a subset. Raw trace tables stay on local storage under
+`/tmp/qwen3_d06_flops`; only numeric lengths, hashes, histories and ledgers are
+cached in the grid directory. Token counting uses the initialization checkpoint's
+actual tokenizer JSON; it matched Transformers on all 15 initial cached tables.
+Six arithmetic/coverage tests passed, including prompt prefill sharing, teacher
+scoring, zero-group accounting, selected-checkpoint limits, and missing-step gaps.

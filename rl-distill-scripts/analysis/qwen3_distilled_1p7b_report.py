@@ -222,7 +222,17 @@ def render(ledger, output):
     for row in ledger["evaluations"]:
         scores = " | ".join(f"{row['pass_at_k_pct'][str(k)]:.2f}" for k in (1, 2, 4, 8, 16, 32))
         lines.append(f"| {row['label']} | {row['band']} | {scores} | {row['own_nll_nats_per_token']:.4f} |")
-    lines += ["", "## Compute and interpretation", "", ledger["flops_status"], "",
+    lines += ["", "## Compute and interpretation", "", ledger["flops_status"], ""]
+    if ledger.get("compute"):
+        lines += ["Essential accounting follows the earlier figure's idealized mixed-correctness-only RL training convention. The second column includes every RL training sample. Both exclude validation, padding, checkpoint recomputation and old-log-probability recomputation; these are algorithmic estimates, not hardware measurements. One EFLOP is 10^18 FLOPs.", "",
+                  "| Phase | Counted through step | Essential EFLOP | All-sample EFLOP |", "|---|---:|---:|---:|"]
+        for name, run in ledger["compute"]["runs"].items():
+            if not run["steps"]:
+                continue
+            last = run["steps"][-1]
+            lines.append(f"| {name} | {run['counted_through_step']} | {last['cumulative_essential']/1e18:.4f} | {last['cumulative_all_samples']/1e18:.4f} |")
+        lines += ["", "These phase costs stop at the last consecutive step with verified input data. Teacher phases, when available, stop at the selected frozen checkpoint. Shared initial distillation is still pending; no full-pipeline total is claimed.", ""]
+    lines += [
               "Report the shared initial off-policy distillation cost, original teacher RL cost, and student RL/OPD cost separately. Equal steps do not imply equal samples, optimizer updates, or compute. Performance recovery does not establish that initial distillation erased pretraining knowledge. These are single-seed experiments; validation selects the best checkpoint.", ""]
     if ledger["observation_errors"]:
         lines += ["## Observation errors", "", "Cached observations may be older for the runs below; these are not proof of training failure.", ""]
@@ -240,6 +250,10 @@ def main():
     cache = refresh(plan, cache_path) if args.refresh else json.loads(cache_path.read_text())
     ledger = build_ledger(plan, cache, json.loads((GRID / "latest_status.json").read_text()),
                           json.loads((GRID / "reference_validation.json").read_text()))
+    compute_path = GRID / "flops_ledger.json"
+    if compute_path.exists():
+        ledger["compute"] = json.loads(compute_path.read_text())
+        ledger["flops_status"] = "Partial phase-by-phase FLOP ledger available. Shared initial distillation and complete end-to-end comparison remain pending."
     args.output.parent.mkdir(parents=True, exist_ok=True)
     write_json(args.output.with_suffix(".json"), ledger)
     render(ledger, args.output)
