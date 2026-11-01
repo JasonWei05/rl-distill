@@ -121,6 +121,18 @@ validation mean@16 curves, final and best observed scores, steps, generated toke
 and FLOPs. Trainer mean@16 estimates single-sample accuracy; its `best@16` is a
 bootstrap statistic and must not be labeled true pass@16.
 
+Reference curves re-fetched from W&B on 2026-11-01 (raw validation maxima, not the
+early-stopping threshold's selected checkpoint):
+
+| Original-base reference | Easy best / step | Medium best / step | Hard best / step |
+|---|---|---|---|
+| Direct 1.7B RL | 72.60% / 470 | 34.73% / 680 | 14.06% / 910 |
+| Same-size RL-teacher OPD v1 into original 1.7B base | 72.60% / 190 | 34.77% / 170 | 13.73% / 170 |
+
+All six reference runs finished. Full curves and source run IDs are cached in
+`.scale_train_supervisors/d06-grid-20261101/reference_validation.json`; history was
+queried one metric at a time to retain observations after resumption.
+
 After training, audit the full validation history to select the raw maximum and
 evaluate that checkpoint and the final checkpoint with 32 samples per question:
 actual pass@1/2/4/8/16/32, response lengths, truncation, and own-sample NLL as an
@@ -165,6 +177,25 @@ commit containing `scale_train/qwen3_eval_manifest.py` and the evaluator extensi
 they must not use the older training runtime pin. Six manifest validation tests
 passed. Evaluation jobs will be supervised with completion markers for their
 exact summaries, independently of the training supervisors.
+
+[Evaluation handoff](../scale_train/watch_qwen3_distilled_1p7b_evals.py) runs on the
+devbox with `--launch --watch`, under tmux `q3-d06-eval-handoff`. It checks each
+training receipt and best-HF completion identity, requires the full validation
+history through the final step, verifies each selected export, and starts one
+2-GPU/high-priority/borrowing-false evaluation job per completed training run.
+The OPD evaluation manifests also include the frozen original-base RL teacher.
+Best and final exports are deduplicated when identical. Existing launch intents
+without live supervisors are held for review instead of submitting duplicates.
+
+Watcher heartbeat: `.scale_train_supervisors/d06-grid-20261101/eval_watcher_state.json`.
+Evaluation states/manifests: `.scale_train_supervisors/q3-d06-eval-<arm>-<band>-v1/`.
+To stop automatic future eval submissions, stop exactly `q3-d06-eval-handoff`;
+already-submitted evaluations have their own `rl-q3-d06-eval-<arm>-<band>-v1`
+supervisors and ScaleTrain job IDs. The watcher does not alter training jobs.
+Fifteen CPU tests passed for the manifest/handoff logic, including raw-maximum
+selection, incomplete history, receipt mismatch, no launch before completion,
+dry-run non-submission, and duplicate prevention. A live read-only pass correctly
+classified all six queued training jobs as `WAITING_TRAINING`.
 
 Validation: CPU tests replace tmux and the upload/submission boundary with local
 captures, then resolve all six supervisors through the real shell launchers. They
