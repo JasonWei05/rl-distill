@@ -1,9 +1,12 @@
 # Distilled 1.7B: direct RL versus 1.7B RL teacher on-policy distillation
 
-Submitted 2026-11-01 **21:39Z** after user approval. At **22:14Z**, OPD easy and RL
-medium have running worker containers and are setting up their training environments;
-the other four jobs remain queued for team GPU quota. All six supervisors are active,
-with no failures or restarts. No evaluation jobs have been submitted. Scheduling: EKS, borrowing **false**,
+Submitted 2026-11-01 **21:39Z** after user approval. At **23:06Z**, all six original
+jobs are IN_PROGRESS with Running workers, active supervisors, and zero restarts.
+All six have independently verified resumable checkpoints. OPD easy reached
+35.29% validation mean accuracy at step 20 (10.73% initially); training remains
+in progress. See the [generated report](../figures/qwen3_distilled_1p7b_rl_vs_opd.md)
+and its observation timestamps for newer results. No final-evaluation jobs have
+been submitted yet. Scheduling: EKS, borrowing **false**,
 priority **high**, **2 H100s per job** (12 if all six run concurrently), team `egp`,
 product `train.enterprise_rlvr`. No borrowing fallback.
 
@@ -231,6 +234,19 @@ initialization, and 0.6B teacher, across three difficulties). New actual pass@k
 results appear only after the evaluation watcher validates their summaries.
 Training validation remains a separate metric, and raw-best selection includes
 step 0. Six CPU report tests passed. The step-axis chart is not a FLOPs comparison.
+
+The report also emits `qwen3_distilled_1p7b_rl_vs_opd_flops.png` with two compute
+views: training phase alone, and initialization + teacher RL + student training.
+It pairs each validation only with its exact-step cumulative compute; missing
+compute is not interpolated. The latter view charges each new model the shared
+initialization once and each OPD model its full frozen-teacher RL cost, without
+amortizing that teacher across students. This is a per-model pipeline estimate,
+not the aggregate compute consumed by the six-run study. Pretraining and
+validation are excluded. Original-base RL references stop at the selected teacher
+checkpoint; original-base OPD references remain off the FLOPs plot until their
+compute is collected. The JSON records essential and all-sample alternatives,
+omitted validation steps and compute observation timestamps. Three additional
+tests cover exact-step pairing, cost allocation, and missing/invalid coverage.
 
 [FLOP ledger](../analysis/qwen3_d06_flops.py) counts each phase from same-step
 100-trace W&B tables, rescaled to the logged batch means. It preserves the earlier

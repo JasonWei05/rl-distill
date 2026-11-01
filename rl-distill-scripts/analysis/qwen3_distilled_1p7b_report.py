@@ -176,6 +176,110 @@ def build_ledger(plan, cache, status, references):
             "flops_status": "Pending per-step trace-length ledger; steps are not compute matched."}
 
 
+def compute_comparison(ledger):
+    """Pair validation with exact-step compute; never interpolate across missing data.
+
+    Pipeline cost charges one shared initialization per new model and the full
+    frozen-teacher RL phase per OPD model. It does not amortize a teacher across
+    multiple students. An incomplete teacher ledger cannot supply a sunk cost.
+    """
+    compute = ledger.get("compute", {})
+    phases = compute.get("runs", {})
+    initial = compute.get("shared_initial_distillation")
+    initial_cost = initial["total_flops"] if initial and initial["verified_training_steps"] == 1000 else None
+    curves = []
+    for run in ledger["runs"] + ledger["references"]:
+        if run["validation"] is None or run["arm"] == "original_base_opd_v1":
+            continue  # No compute ledger for the historical OPD control yet.
+        reference = run["arm"] == "original_base_rl"
+        name = f"teacher-{run['band']}" if reference else run["id"]
+        phase = phases.get(name)
+        if phase is None:
+            continue
+        if phase["band"] != run["band"] or phase["arm"] != ("rl" if reference else run["arm"]):
+            raise ValueError("compute/validation run identity mismatch")
+        by_step = {r["step"]: r for r in phase["steps"]}
+        through = phase["counted_through_step"]
+        if sorted(by_step) != list(range(1, through + 1)):
+            raise ValueError("compute ledger is not a contiguous prefix")
+        teacher_costs = {"essential": 0.0, "all_samples": 0.0}
+        if run["arm"] == "opd":
+            teacher = phases.get(f"teacher-{run['band']}")
+            if (teacher is None or not teacher["steps"] or teacher.get("limit") is None
+                    or teacher["counted_through_step"] != teacher["limit"]
+                    or teacher["steps"][-1]["step"] != teacher["limit"]):
+                teacher_costs = None
+            else:
+                teacher_costs = {k: teacher["steps"][-1][f"cumulative_{k}"] for k in teacher_costs}
+        points, missing = [], []
+        for val in run["validation"]["curve"]:
+            step = val["step"]
+            if step != 0 and step not in by_step:
+                missing.append(step)
+                continue
+            point = dict(val)
+            for convention in ("essential", "all_samples"):
+                phase_cost = by_step[step][f"cumulative_{convention}"] if step else 0.0
+                point[f"phase_{convention}_flops"] = phase_cost
+                point[f"pipeline_{convention}_flops"] = (
+                    phase_cost if reference else
+                    initial_cost + teacher_costs[convention] + phase_cost
+                    if initial_cost is not None and teacher_costs is not None else None
+                )
+            points.append(point)
+        curves.append({"id": name, "arm": run["arm"], "band": run["band"], "points": points,
+                       "omitted_validation_steps": missing, "phase_observed_at": phase["observed_at"]})
+    return curves
+
+
+def render_compute(ledger, output):
+    """Show student-phase and unamortized pipeline views of the same observations."""
+    import matplotlib.pyplot as plt
+
+    curves = ledger.get("compute_comparison", [])
+    if not any(any(p["step"] > 0 for p in r["points"]) for r in curves):
+        return None
+    path = output.with_name(output.name + "_flops").with_suffix(".png")
+    fig, axes = plt.subplots(2, 3, figsize=(15, 8.5))
+    for row, view in enumerate(("phase", "pipeline")):
+        for band, ax in zip(("easy", "medium", "hard"), axes[row]):
+            for run in curves:
+                if run["band"] != band:
+                    continue
+                key = f"{view}_essential_flops"
+                points = [p for p in run["points"] if p[key] is not None]
+                if not points:
+                    continue
+                arm = run["arm"]
+                reference = arm.startswith("original_")
+                ax.plot([p[key] / 1e18 for p in points], [p["accuracy_pct"] for p in points],
+                        color="tab:blue" if arm.endswith("rl") else "tab:orange",
+                        linestyle="--" if reference else "-", alpha=0.5 if reference else 1,
+                        marker=None if reference else "o", markersize=3,
+                        label=LABELS[arm])
+            ax.set(title=f"DeepScaleR {band}", ylabel="Validation mean accuracy (%)",
+                   xlabel="Training phase (EFLOP)" if view == "phase" else
+                   "Initialization + teacher RL + student training (EFLOP)")
+            ax.set_xlim(left=0)
+            ax.set_ylim(bottom=0)
+            ax.grid(alpha=0.2)
+    handles = {}
+    for ax in axes.flat:
+        for handle, label in zip(*ax.get_legend_handles_labels()):
+            handles[label] = handle
+    fig.legend(handles.values(), handles.keys(), loc="lower center", bbox_to_anchor=(0.5, 0.045),
+               ncol=3, frameon=False)
+    fig.suptitle("Distilled 1.7B: direct RL vs 1.7B RL-teacher OPD v1 — compute comparison")
+    fig.text(0.5, 0.022, "Essential FLOPs; validation excluded. Bottom row charges each new model its initialization,"
+             " and each OPD model its full teacher RL cost.", ha="center", fontsize=9)
+    fig.text(0.5, 0.003, "Only exact-step compute/validation pairs are shown. Historical RL curves stop at the frozen"
+             " teacher checkpoints; new runs are in progress.", ha="center", fontsize=9)
+    fig.tight_layout(rect=(0, 0.10, 1, 0.95))
+    fig.savefig(path, dpi=170, bbox_inches="tight")
+    plt.close(fig)
+    return path
+
+
 def render(ledger, output):
     import matplotlib
     matplotlib.use("Agg")
@@ -205,6 +309,7 @@ def render(ledger, output):
     fig.tight_layout(rect=(0, 0.13, 1, 0.93))
     fig.savefig(output.with_suffix(".png"), dpi=170)
     plt.close(fig)
+    compute_plot = render_compute(ledger, output)
 
     lines = ["# Distilled 1.7B: RL versus OPD v1", "", f"Generated {ledger['generated_at']}; job status checked {ledger['status_observed_at']}.", "",
              "All new runs start independently from the 0.6B-base → 1.7B off-policy step-1000 checkpoint. OPD uses the frozen original-1.7B RL teachers. All new jobs use two H100s, high priority, borrowing false.", "",
@@ -239,6 +344,21 @@ def render(ledger, output):
                       f"{initial['student_training_flops']/1e18:.4f} off-policy training). "
                       "Replayed prompt/response token totals matched all 1,000 logged batches. "
                       "This common cost is listed once, separately from the six new training phases.", ""]
+        if compute_plot:
+            lines += [f"![Compute comparison]({compute_plot.name})", "",
+                      "Top row: each model's training phase only. Bottom row: cumulative cost including the common initialization for each new model, plus the full frozen-teacher RL cost for each OPD model. Teacher cost is not amortized across students; pretraining cost is outside this comparison. Original-base RL starts without the extra initial distillation. Historical original-base OPD is omitted because its compute has not been collected.", "",
+                      "Latest validation with matching, consecutive compute coverage (these are partial-run observations, not final results):", "",
+                      "| Model | Difficulty | Step | Validation (%) | Phase essential EFLOP | Pipeline essential EFLOP |",
+                      "|---|---|---:|---:|---:|---:|"]
+            for run in ledger["compute_comparison"]:
+                if not run["points"]:
+                    continue
+                point = run["points"][-1]
+                total = point["pipeline_essential_flops"]
+                total_text = f"{total/1e18:.4f}" if total is not None else "Pending"
+                lines.append(f"| {LABELS[run['arm']]} | {run['band']} | {point['step']} | "
+                             f"{point['accuracy_pct']:.2f} | {point['phase_essential_flops']/1e18:.4f} | {total_text} |")
+            lines += ["", "Curves use exact checkpoint steps, without interpolating missing compute. Both essential and all-sample costs are retained in the JSON ledger. Check each phase's observation time and omitted validation steps there when the compute collector trails training.", ""]
     lines += [
               "Report the shared initial off-policy distillation cost, original teacher RL cost, and student RL/OPD cost separately. Equal steps do not imply equal samples, optimizer updates, or compute. Performance recovery does not establish that initial distillation erased pretraining knowledge. These are single-seed experiments; validation selects the best checkpoint.", ""]
     if ledger["observation_errors"]:
@@ -269,6 +389,7 @@ def main():
             ledger["compute"]["shared_initial_distillation"] = initial
             ledger["flops_status"] = "Shared initialization is verified; the six new training phases and full end-to-end comparison remain in progress."
         ledger["observation_errors"] += [{**error, "stage": "compute"} for error in ledger["compute"].get("observation_errors", [])]
+    ledger["compute_comparison"] = compute_comparison(ledger)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     write_json(args.output.with_suffix(".json"), ledger)
     render(ledger, args.output)

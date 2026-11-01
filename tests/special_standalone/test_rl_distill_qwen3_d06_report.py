@@ -67,3 +67,61 @@ def test_missing_or_nonmonotone_passk_is_not_reported():
         report.evaluation_row(summary, **kwargs)
     with pytest.raises(ValueError):
         report.evaluation_row({"band": "easy", report.VAL: 0.7}, **kwargs)
+
+
+def compute_fixture():
+    def phase(arm, n, limit=None):
+        return {"arm": arm, "band": "easy", "observed_at": "now", "limit": limit,
+                "counted_through_step": n,
+                "steps": [{"step": s, "cumulative_essential": s * 10.0,
+                           "cumulative_all_samples": s * 20.0} for s in range(1, n + 1)]}
+
+    return {
+        "runs": [{"id": "rl-easy", "arm": "rl", "band": "easy", "validation": {
+            "curve": [{"step": s, "accuracy_pct": 10 + s} for s in (0, 10, 20)]}},
+                 {"id": "opd-easy", "arm": "opd", "band": "easy", "validation": {
+            "curve": [{"step": s, "accuracy_pct": 10 + s} for s in (0, 10, 20)]}}],
+        "references": [{"arm": "original_base_rl", "band": "easy", "validation": {
+            "curve": [{"step": s, "accuracy_pct": 30 + s} for s in (0, 10, 20, 30)]}}],
+        "compute": {"shared_initial_distillation": {"verified_training_steps": 1000, "total_flops": 1000},
+                    "runs": {"rl-easy": phase("rl", 10), "opd-easy": phase("opd", 19),
+                             "teacher-easy": phase("rl", 20, limit=20)}},
+    }
+
+
+def test_compute_pairs_exact_steps_and_charges_teacher_only_to_opd():
+    curves = {r["id"]: r for r in report.compute_comparison(compute_fixture())}
+    rl, opd, teacher = (curves[k] for k in ("rl-easy", "opd-easy", "teacher-easy"))
+    assert [p["step"] for p in opd["points"]] == [0, 10]  # No interpolation to step 20.
+    assert opd["omitted_validation_steps"] == [20]
+    assert rl["points"][-1]["pipeline_essential_flops"] == 1100  # Initialization + RL.
+    assert opd["points"][-1]["pipeline_essential_flops"] == 1300  # + full frozen teacher.
+    assert opd["points"][-1]["pipeline_all_samples_flops"] == 1600
+    assert teacher["points"][-1]["step"] == 20  # Frozen teacher, not later historical validation.
+    assert teacher["points"][-1]["pipeline_essential_flops"] == 200  # No extra initialization.
+    assert teacher["omitted_validation_steps"] == [30]
+
+
+def test_incomplete_teacher_or_initial_cost_cannot_supply_pipeline_total():
+    ledger = compute_fixture()
+    teacher = ledger["compute"]["runs"]["teacher-easy"]
+    teacher["steps"].pop()
+    teacher["counted_through_step"] = 19
+    curves = {r["id"]: r for r in report.compute_comparison(ledger)}
+    assert curves["opd-easy"]["points"][-1]["phase_essential_flops"] == 100
+    assert curves["opd-easy"]["points"][-1]["pipeline_essential_flops"] is None
+    assert curves["rl-easy"]["points"][-1]["pipeline_essential_flops"] == 1100
+    ledger["compute"]["shared_initial_distillation"] = None
+    assert all(p["pipeline_essential_flops"] is None for r in report.compute_comparison(ledger)
+               if r["arm"] in ("rl", "opd") for p in r["points"])
+
+
+def test_compute_identity_and_contiguous_coverage_are_required():
+    ledger = compute_fixture()
+    ledger["compute"]["runs"]["opd-easy"]["band"] = "medium"
+    with pytest.raises(ValueError, match="identity"):
+        report.compute_comparison(ledger)
+    ledger = compute_fixture()
+    ledger["compute"]["runs"]["rl-easy"]["steps"].pop(3)
+    with pytest.raises(ValueError, match="contiguous"):
+        report.compute_comparison(ledger)
