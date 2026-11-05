@@ -24,6 +24,6 @@ tmux new-session -d -s "rl-${name}" "env -u AWS_PROFILE python3 rl-distill-scrip
   --relaunch-on-cancel --relaunch-on-failure --max-relaunches ${MAX_RELAUNCHES:-20} --quick-cancel-seconds 300 --max-quick-cancels 3 --failure-backoff-seconds ${FAILURE_BACKOFF_SECONDS:-900} --max-failure-backoff-seconds ${MAX_FAILURE_BACKOFF_SECONDS:-3600} \
   --launch-log ${sup}/launch.log --monitor-log ${sup}/monitor.log --state-file ${sup}/state.json --stop-file ${sup}/STOP --pod-log-dir ${sup}/pod-logs \
   --completion-marker-s3-uri ${MARKER} \
-  -- env CODE_REF=${CODE_REF} STAGE=${STAGE} ALLOW_BORROWING=${ALLOW_BORROWING} JOB_NAME=${name:0:60} EXTRA_ENV_VARS=${extra} \
+  -- env CODE_REF=${CODE_REF} STAGE=${STAGE} ALLOW_BORROWING=${ALLOW_BORROWING} GPUS=${GPUS:-} DEADLINE_HOURS=${DEADLINE_HOURS:-72} JOB_NAME=${name:0:60} EXTRA_ENV_VARS=${extra} \
   bash rl-distill-scripts/scale_train/evolm/launch_evolm_st.sh --image ${IMG} 2>&1 | tee -a ${sup}/supervisor.out"
 echo "started supervisor rl-${name} (state ${sup}, done when ${MARKER} exists, code ${CODE_REF})"
