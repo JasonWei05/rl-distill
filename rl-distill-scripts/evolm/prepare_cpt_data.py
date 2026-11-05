@@ -5,13 +5,15 @@ class: Llama-2 tokenizer, bos=False, eos=True per document, chunk_size 2049 * 81
 * every worker's _create_cache rmtree()s the SHARED chunk cache at startup, so a worker that starts late deletes the chunks of
   one that is already writing (deterministic with fewer files than CPUs: their scripts use os.cpu_count() workers). The
   processor's own _cleanup_cache already clears it once before the workers spawn, so the per-worker wipe is dropped;
-* num_workers = min(CPUs, files): one parquet file is one work item.
+* num_workers = min(CPUs, files): one parquet file is one work item; the soft open-file limit is raised to the hard one (the parent
+  holds several pipes per worker: 192 workers hit "Too many open files" at the pods' default soft limit) and bounds the workers.
 
     python prepare_cpt_data.py --input-dir /tmp/evolm_raw/finemath --output-dir /tmp/evolm_data/continued_pretrain/finemath/train \
         --tokenizer-dir /tmp/evolm_tokenizer
 """
 import argparse
 import os
+import resource
 import time
 from pathlib import Path
 
@@ -43,7 +45,9 @@ def main() -> None:
     args = ap.parse_args()
     n_files = len(list(args.input_dir.rglob("*.parquet")))
     assert n_files, f"no parquet files under {args.input_dir}"
-    workers = args.num_workers or min(os.cpu_count(), n_files)
+    _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    workers = args.num_workers or min(os.cpu_count(), n_files, max(1, (hard - 256) // 16))
     dp.BaseWorker._create_cache = _create_cache_without_wipe
     # FinemathDataRecipe == FinewebDataRecipe (their two scripts differ only in the class name and worker count)
     recipe = FinemathDataRecipe(tokenizer=Tokenizer(args.tokenizer_dir), chunk_size=args.chunk_size)
