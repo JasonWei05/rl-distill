@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Tokenize parquet text into litdata token chunks exactly as EvoLM's litgpt/scripts/prepare_{finemath,fineweb}.py do (same recipe
+class: Llama-2 tokenizer, bos=False, eos=True per document, chunk_size 2049 * 8192), with two fixes to their DataProcessor call:
+
+* every worker's _create_cache rmtree()s the SHARED chunk cache at startup, so a worker that starts late deletes the chunks of
+  one that is already writing (deterministic with fewer files than CPUs: their scripts use os.cpu_count() workers). The
+  processor's own _cleanup_cache already clears it once before the workers spawn, so the per-worker wipe is dropped;
+* num_workers = min(CPUs, files): one parquet file is one work item.
+
+    python prepare_cpt_data.py --input-dir /tmp/evolm_raw/finemath --output-dir /tmp/evolm_data/continued_pretrain/finemath/train \
+        --tokenizer-dir /tmp/evolm_tokenizer
+"""
+import argparse
+import os
+import time
+from pathlib import Path
+
+from litgpt.litdata.processing import data_processor as dp
+from litgpt.scripts.prepare_finemath import FinemathDataRecipe
+from litgpt.tokenizer import Tokenizer
+
+
+_create_cache = dp.BaseWorker._create_cache
+
+
+def _create_cache_without_wipe(self) -> None:
+    """BaseWorker._create_cache minus its shutil.rmtree of the shared chunk dir (workers are forked: the patch is inherited)."""
+    rmtree = dp.shutil.rmtree
+    dp.shutil.rmtree = lambda *args, **kwargs: None
+    try:
+        _create_cache(self)
+    finally:
+        dp.shutil.rmtree = rmtree
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--input-dir", type=Path, required=True)
+    ap.add_argument("--output-dir", type=Path, required=True)
+    ap.add_argument("--tokenizer-dir", type=Path, required=True)
+    ap.add_argument("--chunk-size", type=int, default=2049 * 8192)
+    ap.add_argument("--num-workers", type=int, default=0, help="default min(os.cpu_count(), #parquet files)")
+    args = ap.parse_args()
+    n_files = len(list(args.input_dir.rglob("*.parquet")))
+    assert n_files, f"no parquet files under {args.input_dir}"
+    workers = args.num_workers or min(os.cpu_count(), n_files)
+    dp.BaseWorker._create_cache = _create_cache_without_wipe
+    # FinemathDataRecipe == FinewebDataRecipe (their two scripts differ only in the class name and worker count)
+    recipe = FinemathDataRecipe(tokenizer=Tokenizer(args.tokenizer_dir), chunk_size=args.chunk_size)
+    start = time.time()
+    dp.DataProcessor(input_dir=str(args.input_dir), output_dir=str(args.output_dir), num_workers=workers, num_downloaders=1).run(recipe)
+    print(f"PREPARE_DONE {args.input_dir} -> {args.output_dir}: {n_files} files, {workers} workers, {time.time() - start:.0f}s")
+
+
+if __name__ == "__main__":
+    main()
