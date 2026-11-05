@@ -9,6 +9,8 @@ class: Llama-2 tokenizer, bos=False, eos=True per document, chunk_size 2049 * 81
   1-GPU ScaleTrain pod sees the node's 192 CPUs but is limited to 18: 192 workers ran 18x slower and hung at 57/192 files once
   workers died in its 192 GiB memory limit). The soft open-file limit is raised to the hard one (the parent holds several pipes
   per worker: 192 workers hit "Too many open files" at the pods' default soft limit) and bounds the workers.
+* fast_dev_run=False: litdata defaults it to True (DATA_OPTIMIZER_FAST_DEV_RUN=1) and, as isinstance(True, int), keeps w[:True] =
+  ONE item per worker, silently dropping every file beyond the first per worker whenever workers < files.
 
     python prepare_cpt_data.py --input-dir /tmp/evolm_raw/finemath --output-dir /tmp/evolm_data/continued_pretrain/finemath/train \
         --tokenizer-dir /tmp/evolm_tokenizer
@@ -66,7 +68,8 @@ def main() -> None:
     # FinemathDataRecipe == FinewebDataRecipe (their two scripts differ only in the class name and worker count)
     recipe = FinemathDataRecipe(tokenizer=Tokenizer(args.tokenizer_dir), chunk_size=args.chunk_size)
     start = time.time()
-    dp.DataProcessor(input_dir=str(args.input_dir), output_dir=str(args.output_dir), num_workers=workers, num_downloaders=1).run(recipe)
+    dp.DataProcessor(input_dir=str(args.input_dir), output_dir=str(args.output_dir), num_workers=workers, num_downloaders=1,
+                     fast_dev_run=False).run(recipe)
     print(f"PREPARE_DONE {args.input_dir} -> {args.output_dir}: {n_files} files, {workers} workers, {time.time() - start:.0f}s")
 
 
