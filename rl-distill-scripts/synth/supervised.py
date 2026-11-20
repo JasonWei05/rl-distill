@@ -77,6 +77,7 @@ class Supervised:
       backward(batch)   backpropagates the batch's loss; returns it and the batch's token count
       evaluate()        records what is due at self.step (also called once at step 0)
       stopped()         why to stop before max_steps, if it should (the DONE reason)
+    A run whose logged loss is not finite stops there (DONE reason "diverged").
     """
 
     def __init__(self, a, hf, init, s, meta, records):
@@ -154,8 +155,8 @@ class Supervised:
             self.evaluate()
             self.save()
         batches = self.batches(self.step + 1)
-        t0, tokens = time.perf_counter(), 0
-        while self.step < s["max_steps"] and not self.stopped():
+        t0, tokens, reason = time.perf_counter(), 0, None
+        while self.step < s["max_steps"] and not (reason := self.stopped()):
             loss, grad_norm, n = self.train_step(batches.next())
             tokens += n
             if self.step % s["log_every"] == 0:
@@ -166,10 +167,13 @@ class Supervised:
                 wandb.log(m, step=self.step)
                 print(f"step {self.step} " + " ".join(f"{k.split('/')[1]} {v:.4g}" for k, v in m.items()), flush=True)
                 t0, tokens = time.perf_counter(), 0
+                if not math.isfinite(m["train/loss"]):  # it never recovers
+                    reason = "diverged"
+                    break
             t = time.perf_counter()
             self.evaluate()
             if self.step % s["save_every"] == 0 or self.step == s["max_steps"]:
                 self.save()
             t0 += time.perf_counter() - t  # perf/* time the training steps only
-        write_json(os.path.join(self.out, "DONE"), {"step": self.step, "reason": self.stopped() or "max_steps"})
+        write_json(os.path.join(self.out, "DONE"), {"step": self.step, "reason": reason or "max_steps"})
         wandb.finish()

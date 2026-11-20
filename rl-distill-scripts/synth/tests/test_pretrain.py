@@ -48,7 +48,7 @@ def toy(source, tmp_path_factory):
     rows of 64."""
     cfg = load_config(os.path.join(SYNTH, "configs", "chess_pretrain.yaml"))
     cfg["corpus"].update(files=10, part_files=4)
-    cfg["pretrain"].update(context=64, batch=32, step_tokens=1900, vals=4, saves=2, log_every=5)
+    cfg["pretrain"].update(context=64, batch=32, step_tokens=1900, saves=2, log_every=5)
     out = str(tmp_path_factory.mktemp("corpus"))
     build(cfg, out, lambda i: source[i], workers=2)
     return out
@@ -177,8 +177,8 @@ def test_schedule():
 
 
 def test_train_and_resume(toy, tmp_path):
-    """40 steps in one go, and as 20 + a resumed 20: the validation loss at step 0, every quarter of the steps and the
-    last; checkpoints at half and the last; the resume restores the weights, optimizer and records, and both runs end
+    """40 steps in one go, and as 20 + a resumed 20: the validation loss at step 0 and every 10 steps; checkpoints at
+    half and the last; the resume restores the weights, optimizer and records, and both runs end
     equal up to run-to-run noise (the bf16 backward is not deterministic); the loss falls, and the last step's lr is the
     cosine's."""
     trainer(toy, tmp_path / "a").run()
@@ -201,6 +201,13 @@ def test_train_and_resume(toy, tmp_path):
     assert abs(va[0]["val_loss"] / vb[0]["val_loss"] - 1) < 2e-3 and abs(va[-1]["val_loss"] / vb[-1]["val_loss"] - 1) < 0.03
     assert b.s["warmup"] == 2 and abs(b.opt.param_groups[0]["lr"] - cosine_lr(39, 3e-3, 2, 40, 3e-4)) < 1e-12
     assert json.load(open(tmp_path / "a" / "run.json"))["tokens"] == 40 * 1900
+
+
+def test_a_diverged_run_stops(toy, tmp_path):
+    """A run whose loss stops being finite (here: an absurd lr) ends at the next logged step, marked diverged."""
+    trainer(toy, tmp_path, lr=1e6).run()
+    done = json.load(open(tmp_path / "DONE"))
+    assert done["reason"] == "diverged" and done["step"] < 40 and done["step"] % 5 == 0
 
 
 def test_another_run_is_not_resumed(toy, tmp_path):

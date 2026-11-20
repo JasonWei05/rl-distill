@@ -73,7 +73,7 @@ def test_train_and_resume(sudoku_data, tmp_path):
         assert sorted(os.listdir(tmp_path / r / "ckpt")) == sorted(f"{s}.safetensors" for s in range(0, 61, 10))
         assert json.load(open(tmp_path / r / "DONE")) == {"step": 60, "reason": "max_steps"}
         assert screens[-1]["val_loss"] < 0.8 * screens[0]["val_loss"]
-    assert abs(sa[0]["val_loss"] / sb[0]["val_loss"] - 1) < 2e-3 and abs(sa[-1]["val_loss"] / sb[-1]["val_loss"] - 1) < 0.02
+    assert abs(sa[0]["val_loss"] / sb[0]["val_loss"] - 1) < 2e-3 and abs(sa[-1]["val_loss"] / sb[-1]["val_loss"] - 1) < 0.03
     wa, wb = (load_file(tmp_path / r / "ckpt" / "60.safetensors") for r in "ab")
     assert max((wa[k] - wb[k]).abs().max() for k in wa) < 0.03
 

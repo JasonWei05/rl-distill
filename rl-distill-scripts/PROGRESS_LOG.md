@@ -50,7 +50,8 @@ each part's games in a seeded permutation: every run reads a prefix of the same 
 decreasing, into 256 rows of 1024: every row starts at a game's <bos>, 251-252 rows used (97.7% of a batch is games);
 ordinary causal attention; loss on every token after its game's <bos>. One run per token budget (no slicing a longer
 run); AdamW (0.9, 0.95), weight decay 0.1 (not on the norms), clip 1.0, warmup 5% of the steps, cosine to 10% of the
-peak lr; fp32 masters, bf16 compiled forward; validation loss 50 times a run, 10 checkpoints. lr per size from a sweep
+peak lr; fp32 masters, bf16 compiled forward; validation loss before the first step and every 10 steps (user; ~26% more
+time: a pass over the validation games costs ~2.6 steps), 10 checkpoints. lr per size from a sweep
 at 1B tokens (planned: 5e-4, 1e-3, 2e-3, 4e-3). Tried and dropped (user: no variable length): one game per row with
 variable shapes (100M 242K tokens/s: the static compile is lost), a per-game attention mask (249K).
 
@@ -65,7 +66,10 @@ final code. Reproduction of their logged run (100M, 1.0679B tokens, lr 2e-3 -> 1
 layout, before the layout change: validation 0.5356 against their checkpoint's 0.5451 on the same blocks, ahead at every
 point of the curve (0.749 vs their logged 0.768 at 10%), 421K tokens/s, 42 min
 (/tmp/synth/runs/chess_pretrain_theirs, W&B synth-chess_pretrain / repro-100m-1.07B-lr2e-3). The same run on the packed
-layout: running (W&B repro-packed-100m-1.07B-lr2e-3; their checkpoint: 0.510 over whole validation games).
+layout (W&B repro-packed-100m-1.07B-lr2e-3): **0.4908** over the whole validation games against their checkpoint's
+0.5099 on the same rows (375K tokens/s with the other GPUs busy, 48 min). On real batches (170 steps, 187,619 games):
+every row starts at a game's <bos>, all batches are 256 x 1024, 251-252 rows hold games, and the only games not whole
+are the two over 1024 tokens (their ends are dropped). A run whose logged loss is not finite stops (DONE "diverged").
 
 **Status / next.** Sweep not launched: the user picks the token grid ({1, 2, 5}B or {0.5, 1, 2, 5, 10}B) and where it
 runs (local GPUs or a pod; a pod needs the corpus on S3 under data/chess_pretrain). SFT / RL on the new models needs a

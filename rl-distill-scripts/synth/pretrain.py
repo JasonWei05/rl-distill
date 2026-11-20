@@ -13,9 +13,9 @@ model size, token budget, peak lr and init seed per run.
   to pretrain.min_lr x --lr at the last step. AdamW (0.9, 0.95), weight decay pretrain.weight_decay (not on the norms),
   grad-norm clip 1.0. fp32 master weights, bf16 compute (the forward is compiled), --chunk rows per forward (gradient
   accumulation: the same update for any chunk).
-- The validation loss (the same loss over the corpus's validation games, packed likewise) at step 0, every
-  1 / pretrain.vals of the steps and at the last (val.jsonl); a checkpoint likewise every 1 / pretrain.saves of them
-  (supervised.py). export.py turns a checkpoint into an HF model directory (sft.py --init).
+- The validation loss (the same loss over the corpus's validation games, packed likewise) before the first step, every
+  pretrain.val_every steps and at the last (val.jsonl); a checkpoint at step 0, every 1 / pretrain.saves of the steps
+  and at the last (supervised.py). export.py turns a checkpoint into an HF model directory (sft.py --init).
 
     python pretrain.py --data /tmp/synth/data/chess_pretrain --size 100m --tokens 1e9 --lr 1e-3 --seed 0 --chunk 32 \
         --out /tmp/synth/runs/chess_pretrain/pretrain/100m_1B_lr0.001_s0 --wandb-project synth-chess-pretrain --wandb-id x
@@ -93,10 +93,9 @@ class Pretrain(Supervised):
         have = sum(self.corpus.meta["parts"])
         assert 2 <= steps and steps * self.step_tokens <= have, \
             f"{steps} steps of {self.step_tokens} tokens; the corpus holds {have} (corpus.py --parts builds more)"
-        every = lambda n: -(-steps // n)  # every 1 / n of the steps
         s = {"lr": a.lr, "min_lr": p["min_lr"] * a.lr, "warmup": max(1, round(p["warmup"] * steps)), "decay_steps": steps,
              "max_steps": steps, "weight_decay": p["weight_decay"], "decay_norms": False, "log_every": p["log_every"],
-             "val_every": every(p["vals"]), "save_every": every(p["saves"])}
+             "val_every": p["val_every"], "save_every": -(-steps // p["saves"])}  # a save every 1 / saves of the steps
         hf = hf_config(a.size, c["vocab"], self.context, bos=c["bos"], eos=c["eos"], pad=None)
         meta = {"config": {k: cfg[k] for k in ("name", "corpus", "pretrain")}, "size": a.size, "tokens": int(a.tokens),
                 "lr": a.lr, "seed": a.seed, "hf": hf}
