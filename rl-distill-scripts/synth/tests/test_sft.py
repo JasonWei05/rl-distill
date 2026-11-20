@@ -63,7 +63,7 @@ def test_train_and_resume(sudoku_data, tmp_path):
     os.remove(tmp_path / "b" / "DONE")
     b = run(sudoku_data, tmp_path / "b")
     saved = load_file(tmp_path / "b" / "ckpt" / "30.safetensors")
-    assert b.step == 30 and [r["step"] for r in b.screens] == [0, 20]
+    assert b.step == 30 and [r["step"] for r in b.records["screen"]] == [0, 20]
     assert all(torch.equal(b.params[k].detach().cpu(), saved[k]) for k in saved)
     assert b.opt.state_dict()["state"][0]["step"] == 30
     b.run()

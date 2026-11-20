@@ -12,6 +12,67 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (code + checks; sweep not launched)
+
+**Goal (user).** Redo the pretraining for a suite of sizes (50M / 100M / 200M / 410M) x token budgets with one tuned
+recipe; a pretrain.py that shares its machinery with sft.py, clean, benchmarked and tested. Later the same day: every
+pretraining block must start at the beginning of a game (fixed-size packing, no variable-length rows), and <bos> / <eos>
+used the same way in pretraining, SFT, RL and evaluation.
+
+**Why redo it.** The released checkpoints (HF chess-pre-to-post, 135 pretraining repos) come from a sweep over FLOP
+budgets (tokens = alpha C / 6N: no two sizes at the same tokens), one lr for every size (Table 3: 1e-3 -> 1e-4, 524K
+tokens / step; every logged 6.5e18 / 3.3e19 run instead 2e-3 -> 1e-5 at 262K), master weights and AdamW state in bf16
+(`latest/model.safetensors` is BF16, optimizer.bin 2 x params x 2 bytes), and our 100M base (0.53B tokens) got only
+~1-2K steps. Their loader also cuts the stream of games into 1024-token blocks: 13.3% of the tokens sit in the game cut
+at a block's start, with no opening in context; their released 100M / 1.07B scores 0.78 on those and 0.51 on the rest
+(0.545 over cut blocks of our validation files; their log: 0.551 on theirs).
+
+**Code (`synth/`).** `supervised.py`: what `sft.py` and `pretrain.py` share (batches made in the background, AdamW +
+warmup-cosine lr, the resumable run: checkpoints, state, records, logging, the step loop); `sft.py` on it (317 -> 210
+lines; a refactor: chess fp32 per-step losses identical to the old code over 8 steps, sudoku bf16 equal through step 20,
+then the usual run-to-run noise). `corpus.py`: an HF repo of token files -> uint8 parts + held-out validation games
+(resumable, waits out the hub's rate limit); `games`, `packed`. `pretrain.py`: one size / token budget / lr / seed per
+run. `bench_pretrain.py`; `configs/chess_pretrain.yaml`; `plan.py pretrain`; `model.py`: the Qwen3 sizes 20m ... 410m
+(their released configs; 100m = 101,534,208 parameters, their count) and HF init for Qwen3 (Qwen2 init bit-identical to
+before); `export.py` takes pretraining runs (-> `sft.py --init`); `tasks.Chess(bos=true)`: RL / evaluation prompts start
+with <bos> as the SFT rows and the pretraining games do (off for the existing datasets: their released pipeline has none).
+
+**Data.** HF chess-pre-to-post/pretrain_v1_20b @07dd1b70 (= pavelslab-nyu/pretrain_v1_54B): Blitz / Rapid Lichess games
+of 2022, >= 10 plies, average Elo 800-3000 "sampled to balance" (no Elo in the tokens, no histogram published),
+decontaminated against the puzzle sets; 47,090 files, ~54B tokens; a game is <bos>, LAN moves, <eos> (mean 70.5 plies,
+230 tokens; 25.4% end in mate; e4 60%, d4 26%). The games are already in a shuffled order (length / mate / opening
+autocorrelation at lag 1 within noise over 1.27M games; per-file spread = chance). Corpus: files [0, 2) validation
+(2,294,009 tokens, 9,920 games), the next 9,216 files = 36 parts = 10,571,717,412 tokens, on the devbox at
+/tmp/synth/data/chess_pretrain (not on S3 yet).
+
+**Layout and recipe.** Step s trains on the games beginning in its 256,000 tokens of the fixed order (parts in order,
+each part's games in a seeded permutation: every run reads a prefix of the same batches), packed whole, first-fit
+decreasing, into 256 rows of 1024: every row starts at a game's <bos>, 251-252 rows used (97.7% of a batch is games);
+ordinary causal attention; loss on every token after its game's <bos>. One run per token budget (no slicing a longer
+run); AdamW (0.9, 0.95), weight decay 0.1 (not on the norms), clip 1.0, warmup 5% of the steps, cosine to 10% of the
+peak lr; fp32 masters, bf16 compiled forward; validation loss 50 times a run, 10 checkpoints. lr per size from a sweep
+at 1B tokens (planned: 5e-4, 1e-3, 2e-3, 4e-3). Tried and dropped (user: no variable length): one game per row with
+variable shapes (100M 242K tokens/s: the static compile is lost), a per-game attention mask (249K).
+
+**Speed (devbox H100, game tokens / s, a run alone).** 20m 1.84M (64 rows per forward, 8 GB), 50m 690K (64, 20 GB),
+100m 394K (32, 16 GB), 200m 202K (32, 31 GB), 410m 113K (16, 28 GB): 1B tokens in 9 min / 24 min / 42 min / 83 min /
+2.5 h; 3-7% below the cut-stream layout (the padding). torch.compile 1.57x; SDPA's own GQA, bf16 norms, max-autotune:
+no gain; optimizer + clip + batch ~4 ms of a ~600 ms step; the loader packs a step in ~10 ms. Runs sharing a GPU lose
+throughput (2 x 50m -11%, 4 x -20%, 2 x 100m -19%; no MPS): one run per GPU.
+
+**Checks.** Tests: test_pretrain.py (11) and the rest of the suite, 61 single-GPU + 14 two-GPU (fastrl) passed on the
+final code. Reproduction of their logged run (100M, 1.0679B tokens, lr 2e-3 -> 1e-5, 5% warmup) on the cut-stream
+layout, before the layout change: validation 0.5356 against their checkpoint's 0.5451 on the same blocks, ahead at every
+point of the curve (0.749 vs their logged 0.768 at 10%), 421K tokens/s, 42 min
+(/tmp/synth/runs/chess_pretrain_theirs, W&B synth-chess_pretrain / repro-100m-1.07B-lr2e-3). The same run on the packed
+layout: running (W&B repro-packed-100m-1.07B-lr2e-3; their checkpoint: 0.510 over whole validation games).
+
+**Status / next.** Sweep not launched: the user picks the token grid ({1, 2, 5}B or {0.5, 1, 2, 5, 10}B) and where it
+runs (local GPUs or a pod; a pod needs the corpus on S3 under data/chess_pretrain). SFT / RL on the new models needs a
+puzzle dataset rebuilt with `bos: true` (a new config).
+
+---
+
 ## 2026-11-19 — chess SFT on all 180 trace shards (2.3x data), 20M / 50M / 100M (done)
 
 **Results (all done 2026-11-20 04:25Z).** B1-B5 (1,480 puzzles) pass@1 / pass@16, %; n 16 at every checkpoint, then
@@ -51,7 +112,30 @@ chess-big-model_*. Their pretraining also used one lr for all sizes (1e-3, cosin
 
 ---
 
-## 2026-11-19 — chess RL grid rerun at lr 2.5e-5 (all 12 configs) (running)
+## 2026-11-19 — chess RL grid rerun at lr 2.5e-5 (all 12 configs) (stopped 2026-11-20)
+
+**Stopped (user, 2026-11-20 23:07Z: "let's stop all the RL stuff").** Supervisors rl-chess-rl1 / rl-chess-rl2 stopped
+(STOP + tmux kill), jobs job_dbvjghhd2aag08e4k8ug and job_dbvjgj1d2aag07mh99lg cancelled by ID, pods gone; the six
+unfinished runs carry STOPPED.json ("all RL stopped by the user", their last step). Final best validation pass@1 (%)
+at its step, 494 puzzles x 4 samples; all runs start from the original-set SFT bases (6.1 / 5.5 / 5.5):
+
+| model, prompts x group per update | lr 5e-5 | lr 2.5e-5 | lr 1e-5 |
+|---|---|---|---|
+| 20M 16 x 4 | 6.5 @0 (early stop) | 21.1 @4700 | |
+| 20M 16 x 16 | 21.6 @4900 | 23.6 @4960 | |
+| 20M 64 x 16 | 26.5 @4480 | **28.1** @4560 | |
+| 20M 256 x 16 | 26.5 @1180 (stopped at 1340) | 24.4 @400 (stopped at 1360) | |
+| 50M 8 x 4 | 6.6 @20 (early stop) | 19.7 @4900 | |
+| 50M 8 x 16 | 19.9 @4100 | 23.6 @4200 | |
+| 50M 32 x 16 | 27.1 @4860 | 26.3 @4240 | |
+| 50M 128 x 16 | **27.7** @1580 (stopped at 1580) | 25.0 @1500 (stopped at 1740) | |
+| 100M 4 x 4 | 6.3 @0 (early stop) | 6.3 @0 (early stop) | 6.0 @0 (early stop) |
+| 100M 4 x 16 | collapsed (stopped at 580) | sliding (stopped at 1740) | 8.6 @4340 |
+| 100M 16 x 16 | collapsed (stopped at 420) | not run | 11.8 @3260 (stopped at 3800) |
+| 100M 64 x 16 | stopped at 100 | not run | 14.8 @800 (stopped at 820) |
+
+Runs without a note reached the 5,000-step cap, still improving slowly. Page (last version 198):
+https://claude.ai/artifact/GXm3oQxJ9sumK8UBTugjyE.
 
 **17:56, user: stop 100M, try 1e-5.** The 100M runs at 5e-5 / 2.5e-5 that were left (P64 n16 5e-5 at step 100, P4 n16
 2.5e-5 at step 1620 sliding to ~2%, P16 / P64 n16 2.5e-5 not started) got STOPPED.json ("replaced by 1e-5"); the four
@@ -90,7 +174,7 @@ chess-rl2 job_dbvhfb7jvrf007nh7j8g (borrowing true).
 
 ---
 
-## 2026-11-19 — chess RL grid: 20M / 50M / 100M from matched SFT bases, 4 configs each (running)
+## 2026-11-19 — chess RL grid: 20M / 50M / 100M from matched SFT bases, 4 configs each (stopped 2026-11-20: see the entry above)
 
 **Goal (user).** Take 20M, 50M and 100M with SFT bases near the 20M's benchmark score, then run the synth RL recipe
 (GRPO + PPO clip x TIS, lr 5e-5, 4 updates per step; max 5k steps with the early-stop rule), one seed per config.

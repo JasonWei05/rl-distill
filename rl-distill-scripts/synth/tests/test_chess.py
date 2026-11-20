@@ -64,6 +64,16 @@ def test_words_are_the_released_vocab():
         assert json.load(f) == {w: i for i, w in enumerate(Chess.WORDS)}
 
 
+def test_bos_option_only_adds_the_bos(d):
+    """task.bos: a puzzle row's prompt gets <bos> in front (as the trace rows and the pretraining games have); its
+    answer and script do not change."""
+    spec = {k: v for k, v in d.cfg["task"].items() if k != "name"}
+    (key, row, answer, info), (key2, row2, answer2, info2) = (Chess(**spec, bos=bos).example(7) for bos in (False, True))
+    n, slot = info["prompt"], spec["slot"]
+    assert key == key2 and answer == answer2 and row[slot:] == row2[slot:] and info2["prompt"] == n + 1
+    assert row2[:n + 1] == [0] + row[:n] and not any(row[n:slot]) and not any(row2[n + 1:slot])
+
+
 def test_benchmark_rows_are_their_eval_inputs(d, tok, bench):
     """test rows = their verl eval: prompts tokenized without <bos>, the 4 over 512 tokens dropped (1480), the solution's
     UCI moves, and each scripted reply = tokenizer(env_reply, add_special_tokens=False)."""

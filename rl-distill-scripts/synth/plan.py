@@ -1,5 +1,7 @@
 """Write pack.py plans: the jobs of one or more pods (--pods: balanced by GPU share), heaviest first.
 
+  pretrain: per config x size x token budget x lr x seed, pretrain.py on the config's corpus (run dir
+       runs/<config>/pretrain/<size>_<tokens>_lr<lr>_s<seed>, done marker DONE), the longest runs first
   sft: per config x size x seed, sft.py then tune.py (run dir runs/<config>/sft/<size>_s<seed>, done marker TUNED); with
        --inits (HF model dirs, relative to the S3 root), sft.py from each instead (runs/<config>/sft/<init name>, DONE)
   eval: per config x model (--models: HF model dirs, or <sft run>@<step>), eval.py on --split with --n samples per prompt
@@ -14,6 +16,7 @@
 GPU shares (the fraction of a GPU a job takes in pack.py) come from the config's pack section. Jobs whose done marker is
 on S3 are left out; pack.py resumes the others from whatever S3 holds of them.
 
+    python plan.py pretrain --configs chess_pretrain --sizes 50m 100m --tokens 1e9 --lrs 5e-4 1e-3 2e-3 --seeds 0 --out pt.json
     python plan.py sft --configs sudoku9 maze33 --sizes 2XS XS S --seeds 0 1 2 --out sft.json
     python plan.py rl --configs maze33 --sizes 2XS --seeds 0 1 2 --pods 3 --out rl-maze33   # rl-maze33-{0,1,2}.json
     python plan.py eval --configs chess --models chess/ckpt/sft/model_20m_16B --n 64 --out eval-chess.json
@@ -25,12 +28,28 @@ import os
 import subprocess
 
 from data import load_config
+from model import ARCH
+from pretrain import run_name
 
 S3 = "s3://scale-ml/genai/rl-distill/synth"
 
 
 def config(name):
     return load_config(os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", f"{name}.yaml"))
+
+
+def pretrain_jobs(a):
+    cost = lambda size, tokens: tokens * ARCH[size][1] * ARCH[size][0] ** 2  # ~ its FLOPs: tokens x layers x width^2
+    runs = [(cfg, size, tokens, lr, seed) for cfg in a.configs for size in a.sizes for tokens in a.tokens for lr in a.lrs
+            for seed in a.seeds]
+    jobs = []
+    for cfg, size, tokens, lr, seed in sorted(runs, key=lambda r: -cost(r[1], r[2])):
+        pack, name = config(cfg)["pack"]["pretrain"][size], run_name(size, tokens, lr, seed)
+        run = f"runs/{cfg}/pretrain/{name}"
+        jobs.append({"run": run, "done": "DONE", "inputs": [], "share": pack["share"], "gpus": 1, "cmds": [[
+            "pretrain.py", "--data", f"data/{cfg}", "--size", size, "--tokens", f"{tokens:g}", "--lr", f"{lr:g}", "--seed", str(seed),
+            "--chunk", str(pack["chunk"]), "--out", run, "--wandb-project", f"synth-{cfg}", "--wandb-id", f"{cfg}-{name}"]]})
+    return jobs
 
 
 def sft_jobs(a):
@@ -124,10 +143,12 @@ def rl_jobs(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("kind", choices=["sft", "rl", "eval", "theirs"])
+    ap.add_argument("kind", choices=["pretrain", "sft", "rl", "eval", "theirs"])
     ap.add_argument("--configs", nargs="+", required=True)
     ap.add_argument("--sizes", nargs="+", default=[])
     ap.add_argument("--seeds", type=int, nargs="+", default=[])
+    ap.add_argument("--tokens", type=float, nargs="+", default=[], help="pretrain: token budgets")
+    ap.add_argument("--lrs", type=float, nargs="+", default=[], help="pretrain: peak learning rates")
     ap.add_argument("--inits", nargs="+", default=[], help="sft: HF model dirs (relative to the S3 root) to start from")
     ap.add_argument("--chunk", type=int, help="sft --inits: rows per forward")
     ap.add_argument("--models", nargs="+", default=[], help="eval: HF model dirs or <sft run>@<step>")
@@ -144,9 +165,10 @@ if __name__ == "__main__":
     ap.add_argument("--out", required=True, help="plan file (with --pods: the prefix)")
     a = ap.parse_args()
     assert a.kind not in ("sft", "rl") or (a.sizes and a.seeds) or a.inits, "sft / rl: --sizes and --seeds (or sft --inits)"
+    assert a.kind != "pretrain" or (a.sizes and a.tokens and a.lrs and a.seeds), "pretrain: --sizes --tokens --lrs --seeds"
     load = lambda j: j["share"] * j["gpus"]
     keys = s3_keys(a.configs)
-    jobs = {"sft": sft_jobs, "rl": rl_jobs, "eval": eval_jobs, "theirs": theirs_jobs}[a.kind](a)
+    jobs = {"pretrain": pretrain_jobs, "sft": sft_jobs, "rl": rl_jobs, "eval": eval_jobs, "theirs": theirs_jobs}[a.kind](a)
     jobs = sorted((j for j in jobs if f"{j['run']}/{j['done']}" not in keys), key=lambda j: -load(j))
     pods = [[] for _ in range(a.pods)]
     for job in jobs:  # heaviest first, each to the lightest pod

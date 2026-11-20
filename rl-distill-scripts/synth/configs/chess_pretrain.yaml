@@ -1,0 +1,17 @@
+# Pretraining on human chess games, for the pre2post-chess model sizes (arXiv 2607.16097; model.ARCH 20m ... 410m), on
+# their released corpus: HF chess-pre-to-post/pretrain_v1_20b (the files of pavelslab-nyu/pretrain_v1_54B), 47,090 files
+# of ~1.147M token ids (~54B tokens) of Lichess games, each <bos>, its LAN moves, <eos>, in their 81-word vocabulary.
+# corpus.py packs files [0, 2) as the validation games (2.29M tokens, 9,920 games) and the next `files` as training parts
+# of 256 files (~294M tokens, ~1.27M games each): 9,216 files = 36 parts = 10.6B tokens.
+corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
+         eos: 1, val_files: 2, files: 9216, part_files: 256}
+# the recipe every run shares (pretrain.py; a run adds its size, token budget, peak lr and seed): a step's games hold
+# 256,000 tokens (~1,120 games), packed whole into 256 rows of 1024 (every row starts at a game's <bos>; ~98% of a batch
+# is games); warmup over 5% of the steps, cosine to 10% of the peak lr, weight decay 0.1; the validation loss 50 times
+# a run, a checkpoint 10 times
+pretrain: {context: 1024, batch: 256, step_tokens: 256000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           vals: 50, saves: 10, log_every: 10}
+# per size: a run's share of a GPU and its rows per forward (bench_pretrain.py: a run alone keeps an H100 busy, and runs
+# sharing one lose throughput, so each gets a whole GPU; the chunk is the largest that still buys over 5% more tokens/s)
+pack: {pretrain: {20m: {share: 1.0, chunk: 64}, 50m: {share: 1.0, chunk: 64}, 100m: {share: 1.0, chunk: 32},
+                  200m: {share: 1.0, chunk: 32}, 410m: {share: 1.0, chunk: 16}}}
