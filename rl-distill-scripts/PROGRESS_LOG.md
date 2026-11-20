@@ -12,7 +12,24 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-19 — chess SFT on all 180 trace shards (2.3x data), 20M / 50M / 100M (running)
+## 2026-11-19 — chess SFT on all 180 trace shards (2.3x data), 20M / 50M / 100M (done)
+
+**Results (all done 2026-11-20 04:25Z).** B1-B5 (1,480 puzzles) pass@1 / pass@16, %; n 16 at every checkpoint, then
+n 64 on the best-20M step (832) and the final step (896) (plan.py eval on chess-sft2c,
+runs/chess_big/eval/test_n64/model_<m>@<step>; HF exports in chess/bases_big/):
+
+| model | best n16 (step) | n64 @832 | n64 @896 | min val loss | old-set SFT @384, n64 |
+|---|---|---|---|---|---|
+| 20M (16B tok) | 11.28 / 45.47 (832) | **11.05 / 44.23** | 11.02 / 43.42 | 0.530 | 6.13 / 32.73 |
+| 50M (1.1B tok) | 10.99 / 44.80 (832) | **10.96 / 45.75** | 10.90 / 45.54 | 0.533 | 5.48 / 33.68 |
+| 100M (0.53B tok) | 8.40 / 38.31 (832) | 7.94 / 37.07 | 7.98 / 37.36 | 0.562 | 5.46 / 30.73 |
+
+The 2.3x data nearly doubles pass@1 for 20M and 50M, which now match at step 832. The 100M plateaus at ~8% (val loss
+flat from step ~830): its pretraining is 0.53B tokens (~5 per parameter vs ~800 for the 20M), so matching it would need
+a longer-pretrained 100M (released 1.1B ... 40B checkpoints). Each n64 eval took ~13 min (20M / 50M) and ~35 min
+(100M) on half a GPU, but waited ~4 h for the borrowing-true pod; the n16 per-checkpoint evals ran 2.5-6 min each.
+Tokens seen: 896 x 256 = 229,376 sequences (~3 epochs) ~= 200M tokens, ~156M of them trained response tokens
+(old set: 384 steps ~= 86M / 67M).
 
 **Goal (user).** New SFT for 20M, 50M and 100M on the extra released traces, at their lr 3e-4; the validation loss
 every 10 steps and B1-B5 pass@1 / pass@16 at every checkpoint, on the page; report each model's checkpoint equal to the
