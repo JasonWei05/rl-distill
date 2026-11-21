@@ -80,6 +80,13 @@ Plans /tmp/synth/plans/chess-pt-lr-{0,1}.json (`plan.py pretrain ... --pods 2`);
 s3://.../synth/runs/chess_pretrain/pretrain/<size>_1B_lr<lr>_s0; W&B rl-distill/synth-chess_pretrain
 (chess_pretrain-<run>). About 3.5 h per pod (410m: ~3.2 h a run with the validation every 10 steps).
 
+**00:13-00:23Z, chess-pt2 preempted twice (borrowed GPUs).** Its first pod ran 10 minutes, the second 2; the runs
+had no state past step 0 (a checkpoint every 391 steps: ~20 min for 410m), so each preemption sent them back to the
+start. Fix (`35301836`): `pretrain.py --state-minutes 10` (plan.py passes it) saves the resumable state alone between
+checkpoints, so a preempted run loses at most ~15 min (10 + the 5-minute S3 sync). chess-pt2 stopped (supervisor STOP,
+job_dc0du0bg81n007me05i0 CANCELED) and relaunched on `35301836` with plan /tmp/synth/plans/chess-pt2.json (the same 8
+runs; they resume from S3). chess-pt1 (dedicated GPUs) was not touched: its runs stay on `fd5ddd8c`.
+
 **Next.** Pick each size's lr from the sweep (final validation loss), then the token grid at that lr ({2, 5}B, as the
 user first asked; 0.5B and 10B proposed, not confirmed; the 1B cell is the sweep's best run). SFT / RL on the new
 models needs a puzzle dataset rebuilt with `bos: true` (a new config).
