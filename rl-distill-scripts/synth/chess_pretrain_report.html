@@ -61,8 +61,8 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
     <div class="eyebrow">pre2post-chess · Lichess games · next-token pretraining</div>
     <h1>Chess pretraining from scratch: 50M to 410M</h1>
     <p>Four Qwen3 sizes trained on human Lichess games, one game after another in 1,024-token rows that always start at a
-      game's first move. A sweep at 1B tokens finds each size's learning rate; the size then trains for 2B, 5B and 10B
-      tokens at that rate. The 50M and 100M were still improving at the highest of the four rates first tried, so they also
+      game's first move. A sweep at 1B tokens finds each size's learning rate; the size then trains for 5B and 10B tokens
+      at that rate. The 50M and 100M were still improving at the highest of the four rates first tried, so they also
       run two higher ones.</p>
     <div class="status" id="status"></div>
     <ul class="findings" id="findings" hidden></ul>
@@ -118,7 +118,7 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
 </main>
 <script>
 const D = JSON.parse(document.getElementById("data").textContent);
-const NS = "http://www.w3.org/2000/svg", LR = [1, 2, 3, 4, 5, 6].map(i => `var(--s${i})`), SHADE = [1, 2, 3, 4].map(i => `var(--b${i})`);
+const NS = "http://www.w3.org/2000/svg", LR = [1, 2, 3, 4, 5, 6].map(i => `var(--s${i})`), SHADE = [1, 3, 4].map(i => `var(--b${i})`);
 const f4 = v => v == null ? "–" : v.toFixed(4), f3 = v => v == null ? "–" : v.toFixed(3);
 const tok = v => v >= 9.995e8 ? `${+(v / 1e9).toFixed(2)}B` : `${Math.round(v / 1e6)}M`;
 const last = r => r.val.at(-1), best = r => r.val.length ? Math.min(...r.val.map(p => p[1])) : null;
