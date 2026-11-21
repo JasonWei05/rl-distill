@@ -194,7 +194,7 @@ function chart(parent, { title, note, lines, xMax, xTicks, yLo, ref, below }) {
   }
   xTicks.forEach(t => el("text", { class: "ax", x: X(t), y: H - 10, "text-anchor": "middle" }, svg, t ? tok(t) : "0"));
   el("line", { class: "ref", x1: L, x2: W - R, y1: Y(ref), y2: Y(ref) }, svg);
-  el("text", { class: "lbl", x: L + 4, y: Y(ref) - 4 }, svg, `theirs ${f3(ref)}`);
+  el("text", below ? { class: "lbl", x: W - R - 4, y: Y(ref) - 4, "text-anchor": "end" } : { class: "lbl", x: L + 4, y: Y(ref) - 4 }, svg, `theirs ${f3(ref)}`);
   if (!lines.length) el("text", { class: "empty", x: (L + W - R) / 2, y: (T + H - B) / 2, "text-anchor": "middle" }, svg, "queued");
   [...lines].reverse().forEach(l => el("polyline", { class: "line", stroke: l.color, "clip-path": `url(#clip${k})`,
     points: l.pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ") }, svg));
