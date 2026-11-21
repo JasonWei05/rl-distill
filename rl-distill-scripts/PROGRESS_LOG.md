@@ -144,6 +144,23 @@ DEADLINE_HOURS 72, plan /tmp/synth/plans/chess-pt4.json): 410m 10B and 200m 10B 
 steps / min with the validation every 10 steps: 50m 113, 100m 66, 200m 34, 410m 19, so the 10B runs take about 5.8,
 9.8, 19 and 35 h (the 410m 10B ends ~16:00Z on 11-22). Raw HF downloads (/tmp/synth/hf/chess_pretrain, 40 GB) deleted.
 
+**05:25-06:00Z, all budget runs on pods; 2B dropped; SFT + evals of the pretrained models (user goal: 1B / 5B / 10B at
+the 1B rates, rerun a run at half its lr on a loss spike or rising validation loss; then SFT on the larger set at the
+size's pretraining lr and B1-B5 for every model; user: "we dont care about 2B"; "some kind of eval after pretraining ...
+no cot").** chess-pt5 (dedicated, 2 GPUs, job_dc0imsacpo5008912q30): 100m 10B and 50m 10B at 4e-3. 2B runs killed
+(100m, 200m; 50m had finished); chess-pt3's S3 plan drops the 410m 2B (its running pack may still start it ~13:10Z:
+ignore). Watcher (scratchpad pt_progress.py) flags SPIKE (a validation point 0.03 over the best before it, after 10%
+of the steps) and RISING (the last three points over the best before them). SFT data `data/chess_big_bos`
+(configs/chess_big_bos.yaml: chess_big with task.bos true; train / val byte-identical to chess_big, test / dev / rl
+prompts gain the leading <bos>). `sft.py --lr` / `plan.py sft --lr`. Pod chess-sft1b (dedicated, 4 GPUs,
+job_dc0itm2cpo5008912q50, code ca3b1061): SFT of the four 1B models (chess/bases_pt/<run>) at 4e-3 / 2e-3 (chunks 16 /
+8 / 8 / 4) + eval_curve n16 (runs/chess_big_bos/sft/<run>_sftlr<lr>, sft_eval/). The 5B / 10B models: scratchpad
+sft_when_ready.sh exports each final checkpoint as its DONE lands and launches pod chess-sft-<size>-<tokens> (2 GPUs:
+SFT, eval_curve, no-CoT eval; code a3586f3b). No-CoT eval: `pretrain_eval.py` (data/chess_nocot/puzzles.json, 1,484
+puzzles, 4,284 solver turns): greedy over legal moves, exact pass@k for free T=1 sampling. 1B models (B1-B5 greedy /
+pass@1 / pass@16, %): 50m 16.4 / 8.4 / 37.1, 100m 17.4 / 9.7 / 39.9, 200m 19.1 / 10.3 / 42.0, 410m 19.8 / 11.2 / 43.4
+(runs/chess_big_bos/nocot_eval/<run>/EVAL.json).
+
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
 reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
