@@ -12,7 +12,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (lr sweep running)
+## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (lr sweep done 11-21; 2B / 5B runs training)
 
 **Goal (user).** Redo the pretraining for a suite of sizes (50M / 100M / 200M / 410M) x token budgets with one tuned
 recipe; a pretrain.py that shares its machinery with sft.py, clean, benchmarked and tested. Later the same day: every
@@ -120,6 +120,19 @@ Bjorck et al. 2024 (arXiv 2409.19913) fit the optimal lr ~ tokens^-0.32 (steeper
 2B, 0.6x at 5B, 0.48x at 10B of the 1B rate; the pair measures it here. 100m 2B and 50m 2B at 4e-3 start on GPUs 3, 4
 when the 100m higher-rate runs end (scratchpad start_when_free.sh, tmux pt-local6). If 2e-3 wins at 5B: rerun the
 larger sizes' 5B at half their 1B rate and use half or less for any 10B run (none launched).
+
+**04:22Z, lr sweep complete (20 runs, 1B tokens, final validation loss; picked rate in bold).**
+
+| size | 5e-4 | 1e-3 | 2e-3 | 4e-3 | 8e-3 | 1.6e-2 | their ~1.1B ckpt |
+|---|---|---|---|---|---|---|---|
+| 50m | 0.5403 | 0.5162 | 0.5053 | **0.4960** | 0.5109 | 0.5111 | 0.5275 |
+| 100m | 0.5198 | 0.5005 | 0.4935 | **0.4858** | 0.4955 | 0.5202 | 0.5160 |
+| 200m | 0.4964 | 0.4851 | **0.4785** | 0.4780 | - | - | 0.5270 |
+| 410m | 0.4901 | 0.4754 | **0.4708** | 0.4733 | - | - | 0.5103 |
+
+100m 2B and 50m 2B at 4e-3 started 04:22Z (devbox GPUs 3, 4, tmux pt-local6). Budget runs now training: chess-pt3
+(410m 5B, 200m 5B; 410m 2B queued; ~19 h at the 410m's ~17 steps / min with the validation every 10 steps), devbox
+(200m 2B, 100m 5B, 100m 2B, 50m 5B at 4e-3 and 2e-3, 50m 2B).
 
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
