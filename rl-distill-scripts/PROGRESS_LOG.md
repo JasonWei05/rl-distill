@@ -173,6 +173,22 @@ SFT in fp32 compute (chess_big's sft.dtype) ran the 410m at 0.031 steps/s; bf16 
 50m-5B SFT pods were canceled at ~step 100-450 and rerun). chess-sft1b relaunched on borrowed GPUs (job
 job_dc0khqqcpo5007hv0lj0: the dedicated queue was full); sft_when_ready.sh launches its pods on borrowed GPUs too.
 
+**15:00Z, all pretraining done** (12 runs at max_steps; no SPIKE / RISING flag, no half-lr rerun needed). Final
+validation loss:
+
+| size (lr) | 1B | 5B | 10B |
+|---|---|---|---|
+| 50m (4e-3) | 0.4960 | 0.4509 | 0.4409 |
+| 100m (4e-3) | 0.4858 | 0.4388 | 0.4304 |
+| 200m (2e-3) | 0.4785 | 0.4284 | 0.4170 |
+| 410m (2e-3) | 0.4708 | 0.4229 | 0.4121 |
+
+B1-B5 (%, pass@1 / pass@16; no CoT = pretrain_eval.py, SFT = best checkpoint, n16, all best at step 896):
+50m 1B 8.4/37.1 -> SFT 19.3/55.1; 50m 5B 14.9/50.8 -> 25.1/60.1; 50m 10B 17.4/54.5 -> 24.9/60.6; 100m 1B 9.7/39.9 ->
+21.7/57.7; 100m 5B 17.9/56.1 -> 28.4/63.7; 200m 1B 10.3/42.0 -> 24.1/58.6; 200m 5B 20.1/59.0 -> 35.0/66.7; 410m 1B
+11.2/43.4 -> 26.6/61.5. Remaining SFT pods (borrowed): 410m 5B, 410m 10B, 100m 10B, 200m 10B. Evals cut to every 128th
+SFT step + the last (`eval_curve.py --every`, `271e4f4f`; 29 checkpoints at 20-30 min each for the 410m were ~14 h).
+
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
 reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
