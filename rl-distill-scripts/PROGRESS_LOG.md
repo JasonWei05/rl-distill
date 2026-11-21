@@ -87,6 +87,18 @@ checkpoints, so a preempted run loses at most ~15 min (10 + the 5-minute S3 sync
 job_dc0du0bg81n007me05i0 CANCELED) and relaunched on `35301836` with plan /tmp/synth/plans/chess-pt2.json (the same 8
 runs; they resume from S3). chess-pt1 (dedicated GPUs) was not touched: its runs stay on `fd5ddd8c`.
 
+**02:37Z, queued runs moved to the devbox (user: "for the ones that are queued, just use local").** chess-pt2
+(job_dc0e94bg81n0088bqg40 CANCELED after its 200m runs finished) relaunched with its two 410m runs only (2 GPUs, code
+`61baf5ca`, plan /tmp/synth/plans/chess-pt2b.json); the four runs waiting behind them (100m and 50m at lr 1e-3 and 4e-3)
+run on devbox GPUs 1-4 through `pack.py --gpu-ids` (tmux pt-local, scratchpad run_pt_local.sh, plan
+/tmp/synth/plans/pt-local-a.json; same run dirs on S3). chess-pt1 keeps its plan: its two 50m runs start there when its
+100m runs end (~02:57Z); pulling them out would have needed a restart of its 410m runs.
+
+**Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
+rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
+reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
+2e-3 0.4785, 4e-3 0.4780.
+
 **Next.** Pick each size's lr from the sweep (final validation loss), then the token grid at that lr ({2, 5}B, as the
 user first asked; 0.5B and 10B proposed, not confirmed; the 1B cell is the sweep's best run). SFT / RL on the new
 models needs a puzzle dataset rebuilt with `bos: true` (a new config).

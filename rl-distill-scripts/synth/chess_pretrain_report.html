@@ -1,0 +1,211 @@
+<title>Chess Pretraining Sweep</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* layout: one column; the sweep's answer (a small table) first, then one chart per model size, then every run */
+:root {
+  --bg: #f5f4ef; --surface: #fcfcfb; --fg: #0b0b0b; --fg2: #52514e; --fg3: #77766f; --rule: #e2e0d8; --grid: #ebe9e2;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --chip: #ecebe4; --best: #dff3ea;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --chip: #262523; --best: #17352a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --chip: #262523; --best: #17352a; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.55 "IBM Plex Sans", system-ui, sans-serif;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 56px; }
+main { max-width: 1120px; margin: 0 auto; display: grid; gap: 28px; }
+h1, h2 { font-family: "Space Grotesk", system-ui, sans-serif; text-wrap: balance; margin: 0; letter-spacing: -.01em; }
+h1 { font-size: 1.9rem; line-height: 1.15; } h2 { font-size: 1.2rem; }
+header { display: grid; gap: 10px; } p { margin: 0; max-width: 72ch; color: var(--fg2); }
+.eyebrow { font: 500 .74rem/1 "IBM Plex Mono", monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--fg3); }
+.status { font-size: .9rem; color: var(--fg2); } .status b { color: var(--fg); font-weight: 600; }
+section { display: grid; gap: 12px; min-width: 0; } .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+.sub { font-size: .84rem; color: var(--fg3); }
+td, th { font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+th, td { padding: 7px 9px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th { font-weight: 500; color: var(--fg3); font-size: .74rem; letter-spacing: .05em; text-transform: uppercase; }
+tr:last-child td { border-bottom: 0; } td.l, th.l { text-align: left; }
+tr.group td { border-top: 1px solid var(--rule); } .dim { color: var(--fg3); }
+td.best { background: var(--best); font-weight: 600; }
+td.wrap { white-space: normal; min-width: 22ch; }
+.sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 8px; }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--chip); color: var(--fg2); font-size: .78rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .86rem; color: var(--fg2); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+figure { margin: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 10px 6px; position: relative; min-width: 0; }
+figcaption { display: flex; justify-content: space-between; gap: 8px; padding: 0 4px 4px; font-size: .9rem; }
+figcaption b { font-family: "Space Grotesk", system-ui, sans-serif; font-weight: 600; } figcaption span { color: var(--fg3); font-size: .8rem; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ax { fill: var(--fg3); font: 10px "IBM Plex Sans", system-ui, sans-serif; } .gl { stroke: var(--grid); } .base { stroke: var(--rule); }
+.lbl { fill: var(--fg2); font: 500 10px "IBM Plex Sans", system-ui, sans-serif; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ref { stroke: var(--fg3); stroke-dasharray: 3 3; } .rule { stroke: var(--fg3); stroke-width: 1; }
+.dot { stroke: var(--surface); stroke-width: 2; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 6px 9px; font-size: .78rem; line-height: 1.45; box-shadow: 0 4px 14px rgb(0 0 0 / .12); white-space: nowrap; z-index: 2; }
+.tip .t { color: var(--fg3); margin-bottom: 2px; }
+.empty { fill: var(--fg3); font: 12px "IBM Plex Sans", system-ui, sans-serif; }
+.fine { font-size: .84rem; }
+.findings { margin: 4px 0 0; padding-left: 1.2em; max-width: 80ch; color: var(--fg2); display: grid; gap: 4px; font-size: .92rem; }
+.findings li::marker { color: var(--fg3); } code { font: .8rem "IBM Plex Mono", monospace; color: var(--fg2); }
+footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
+</style>
+<script type="application/json" id="data">__DATA__</script>
+<main>
+  <header>
+    <div class="eyebrow">pre2post-chess · Lichess games · next-token pretraining</div>
+    <h1>Chess pretraining from scratch: 50M to 410M</h1>
+    <p>Four Qwen3 sizes trained on human Lichess games, one game after another in 1,024-token rows that always start at a
+      game's first move. This first sweep finds each size's learning rate at 1B tokens; the token-budget grid follows at
+      the rate each size picks.</p>
+    <div class="status" id="status"></div>
+    <ul class="findings" id="findings" hidden></ul>
+  </header>
+
+  <section>
+    <div class="head"><h2>Validation loss by learning rate</h2><span class="sub">1B-token runs · lower is better · best rate per size shaded</span></div>
+    <div class="scroll"><table id="summary"></table></div>
+    <p class="fine">While a size's runs are still training they are compared at the token count all of them have reached,
+      so the comparison is fair at every moment. Their released checkpoint: the same architecture pretrained on about
+      1.1B tokens by the paper's authors, scored on the same validation games.</p>
+  </section>
+
+  <section>
+    <div class="head"><h2>Validation loss as training goes</h2><span class="sub">9,920 held-out games, every 10 steps · zoomed to the end of the curve</span></div>
+    <div class="legend" id="legend"></div>
+    <div class="charts" id="charts"></div>
+    <p class="fine">Each run starts near 4.5 (uniform over the 81 words) and is below 0.75 within the first 100M tokens,
+      so the axis is cut at 0.70 to show the differences between learning rates. Dashed: their released checkpoint at
+      about 1.1B tokens.</p>
+  </section>
+
+  <section>
+    <div class="head"><h2>Runs</h2><span class="sub">a step is 256,000 game tokens · 3,906 steps per run</span></div>
+    <div class="scroll"><table id="runs"></table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Setup</h2><span class="sub">the same for every run</span></div>
+    <div class="scroll"><table>
+      <tr><th class="l">piece</th><th class="l">what it is</th></tr>
+      <tr><td class="l">Data</td><td class="l wrap">The paper's Lichess corpus: Blitz and Rapid games of 2022, average Elo 800 to 3000. 9,920 games held out for validation; 10.6B tokens for training.</td></tr>
+      <tr><td class="l">A training step</td><td class="l wrap">About 1,120 whole games (256,000 tokens) packed into 256 rows of 1,024 tokens. Every row starts at a game's <code>&lt;bos&gt;</code>; no game is cut.</td></tr>
+      <tr><td class="l">Loss</td><td class="l wrap">Next-token prediction on every game token, ordinary causal attention.</td></tr>
+      <tr><td class="l">Optimizer</td><td class="l wrap">AdamW (0.9, 0.95), weight decay 0.1 except on norms, gradient clipping at 1.0; fp32 master weights, bf16 forward.</td></tr>
+      <tr><td class="l">Learning rate</td><td class="l wrap">Warmup over the first 5% of steps, then cosine decay to 10% of the peak. The peak is what this sweep tunes.</td></tr>
+      <tr><td class="l">Check against the paper's model</td><td class="l wrap">100M, 1.07B tokens, their schedule: ours reaches 0.491 on the validation games; their released checkpoint scores 0.510.</td></tr>
+    </table></div>
+  </section>
+
+  <footer id="foot"></footer>
+</main>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const NS = "http://www.w3.org/2000/svg", COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"];
+const f4 = v => v == null ? "–" : v.toFixed(4), f3 = v => v == null ? "–" : v.toFixed(3);
+const tok = v => v >= 1e9 ? `${+(v / 1e9).toFixed(2)}B` : `${Math.round(v / 1e6)}M`;
+const runs = D.sizes.flatMap(s => s.runs), last = r => r.val.at(-1), best = r => r.val.length ? Math.min(...r.val.map(p => p[1])) : null;
+const at = (r, t) => r.val.reduce((a, p) => p[0] <= t ? p : a, r.val[0]);   // the run's latest point at or before t tokens
+
+function el(tag, attrs = {}, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+// status line and findings
+const count = s => runs.filter(r => r.status === s).length;
+document.getElementById("status").innerHTML = `<b>${count("done")} of ${runs.length}</b> runs finished · <b>${count("running")}</b> running · ${count("queued")} queued` +
+  (count("diverged") ? ` · <b>${count("diverged")}</b> diverged` : "") + ` · updated ${D.updated}` + (D.note ? ` · ${D.note.replace(/</g, "&lt;")}` : "");
+if (D.findings.length) {
+  const ul = document.getElementById("findings");
+  for (const f of D.findings) { const li = document.createElement("li"); li.textContent = f; ul.appendChild(li); }
+  ul.hidden = false;
+}
+
+// summary: each size's loss per learning rate at the tokens all of its started runs have reached
+let sh = `<tr><th class="l">model</th>` + D.lrs.map((lr, i) => `<th><i class="sw" style="background:${COLORS[i]}"></i>lr ${lr}</th>`).join("") +
+  `<th class="l">compared at</th><th>their released checkpoint</th></tr>`;
+for (const s of D.sizes) {
+  const started = s.runs.filter(r => r.val.length > 1), t = started.length ? Math.min(...started.map(r => last(r)[0])) : 0;
+  const vals = s.runs.map(r => r.val.length > 1 && r.status !== "diverged" ? at(r, t)[1] : null), lo = Math.min(...vals.filter(v => v != null));
+  const all = started.length === s.runs.length && s.runs.every(r => r.status === "done");
+  sh += `<tr><td class="l"><b>${s.label}</b></td>` + vals.map((v, i) =>
+    `<td class="${v != null && v === lo && started.length > 1 ? "best" : ""}">${v == null ? `<span class="dim">${s.runs[i].status}</span>` : f4(v)}</td>`).join("") +
+    `<td class="l">${!started.length ? `<span class="dim">–</span>` : all ? "the end, 1B tokens" : `${tok(t)} tokens`}</td><td class="dim">${f4(s.theirs)}</td></tr>`;
+}
+document.getElementById("summary").innerHTML = sh;
+
+// legend
+document.getElementById("legend").innerHTML = D.lrs.map((lr, i) => `<span><i class="sw" style="background:${COLORS[i]}"></i>lr ${lr}</span>`).join("") +
+  `<span><svg width="18" height="6" style="display:inline-block;width:18px;vertical-align:middle;margin-right:8px"><line class="ref" x1="0" x2="18" y1="3" y2="3"></line></svg>their released checkpoint</span>`;
+
+// one chart per size, shared axes: tokens on x, validation loss on y (cut at TOP)
+const W = 380, H = 240, L = 36, R = 44, T = 10, B = 28, TOP = 0.70;
+const lows = [...runs.flatMap(r => r.val.filter(p => p[0] > 0).map(p => p[1])), ...D.sizes.map(s => s.theirs)];
+const yLo = Math.floor((Math.min(...lows) - 0.004) * 50) / 50, yTicks = [];
+for (let v = yLo; v <= TOP + 1e-9; v += 0.05) yTicks.push(+v.toFixed(2));
+const X = v => L + (W - L - R) * v / D.tokens, Y = v => H - B - (H - B - T) * (v - yLo) / (TOP - yLo);
+D.sizes.forEach((s, k) => {
+  const fig = document.createElement("figure"), cap = document.createElement("figcaption");
+  const live = s.runs.map((r, i) => ({ r, i, pts: r.val.filter(p => p[0] > 0) })).filter(x => x.pts.length);
+  cap.innerHTML = `<b>${s.label}</b><span>${live.length ? `${s.runs.filter(r => r.status === "done").length} of ${s.runs.length} done` : "queued"}</span>`;
+  fig.appendChild(cap);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${s.label}: validation loss against training tokens, one line per learning rate` }, fig);
+  el("rect", { x: L, y: T, width: W - L - R, height: H - B - T }, el("clipPath", { id: `clip${k}` }, el("defs", {}, svg)));
+  yTicks.forEach((v, j) => { el("line", { class: j ? "gl" : "base", x1: L, x2: W - R, y1: Y(v), y2: Y(v) }, svg);
+    el("text", { class: "ax", x: L - 6, y: Y(v) + 3.5, "text-anchor": "end" }, svg, v.toFixed(2)); });
+  [0, 0.25, 0.5, 0.75, 1].forEach(q => el("text", { class: "ax", x: X(q * D.tokens), y: H - 10, "text-anchor": "middle" }, svg, q ? tok(q * D.tokens) : "0"));
+  el("line", { class: "ref", x1: L, x2: W - R, y1: Y(s.theirs), y2: Y(s.theirs) }, svg);
+  el("text", { class: "lbl", x: L + 4, y: Y(s.theirs) - 4 }, svg, `theirs ${f3(s.theirs)}`);
+  if (!live.length) el("text", { class: "empty", x: (L + W - R) / 2, y: (T + H - B) / 2, "text-anchor": "middle" }, svg, "queued");
+  live.forEach(x => el("polyline", { class: "line", stroke: COLORS[x.i], "clip-path": `url(#clip${k})`,
+    points: x.pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ") }, svg));
+  // direct end labels (the run's latest loss), nudged apart
+  const ends = live.filter(x => x.pts.at(-1)[1] <= TOP).map(x => ({ x, y: Y(x.pts.at(-1)[1]) })).sort((a, b) => a.y - b.y);
+  for (let j = 1; j < ends.length; j++) ends[j].y = Math.max(ends[j].y, ends[j - 1].y + 11);
+  for (const e of ends) el("text", { class: "lbl", x: X(e.x.pts.at(-1)[0]) + 5, y: e.y + 3.5 }, svg, f3(e.x.pts.at(-1)[1]));
+  // hover: crosshair + every line's nearest point
+  const hover = el("g", { visibility: "hidden" }, svg), rule = el("line", { class: "rule", y1: T, y2: H - B }, hover);
+  const dots = live.map(x => el("circle", { class: "dot", r: 4, fill: COLORS[x.i] }, hover));
+  const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; fig.appendChild(tip);
+  const hit = el("rect", { x: L, y: T, width: W - L - R, height: H - B - T, fill: "transparent" }, svg);
+  hit.addEventListener("pointermove", ev => {
+    if (!live.length) return;
+    const box = svg.getBoundingClientRect(), px = (ev.clientX - box.left) * W / box.width;
+    const near = live.map(x => x.pts.reduce((a, p) => Math.abs(X(p[0]) - px) < Math.abs(X(a[0]) - px) ? p : a));
+    const lead = near.reduce((a, p) => Math.abs(X(p[0]) - px) < Math.abs(X(a[0]) - px) ? p : a);
+    rule.setAttribute("x1", X(lead[0])); rule.setAttribute("x2", X(lead[0])); hover.setAttribute("visibility", "visible");
+    near.forEach((p, j) => { dots[j].setAttribute("cx", X(p[0])); dots[j].setAttribute("cy", Math.max(T, Y(p[1]))); });
+    tip.innerHTML = `<div class="t">${tok(lead[0])} tokens</div>` + live.map((x, j) =>
+      `<div><i class="sw" style="background:${COLORS[x.i]}"></i>lr ${x.r.lr} <b>${f4(near[j][1])}</b></div>`).join("");
+    tip.hidden = false;
+    const fb = fig.getBoundingClientRect(), tx = ev.clientX - fb.left;
+    tip.style.left = `${tx + 14 + tip.offsetWidth > fb.width - 6 ? Math.max(6, tx - tip.offsetWidth - 14) : tx + 14}px`; tip.style.top = `${ev.clientY - fb.top + 14}px`;
+  });
+  hit.addEventListener("pointerleave", () => { hover.setAttribute("visibility", "hidden"); tip.hidden = true; });
+  document.getElementById("charts").appendChild(fig);
+});
+
+// runs table
+let rh = `<tr><th class="l">model</th><th class="l">learning rate</th><th class="l">status</th><th>step</th><th>tokens</th><th>loss now</th><th>best</th>` +
+  `<th>vs theirs</th><th>tokens / s</th><th class="l">running on</th></tr>`;
+for (const s of D.sizes) s.runs.forEach((r, i) => {
+  const p = r.val.length ? last(r) : null;
+  rh += `<tr class="${i ? "" : "group"}"><td class="l">${i ? "" : `<b>${s.label}</b>`}</td><td class="l"><i class="sw" style="background:${COLORS[i]}"></i>${r.lr}</td>` +
+    `<td class="l"><span class="chip">${r.status}</span></td><td>${p ? `${r.step.toLocaleString()}<span class="dim"> / ${r.steps.toLocaleString()}</span>` : "–"}</td>` +
+    `<td>${p ? tok(p[0]) : "–"}</td><td>${p ? f4(p[1]) : "–"}</td><td>${f4(best(r))}</td>` +
+    `<td>${p && r.status === "done" ? (p[1] - s.theirs >= 0 ? "+" : "−") + Math.abs(p[1] - s.theirs).toFixed(4) : `<span class="dim">–</span>`}</td>` +
+    `<td>${r.tokens_per_s ? `${Math.round(r.tokens_per_s / 1e3)}K` : "–"}</td><td class="l dim">${r.on}</td></tr>`;
+});
+document.getElementById("runs").innerHTML = rh;
+document.getElementById("foot").textContent = "Runs: s3://scale-ml/genai/rl-distill/synth/runs/chess_pretrain/pretrain · curves also in W&B rl-distill/synth-chess_pretrain · " +
+  "loss is the mean over every token of the validation games after its game's first token. \"vs theirs\" compares a finished run with their released checkpoint of the same size.";
+</script>

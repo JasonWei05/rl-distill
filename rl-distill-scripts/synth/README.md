@@ -17,6 +17,7 @@ plug-in in `tasks.py`. Everything runs on one GPU per job, with many jobs packed
 | `tune.py` | an SFT run → one RL base per pass@1 level (checkpoint averaging + weight interpolation, sampled pass@1) |
 | `fastrl.py` | GRPO with the math recipe's PPO clip x token TIS loss; `--minibatches k` updates per step on k mini-batches; `--gpus K`: data parallel, same update |
 | `plan.py`, `pack.py` | job plans (SFT+tune, RL grids, evals, split over pods) and the pod-side packer (GPU shares packed best-fit, multi-GPU jobs, S3 mirror from hard-link snapshots, resume) |
+| `chess_pretrain_report.py` (+ `.html`) | the chess pretraining sweep's results page: validation loss per learning rate and size, against their released checkpoints |
 | `chess_rl_plan.py`, `chess_report.py` (+ `.html`) | the chess RL grid's plans (lr x model x batch, split over a borrowing-false and a borrowing-true pod) and its results page (bases, RL curves, the bigger-set SFT) |
 | `report.py`, `bench.py`, `bench_decode.py`, `bench_pretrain.py`, `files.py` | maze / sudoku result tables from S3; RL step timing; decoder A/B; pretraining tokens/s per chunk and per number of runs sharing a GPU; atomic run-dir writes |
 | `run_synth_st.sh`, `launch_synth_st.sh` | ScaleTrain run-file and supervised launcher |
