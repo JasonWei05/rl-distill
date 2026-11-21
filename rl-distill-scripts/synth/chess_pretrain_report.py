@@ -20,7 +20,7 @@ from report import S3, aws
 SIZES, LRS, TOKENS = ["50m", "100m", "200m", "410m"], [5e-4, 1e-3, 2e-3, 4e-3, 8e-3, 1.6e-2], 1e9  # the lr sweep
 HIGHER = ("50m", "100m")  # the sizes still improving at lr 4e-3: they also ran 8e-3 and 1.6e-2
 BUDGETS = [1e9, 2e9, 5e9]  # the token budgets a size runs at the lr it picked (the 1B run is the sweep's)
-PICKED = {"200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
+PICKED = {"50m": 4e-3, "100m": 4e-3, "200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
 POD = {("410m", 2e9), ("410m", 5e9), ("200m", 5e9)}  # the budget runs on chess-pt3 (dedicated GPUs)
 STEP_TOKENS = 256_000  # configs/chess_pretrain.yaml pretrain.step_tokens
 # their released checkpoints pretrained on ~1.1B tokens (HF pavelslab-nyu/Chess-Pretrain-Models model_<size>_1.1B), on
