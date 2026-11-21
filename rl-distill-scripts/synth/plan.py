@@ -59,10 +59,12 @@ def sft_jobs(a):
     for cfg in a.configs:
         share = config(cfg)["pack"]["sft"]
         for init in a.inits:
-            name, run = os.path.basename(init), f"runs/{cfg}/sft/{os.path.basename(init)}"
+            name = os.path.basename(init) + (f"_sftlr{a.lr:g}" if a.lr else "")
+            run = f"runs/{cfg}/sft/{name}"
             jobs.append({"run": run, "done": "DONE", "inputs": [init], "share": share, "gpus": 1, "cmds": [
                 ["sft.py", "--data", f"data/{cfg}", "--size", name, "--seed", "0", "--init", init, "--out", run,
-                 *(["--chunk", str(a.chunk)] if a.chunk else []), "--wandb-project", f"synth-{cfg}-sft", "--wandb-id", f"{cfg}-{name}"]]})
+                 *(["--chunk", str(a.chunk)] if a.chunk else []), *(["--lr", f"{a.lr:g}"] if a.lr else []),
+                 "--wandb-project", f"synth-{cfg}-sft", "--wandb-id", f"{cfg}-{name}"]]})
         for size in a.sizes:
             for seed in a.seeds:
                 run, data = f"runs/{cfg}/sft/{size}_s{seed}", f"data/{cfg}"
@@ -161,7 +163,7 @@ if __name__ == "__main__":
     ap.add_argument("--steps", type=int, default=10000)
     ap.add_argument("--positions", type=int, nargs="+", default=[0, 1, 2, 3], help="rl: which of each size's rl.batches")
     ap.add_argument("--minibatches", type=int, default=1, help="rl: sample k x the batch, k updates per step (name x<k>)")
-    ap.add_argument("--lr", type=float, help="rl: instead of rl.lr (name _lr<lr>)")
+    ap.add_argument("--lr", type=float, help="rl: instead of rl.lr (name _lr<lr>); sft --inits: instead of sft.lr (name _sftlr<lr>)")
     ap.add_argument("--patience", type=int, help="rl: instead of rl.patience (validations without a new best)")
     ap.add_argument("--pods", type=int, default=1, help="split into this many plans <out>-<i>.json of about equal share")
     ap.add_argument("--out", required=True, help="plan file (with --pods: the prefix)")
