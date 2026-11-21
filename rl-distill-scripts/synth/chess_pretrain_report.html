@@ -6,14 +6,14 @@
 /* layout: one column; the sweep's answer (a small table) and one chart per model size, the token budgets likewise, then every run */
 :root {
   --bg: #f5f4ef; --surface: #fcfcfb; --fg: #0b0b0b; --fg2: #52514e; --fg3: #77766f; --rule: #e2e0d8; --grid: #ebe9e2;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --b1: #a3a29a; --b2: #6b6a64; --b3: #1f1f1d; --chip: #ecebe4; --best: #dff3ea;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --b1: #a3a29a; --b2: #7c7b75; --b3: #52514d; --b4: #1f1f1d; --chip: #ecebe4; --best: #dff3ea;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --b1: #6f6e68; --b2: #a8a79e; --b3: #f0efec; --chip: #262523; --best: #17352a; color-scheme: dark } }
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --b1: #6f6e68; --b2: #96958d; --b3: #c0bfb6; --b4: #f0efec; --chip: #262523; --best: #17352a; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --b1: #6f6e68; --b2: #a8a79e; --b3: #f0efec; --chip: #262523; --best: #17352a; color-scheme: dark }
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --b1: #6f6e68; --b2: #96958d; --b3: #c0bfb6; --b4: #f0efec; --chip: #262523; --best: #17352a; color-scheme: dark }
 body { background: var(--bg); color: var(--fg); font: 15px/1.55 "IBM Plex Sans", system-ui, sans-serif;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 56px; }
 main { max-width: 1120px; margin: 0 auto; display: grid; gap: 28px; }
@@ -61,8 +61,8 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
     <div class="eyebrow">pre2post-chess · Lichess games · next-token pretraining</div>
     <h1>Chess pretraining from scratch: 50M to 410M</h1>
     <p>Four Qwen3 sizes trained on human Lichess games, one game after another in 1,024-token rows that always start at a
-      game's first move. A sweep at 1B tokens finds each size's learning rate; the size then trains for 2B and 5B tokens
-      at that rate. The 50M and 100M were still improving at the highest of the four rates first tried, so they also
+      game's first move. A sweep at 1B tokens finds each size's learning rate; the size then trains for 2B, 5B and 10B
+      tokens at that rate. The 50M and 100M were still improving at the highest of the four rates first tried, so they also
       run two higher ones.</p>
     <div class="status" id="status"></div>
     <ul class="findings" id="findings" hidden></ul>
@@ -118,7 +118,7 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
 </main>
 <script>
 const D = JSON.parse(document.getElementById("data").textContent);
-const NS = "http://www.w3.org/2000/svg", LR = [1, 2, 3, 4, 5, 6].map(i => `var(--s${i})`), SHADE = [1, 2, 3].map(i => `var(--b${i})`);
+const NS = "http://www.w3.org/2000/svg", LR = [1, 2, 3, 4, 5, 6].map(i => `var(--s${i})`), SHADE = [1, 2, 3, 4].map(i => `var(--b${i})`);
 const f4 = v => v == null ? "–" : v.toFixed(4), f3 = v => v == null ? "–" : v.toFixed(3);
 const tok = v => v >= 9.995e8 ? `${+(v / 1e9).toFixed(2)}B` : `${Math.round(v / 1e6)}M`;
 const last = r => r.val.at(-1), best = r => r.val.length ? Math.min(...r.val.map(p => p[1])) : null;
@@ -231,7 +231,7 @@ for (const s of D.sizes) {
   chart(document.getElementById("charts"), { title: s.label, note: progress(s.runs), lines: drawn(s.runs.map(r => line(r, `lr ${r.lr}`, lrColor(r.lr)))),
     xMax: D.tokens, xTicks: [0, 0.25, 0.5, 0.75, 1].map(q => q * D.tokens), yLo: sweepLo, ref: s.theirs });
   if (s.picked) chart(document.getElementById("gridcharts"), { title: `${s.label} · lr ${s.picked}`, note: progress([...s.grid, ...s.checks]),
-    lines: drawn([...s.grid.map(r => line(r, `${r.budget} run`, shade(r))), ...s.checks.map(r => line(r, `${r.budget} run, lr ${r.lr}`, lrColor(r.lr)))]), xMax, xTicks: Array.from({ length: xMax / 1e9 + 1 }, (_, i) => i * 1e9),
+    lines: drawn([...s.grid.map(r => line(r, `${r.budget} run`, shade(r))), ...s.checks.map(r => line(r, `${r.budget} run, lr ${r.lr}`, lrColor(r.lr)))]), xMax, xTicks: Array.from({ length: xMax / 2e9 + 1 }, (_, i) => i * 2e9),
     yLo: gridLo, ref: s.theirs, below: true });
 }
 

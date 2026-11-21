@@ -19,10 +19,11 @@ from report import S3, aws
 
 SIZES, LRS, TOKENS = ["50m", "100m", "200m", "410m"], [5e-4, 1e-3, 2e-3, 4e-3, 8e-3, 1.6e-2], 1e9  # the lr sweep
 HIGHER = ("50m", "100m")  # the sizes still improving at lr 4e-3: they also ran 8e-3 and 1.6e-2
-BUDGETS = [1e9, 2e9, 5e9]  # the token budgets a size runs at the lr it picked (the 1B run is the sweep's)
+BUDGETS = [1e9, 2e9, 5e9, 10e9]  # the token budgets a size runs at the lr it picked (the 1B run is the sweep's)
 PICKED = {"50m": 4e-3, "100m": 4e-3, "200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
-POD = {("410m", 2e9), ("410m", 5e9), ("200m", 5e9)}  # the budget runs on chess-pt3 (dedicated GPUs)
-CHECKS = {"50m": [(2e-3, 5e9), (1e-3, 5e9)]}  # a budget at lower rates too: does a longer run want a lower rate than the 1B sweep's?
+POD = {("410m", 2e9): "chess-pt3", ("410m", 5e9): "chess-pt3", ("200m", 5e9): "chess-pt3",  # the budget runs on pods
+       ("410m", 10e9): "chess-pt4", ("200m", 10e9): "chess-pt4"}  # (dedicated GPUs); the others ran on the devbox
+CHECKS = {"50m": [(2e-3, 5e9)]}  # a budget at a lower rate too: does a longer run want a lower rate than the 1B sweep's?
 STEP_TOKENS = 256_000  # configs/chess_pretrain.yaml pretrain.step_tokens
 # their released checkpoints pretrained on ~1.1B tokens (HF pavelslab-nyu/Chess-Pretrain-Models model_<size>_1.1B), on
 # our validation games packed as ours are (pretrain.nll, 2026-11-21)
@@ -31,9 +32,9 @@ POINTS = 160  # validation points kept per run (every 10 steps on disk)
 
 
 def where(size, lr, tokens):
-    """Where each run ran: a ScaleTrain pod (chess-pt1 and chess-pt3: dedicated GPUs, chess-pt2: borrowed) or the devbox."""
+    """Where each run ran: a ScaleTrain pod (chess-pt2: borrowed GPUs, the others dedicated) or the devbox."""
     if tokens > TOKENS:
-        return "chess-pt3" if (size, tokens) in POD else "devbox"
+        return POD.get((size, tokens), "devbox")
     return "devbox" if lr > 4e-3 else "chess-pt1" if lr in (5e-4, 2e-3) else "chess-pt2" if size in ("200m", "410m") else "devbox"
 
 

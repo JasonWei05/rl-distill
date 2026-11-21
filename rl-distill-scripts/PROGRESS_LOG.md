@@ -134,6 +134,16 @@ larger sizes' 5B at half their 1B rate and use half or less for any 10B run (non
 (410m 5B, 200m 5B; 410m 2B queued; ~19 h at the 410m's ~17 steps / min with the validation every 10 steps), devbox
 (200m 2B, 100m 5B, 100m 2B, 50m 5B at 4e-3 and 2e-3, 50m 2B).
 
+**05:11Z, the budgets are 1B, 5B and 10B, all at the 1B rate (user: "let's just try 1B, 5B, and 10B all at the optimal
+1B learning rate").** No lower-rate twins; the queued 50m 5B at 1e-3 was dropped before it started; the 2B runs already
+going finish (they cost no extra pod time) and the 50m 5B at 2e-3 finishes as the one measurement of what the simpler
+rule costs (it leads the 4e-3 run by 0.005 at 1.9B tokens, having passed it at 0.8B). 10B runs (39,062 steps; the
+corpus holds 10.57B tokens): pod chess-pt4 (borrowing false, 2 GPUs, job_dc0ig4e4lfmg08birpl0, code `7338e42a`,
+DEADLINE_HOURS 72, plan /tmp/synth/plans/chess-pt4.json): 410m 10B and 200m 10B at 2e-3; devbox: 100m 10B at 4e-3
+(GPU 4 after the 50m 2B, tmux pt-local7) and 50m 10B at 4e-3 (GPU 3 after the 100m 2B, tmux pt-local8). Measured
+steps / min with the validation every 10 steps: 50m 113, 100m 66, 200m 34, 410m 19, so the 10B runs take about 5.8,
+9.8, 19 and 35 h (the 410m 10B ends ~16:00Z on 11-22). Raw HF downloads (/tmp/synth/hf/chess_pretrain, 40 GB) deleted.
+
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
 reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
