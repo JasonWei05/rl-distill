@@ -57,15 +57,41 @@ def run(root, size, lr, tokens=TOKENS):
             "tokens_per_s": float(speed[-1]) if speed else None}
 
 
+def evals(root, size, tokens, lr):
+    """The pretrained model's B1-B5 scores after pretraining: no CoT (pretrain_eval.py) and after SFT on chess_big_bos at
+    its pretraining lr (sft16; eval_curve.py at every checkpoint, n 16), with the SFT's validation loss."""
+    run = run_name(size, tokens, lr, 0)
+    sft = f"{run}_sftlr{lr:g}"
+    path = lambda *a: os.path.join(root, *a)
+    nocot = read_json(path("nocot_eval", run, "EVAL.json")) if os.path.exists(path("nocot_eval", run, "EVAL.json")) else None
+    curve = []
+    if os.path.isdir(path("sft16_eval", sft)):
+        for name in os.listdir(path("sft16_eval", sft)):
+            if name.startswith("step") and name.endswith(".json"):
+                d = read_json(path("sft16_eval", sft, name))
+                curve.append([int(name[4:-5]), round(100 * d["all"]["pass@1"], 2), round(100 * d["all"]["pass@16"], 2),
+                              {g: [round(100 * x["pass@1"], 1), round(100 * x["pass@16"], 1)] for g, x in d["groups"].items()}])
+    curve.sort(key=lambda c: c[0])
+    vals = [json.loads(line)["val_loss"] for line in open(path("sft16", sft, "val.jsonl"))] if os.path.exists(path("sft16", sft, "val.jsonl")) else []
+    return {"budget": f"{tokens / 1e9:g}B", "lr": f"{lr:g}",
+            "nocot": {g: nocot[g] for g in ("B1", "B2", "B3", "B4", "B5", "B1-B5")} if nocot else None,
+            "sft": {"done": os.path.exists(path("sft16", sft, "DONE")), "val_min": round(min(vals), 4) if vals else None,
+                    "curve": curve}}
+
+
 def collect(cache):
     aws(["aws", "s3", "sync", "--only-show-errors", f"{S3}/runs/chess_pretrain/pretrain", cache, "--exclude", "*",
          "--include", "*/val.jsonl", "--include", "*/DONE", "--include", "*/job.log"])
+    post = os.path.join(cache, "post")  # the SFT and its evaluations
+    aws(["aws", "s3", "sync", "--only-show-errors", f"{S3}/runs/chess_big_bos", post, "--exclude", "*", "--include", "nocot_eval/*/EVAL.json",
+         "--include", "sft16_eval/*/step*.json", "--include", "sft16/*/val.jsonl", "--include", "sft16/*/DONE"])
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "tokens": TOKENS, "lrs": [f"{lr:g}" for lr in LRS],
             "budgets": BUDGETS,
             "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS[s], "runs": [run(cache, s, lr) for lr in lrs(s)],
                        "picked": f"{PICKED[s]:g}" if s in PICKED else None,
                        "grid": [run(cache, s, PICKED[s], t) for t in BUDGETS] if s in PICKED else [],
-                       "checks": [run(cache, s, lr, t) for lr, t in CHECKS.get(s, [])]} for s in SIZES]}
+                       "checks": [run(cache, s, lr, t) for lr, t in CHECKS.get(s, [])],
+                       "post": [evals(post, s, t, PICKED[s]) for t in BUDGETS] if s in PICKED else []} for s in SIZES]}
 
 
 if __name__ == "__main__":

@@ -97,6 +97,17 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
   </section>
 
   <section>
+    <div class="head"><h2>Puzzles after pretraining</h2><span class="sub">the benchmark's B1-B5 · % of puzzles solved</span></div>
+    <div class="scroll"><table id="post"></table></div>
+    <p class="fine">No CoT: the pretrained model sees the game as in pretraining and plays each solver move directly (greedy:
+      its likeliest legal move; pass@k: free sampling at temperature 1, exact). After SFT: the same model fine-tuned on the
+      released search traces (76,780 traces, 896 steps, at its pretraining rate, bf16), then solving with the
+      trace, 16 samples per puzzle at every 32nd step; best is the checkpoint with the highest pass@1.</p>
+    <div class="legend" id="postlegend"></div>
+    <div class="charts" id="postcharts"></div>
+  </section>
+
+  <section>
     <div class="head"><h2>Runs</h2><span class="sub">a step is 256,000 game tokens · 3,906 steps per 1B tokens</span></div>
     <div class="scroll"><table id="runs"></table></div>
   </section>
@@ -233,6 +244,61 @@ for (const s of D.sizes) {
   if (s.picked) chart(document.getElementById("gridcharts"), { title: `${s.label} · lr ${s.picked}`, note: progress([...s.grid, ...s.checks]),
     lines: drawn([...s.grid.map(r => line(r, `${r.budget} run`, shade(r))), ...s.checks.map(r => line(r, `${r.budget} run, lr ${r.lr}`, lrColor(r.lr)))]), xMax, xTicks: Array.from({ length: xMax / 2e9 + 1 }, (_, i) => i * 2e9),
     yLo: gridLo, ref: s.theirs, below: true });
+}
+
+// after pretraining: no-CoT and after-SFT B1-B5 per model, and one chart per size of SFT pass@1 against the SFT step
+const f1 = v => v == null ? "–" : v.toFixed(1);
+let ph = `<tr><th class="l">model</th><th class="l">tokens</th><th>no CoT greedy</th><th>pass@1</th><th>pass@16</th>` +
+  `<th>after SFT: best pass@1</th><th>its pass@16</th><th>at step</th><th>latest pass@1</th><th>evaluated through step</th><th>SFT val loss</th></tr>`;
+for (const s of D.sizes) s.post.forEach((e, i) => {
+  const n = e.nocot && e.nocot["B1-B5"], c = e.sft.curve, b = c.length ? c.reduce((a, x) => x[1] > a[1] ? x : a) : null, l = c.at(-1);
+  const st = e.sft.done ? "" : c.length ? " <span class=\"dim\">(training)</span>" : "";
+  ph += `<tr class="${i ? "" : "group"}"><td class="l">${i ? "" : `<b>${s.label}</b>`}</td><td class="l">${swatch(shade(e))}${e.budget}</td>` +
+    (n ? `<td>${f1(n.greedy)}</td><td>${f1(n["pass@1"])}</td><td>${f1(n["pass@16"])}</td>` : `<td class="dim" colspan="3">${e.budget === budgets[0] || s.grid.find(r => r.budget === e.budget)?.status === "done" ? "running" : "after pretraining"}</td>`) +
+    (b ? `<td><b>${f1(b[1])}</b></td><td>${f1(b[2])}</td><td>${b[0]}</td><td>${f1(l[1])}</td><td>${l[0]}${st}</td>` : `<td class="dim" colspan="5">${n ? "SFT running" : "–"}</td>`) +
+    `<td>${e.sft.val_min == null ? "–" : e.sft.val_min.toFixed(3)}</td></tr>`;
+});
+document.getElementById("post").innerHTML = ph;
+document.getElementById("postlegend").innerHTML = budgets.map((b, i) => `<span>${swatch(SHADE[i])}pretrained on ${b} tokens</span>`).join("");
+function pct(parent, { title, note, lines, xMax }) {   // lines: {name, color, pts: [[step, pass@1]]}
+  const top = Math.max(10, ...lines.flatMap(l => l.pts.map(p => p[1]))), yMax = Math.ceil(top / 5) * 5;
+  const X = v => L + (W - L - R) * v / xMax, Y = v => H - B - (H - B - T) * v / yMax;
+  const fig = document.createElement("figure"), cap = document.createElement("figcaption");
+  cap.innerHTML = `<b>${title}</b><span>${note}</span>`; fig.appendChild(cap);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${title}: B1-B5 pass@1 against the SFT step` }, fig);
+  for (let v = 0, j = 0; v <= yMax + 1e-9; v += yMax / 4, j++) {
+    el("line", { class: j ? "gl" : "base", x1: L, x2: W - R, y1: Y(v), y2: Y(v) }, svg);
+    el("text", { class: "ax", x: L - 6, y: Y(v) + 3.5, "text-anchor": "end" }, svg, `${+v.toFixed(1)}%`);
+  }
+  [0, 224, 448, 672, 896].forEach(t => el("text", { class: "ax", x: X(t), y: H - 10, "text-anchor": "middle" }, svg, `${t}`));
+  if (!lines.length) el("text", { class: "empty", x: (L + W - R) / 2, y: (T + H - B) / 2, "text-anchor": "middle" }, svg, "SFT not started");
+  lines.forEach(l => el("polyline", { class: "line", stroke: l.color, points: l.pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ") }, svg));
+  const ends = lines.map(l => ({ p: l.pts.at(-1), y: Y(l.pts.at(-1)[1]) })).sort((a, b) => a.y - b.y);
+  for (let j = 1; j < ends.length; j++) ends[j].y = Math.max(ends[j].y, ends[j - 1].y + 11);
+  for (const e of ends) el("text", { class: "lbl", x: X(e.p[0]) + 5, y: e.y + 3.5 }, svg, f1(e.p[1]));
+  const hover = el("g", { visibility: "hidden" }, svg), rule = el("line", { class: "rule", y1: T, y2: H - B }, hover);
+  const dots = lines.map(l => el("circle", { class: "dot", r: 4, fill: l.color }, hover));
+  const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; fig.appendChild(tip);
+  const hit = el("rect", { x: L, y: T, width: W - L - R, height: H - B - T, fill: "transparent" }, svg);
+  const leave = () => { hover.setAttribute("visibility", "hidden"); tip.hidden = true; };
+  hit.addEventListener("pointermove", ev => {
+    const box = svg.getBoundingClientRect(), px = (ev.clientX - box.left) * W / box.width, off = p => Math.abs(X(p[0]) - px);
+    const near = lines.map(l => l.pts.reduce((a, p) => off(p) < off(a) ? p : a)), here = near.map(p => off(p) <= 12);
+    if (!here.some(Boolean)) return leave();
+    const lead = near.filter((p, j) => here[j]).reduce((a, p) => off(p) < off(a) ? p : a);
+    rule.setAttribute("x1", X(lead[0])); rule.setAttribute("x2", X(lead[0])); hover.setAttribute("visibility", "visible");
+    near.forEach((p, j) => { dots[j].setAttribute("visibility", here[j] ? "inherit" : "hidden"); dots[j].setAttribute("cx", X(p[0])); dots[j].setAttribute("cy", Y(p[1])); });
+    tip.innerHTML = `<div class="t">SFT step ${lead[0]}</div>` + lines.map((l, j) => here[j] ? `<div>${swatch(l.color)}${l.name} <b>${f1(near[j][1])}%</b></div>` : "").join("");
+    tip.hidden = false;
+    const fb = fig.getBoundingClientRect(), tx = ev.clientX - fb.left;
+    tip.style.left = `${tx + 14 + tip.offsetWidth > fb.width - 6 ? Math.max(6, tx - tip.offsetWidth - 14) : tx + 14}px`; tip.style.top = `${ev.clientY - fb.top + 14}px`;
+  });
+  hit.addEventListener("pointerleave", leave);
+  parent.appendChild(fig);
+}
+for (const s of D.sizes) if (s.post.length) {
+  const lines = s.post.filter(e => e.sft.curve.length).map(e => ({ name: `${e.budget} tokens`, color: shade(e), pts: e.sft.curve.map(c => [c[0], c[1]]) }));
+  pct(document.getElementById("postcharts"), { title: `${s.label} · B1-B5 pass@1 after SFT`, note: `${s.post.filter(e => e.sft.done).length} of ${s.post.length} SFT done`, lines, xMax: 896 });
 }
 
 // runs table: each size's sweep, then its longer budgets
