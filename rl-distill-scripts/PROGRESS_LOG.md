@@ -111,6 +111,16 @@ pod chess-pt3 (borrowing false, 2 GPUs, job_dc0h2f3g81n008ec1big, code `d77c33eb
 GPU 1 (tmux pt-local3, plan /tmp/synth/plans/pt-local-200m-2B.json). The 50m / 100m budgets wait for their 8e-3 and
 1.6e-2 runs (both trail 4e-3 at equal steps so far; the 50m at 1.6e-2 spikes: validation loss 4.4 at step 1,660).
 
+**03:49-03:57Z, 50m / 100m picks and their budgets; a rate check at 5B (user: "for more tokens, do we want a slightly
+lower learning rate").** 50m at 8e-3 / 1.6e-2 finished at 0.5109 / 0.5111 (4e-3: 0.4960); 100m at 8e-3 trails 4e-3 by
+0.02 at equal steps (and is behind 2e-3): **50m and 100m lr 4e-3**. 410m sweep complete 04:11Z (chess-pt2 COMPLETE):
+5e-4 0.4901, 1e-3 0.4754, 2e-3 0.4708, 4e-3 0.4733. Devbox runs (`pack.py --gpu-ids`, scratchpad run_pt_local.sh):
+100m 5B at 4e-3 (GPU 2, tmux pt-local4, 03:49Z); 50m 5B at 4e-3 **and at 2e-3** (GPUs 6, 7, tmux pt-local5, 03:57Z):
+Bjorck et al. 2024 (arXiv 2409.19913) fit the optimal lr ~ tokens^-0.32 (steeper for 50M / 125M models), i.e. ~0.8x at
+2B, 0.6x at 5B, 0.48x at 10B of the 1B rate; the pair measures it here. 100m 2B and 50m 2B at 4e-3 start on GPUs 3, 4
+when the 100m higher-rate runs end (scratchpad start_when_free.sh, tmux pt-local6). If 2e-3 wins at 5B: rerun the
+larger sizes' 5B at half their 1B rate and use half or less for any 10B run (none launched).
+
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
 reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
