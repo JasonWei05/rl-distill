@@ -15,7 +15,8 @@ model size, token budget, peak lr and init seed per run.
   accumulation: the same update for any chunk).
 - The validation loss (the same loss over the corpus's validation games, packed likewise) before the first step, every
   pretrain.val_every steps and at the last (val.jsonl); a checkpoint at step 0, every 1 / pretrain.saves of the steps
-  and at the last (supervised.py). export.py turns a checkpoint into an HF model directory (sft.py --init).
+  and at the last, and with --state-minutes the resumable state alone that often in between (supervised.py: a
+  preempted run resumes from it). export.py turns a checkpoint into an HF model directory (sft.py --init).
 
     python pretrain.py --data /tmp/synth/data/chess_pretrain --size 100m --tokens 1e9 --lr 1e-3 --seed 0 --chunk 32 \
         --out /tmp/synth/runs/chess_pretrain/pretrain/100m_1B_lr0.001_s0 --wandb-project synth-chess-pretrain --wandb-id x
@@ -95,7 +96,8 @@ class Pretrain(Supervised):
             f"{steps} steps of {self.step_tokens} tokens; the corpus holds {have} (corpus.py --parts builds more)"
         s = {"lr": a.lr, "min_lr": p["min_lr"] * a.lr, "warmup": max(1, round(p["warmup"] * steps)), "decay_steps": steps,
              "max_steps": steps, "weight_decay": p["weight_decay"], "decay_norms": False, "log_every": p["log_every"],
-             "val_every": p["val_every"], "save_every": -(-steps // p["saves"])}  # a save every 1 / saves of the steps
+             "val_every": p["val_every"], "save_every": -(-steps // p["saves"]),  # a save every 1 / saves of the steps
+             **({"state_minutes": a.state_minutes} if a.state_minutes else {})}
         hf = hf_config(a.size, c["vocab"], self.context, bos=c["bos"], eos=c["eos"], pad=None)
         meta = {"config": {k: cfg[k] for k in ("name", "corpus", "pretrain")}, "size": a.size, "tokens": int(a.tokens),
                 "lr": a.lr, "seed": a.seed, "hf": hf}
@@ -144,6 +146,7 @@ def parser():
     ap.add_argument("--lr", type=float, required=True, help="the peak learning rate")
     ap.add_argument("--seed", type=int, required=True, help="init seed")
     ap.add_argument("--chunk", type=int, help="rows per forward (default: the whole batch)")
+    ap.add_argument("--state-minutes", type=float, help="also save the resumable state this often between checkpoints")
     ap.add_argument("--out", required=True, help="run dir")
     ap.add_argument("--wandb-project", required=True)
     ap.add_argument("--wandb-id", required=True)

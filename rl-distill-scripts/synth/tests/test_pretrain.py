@@ -54,9 +54,9 @@ def toy(source, tmp_path_factory):
     return out
 
 
-def trainer(data, out, steps=40, size="3XS", chunk=None, lr=3e-3):
+def trainer(data, out, steps=40, size="3XS", chunk=None, lr=3e-3, state_minutes=None):
     return pretrain.Pretrain(argparse.Namespace(data=data, size=size, tokens=steps * 1900, lr=lr, seed=0, chunk=chunk,
-                                                out=str(out), wandb_project="x", wandb_id="x"))
+                                                state_minutes=state_minutes, out=str(out), wandb_project="x", wandb_id="x"))
 
 
 def test_corpus_arrays(source, toy):
@@ -201,6 +201,29 @@ def test_train_and_resume(toy, tmp_path):
     assert abs(va[0]["val_loss"] / vb[0]["val_loss"] - 1) < 2e-3 and abs(va[-1]["val_loss"] / vb[-1]["val_loss"] - 1) < 0.03
     assert b.s["warmup"] == 2 and abs(b.opt.param_groups[0]["lr"] - cosine_lr(39, 3e-3, 2, 40, 3e-4)) < 1e-12
     assert json.load(open(tmp_path / "a" / "run.json"))["tokens"] == 40 * 1900
+
+
+def test_a_killed_run_resumes_from_its_last_state(toy, tmp_path):
+    """--state-minutes: the resumable state is also saved between checkpoints (here after every step), without a
+    checkpoint file; a run killed in step 15 resumes from step 14 and ends with the records and checkpoints of a run
+    that was never interrupted."""
+    t = trainer(toy, tmp_path, state_minutes=1e-9)
+    evaluate = t.evaluate
+
+    def killed():
+        if t.step == 15:
+            raise KeyboardInterrupt
+        evaluate()
+    t.evaluate = killed
+    with pytest.raises(KeyboardInterrupt):
+        t.run()
+    assert sorted(os.listdir(tmp_path / "ckpt")) == ["0.safetensors"] and not (tmp_path / "DONE").exists()
+    t = trainer(toy, tmp_path, state_minutes=1e-9)
+    assert t.step == 14 and [r["step"] for r in t.records["val"]] == [0, 10]
+    t.run()
+    vals = [json.loads(line) for line in open(tmp_path / "val.jsonl")]
+    assert [v["step"] for v in vals] == [0, 10, 20, 30, 40] and vals[-1]["val_loss"] < 0.8 * vals[0]["val_loss"]
+    assert sorted(os.listdir(tmp_path / "ckpt")) == ["0.safetensors", "20.safetensors", "40.safetensors"]
 
 
 def test_a_diverged_run_stops(toy, tmp_path):

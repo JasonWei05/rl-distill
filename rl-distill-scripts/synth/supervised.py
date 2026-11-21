@@ -2,8 +2,9 @@
 schedule, and a resumable run (checkpoints, the training state, records, logging, the step loop).
 
 A run dir holds run.json (what the run is), ckpt/<step>.safetensors (the fp32 weights, every save_every steps and at the
-last), state.pt (the last save's weights, optimizer, step and records: a relaunch resumes from it), <record>.jsonl (a
-record's rows so far, e.g. the validation losses) and, once the run has finished, DONE.
+last), state.pt (the weights, optimizer, step and records of the last save: a relaunch resumes from it; with
+state_minutes also written between checkpoints, so a preempted run loses minutes), <record>.jsonl (a record's rows so
+far, e.g. the validation losses) and, once the run has finished, DONE.
 """
 
 import json
@@ -69,7 +70,8 @@ class Supervised:
     Built from the run's arguments a (out: the run dir; wandb_project, wandb_id), the model's HF config and initial
     weights, the settings s, what the run is (meta: its run.json) and the names of its records.
     Settings (read as the run goes, so a resumed run may change when it stops): lr, max_steps, log_every, save_every;
-    optional warmup + decay_steps + min_lr (cosine_lr; else a constant lr), weight_decay (0.01), decay_norms (true).
+    optional warmup + decay_steps + min_lr (cosine_lr; else a constant lr), weight_decay (0.01), decay_norms (true),
+    state_minutes (the state alone is saved once this long has passed since the last save).
     Records are lists of JSON rows, kept in the state and written whole to <name>.jsonl.
     A subclass gives:
       same_run(saved)   whether a saved run.json is this run (a resume of anything else is refused)
@@ -131,9 +133,11 @@ class Supervised:
         wandb.log({f"{name}/{k.removeprefix(name + '_')}": v for k, v in row.items() if k != "step"}, step=self.step)
         self.write_record(name)
 
-    def save(self):
+    def save(self, checkpoint=True):
+        """The resumable state and, unless only it is wanted, the step's checkpoint."""
         weights = {k: p.detach().cpu() for k, p in self.params.items()}
-        atomic(os.path.join(self.ckpt_dir, f"{self.step}.safetensors"), lambda tmp: save_file(weights, tmp))
+        if checkpoint:
+            atomic(os.path.join(self.ckpt_dir, f"{self.step}.safetensors"), lambda tmp: save_file(weights, tmp))
         state = {"run": self.meta, "params": weights, "opt": self.opt.state_dict(), "step": self.step,
                  **{f"{name}s": rows for name, rows in self.records.items()}}
         atomic(self.state_path, lambda tmp: torch.save(state, tmp))
@@ -156,6 +160,7 @@ class Supervised:
             self.save()
         batches = self.batches(self.step + 1)
         t0, tokens, reason = time.perf_counter(), 0, None
+        saved = t0
         while self.step < s["max_steps"] and not (reason := self.stopped()):
             loss, grad_norm, n = self.train_step(batches.next())
             tokens += n
@@ -172,8 +177,10 @@ class Supervised:
                     break
             t = time.perf_counter()
             self.evaluate()
-            if self.step % s["save_every"] == 0 or self.step == s["max_steps"]:
-                self.save()
+            due = self.step % s["save_every"] == 0 or self.step == s["max_steps"]
+            if due or time.perf_counter() - saved > 60 * s.get("state_minutes", math.inf):
+                self.save(checkpoint=due)
+                saved = time.perf_counter()
             t0 += time.perf_counter() - t  # perf/* time the training steps only
         write_json(os.path.join(self.out, "DONE"), {"step": self.step, "reason": reason or "max_steps"})
         wandb.finish()

@@ -1,7 +1,8 @@
 """Write pack.py plans: the jobs of one or more pods (--pods: balanced by GPU share), heaviest first.
 
   pretrain: per config x size x token budget x lr x seed, pretrain.py on the config's corpus (run dir
-       runs/<config>/pretrain/<size>_<tokens>_lr<lr>_s<seed>, done marker DONE), the longest runs first
+       runs/<config>/pretrain/<size>_<tokens>_lr<lr>_s<seed>, done marker DONE), the longest runs first; a run saves its
+       resumable state every 10 minutes (a preempted pod loses that much)
   sft: per config x size x seed, sft.py then tune.py (run dir runs/<config>/sft/<size>_s<seed>, done marker TUNED); with
        --inits (HF model dirs, relative to the S3 root), sft.py from each instead (runs/<config>/sft/<init name>, DONE)
   eval: per config x model (--models: HF model dirs, or <sft run>@<step>), eval.py on --split with --n samples per prompt
@@ -48,7 +49,8 @@ def pretrain_jobs(a):
         run = f"runs/{cfg}/pretrain/{name}"
         jobs.append({"run": run, "done": "DONE", "inputs": [], "share": pack["share"], "gpus": 1, "cmds": [[
             "pretrain.py", "--data", f"data/{cfg}", "--size", size, "--tokens", f"{tokens:g}", "--lr", f"{lr:g}", "--seed", str(seed),
-            "--chunk", str(pack["chunk"]), "--out", run, "--wandb-project", f"synth-{cfg}", "--wandb-id", f"{cfg}-{name}"]]})
+            "--chunk", str(pack["chunk"]), "--state-minutes", "10", "--out", run,
+            "--wandb-project", f"synth-{cfg}", "--wandb-id", f"{cfg}-{name}"]]})
     return jobs
 
 
