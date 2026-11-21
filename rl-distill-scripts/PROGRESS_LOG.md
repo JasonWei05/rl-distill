@@ -12,7 +12,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (code + checks; sweep not launched)
+## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (lr sweep running)
 
 **Goal (user).** Redo the pretraining for a suite of sizes (50M / 100M / 200M / 410M) x token budgets with one tuned
 recipe; a pretrain.py that shares its machinery with sft.py, clean, benchmarked and tested. Later the same day: every
@@ -71,9 +71,18 @@ layout (W&B repro-packed-100m-1.07B-lr2e-3): **0.4908** over the whole validatio
 every row starts at a game's <bos>, all batches are 256 x 1024, 251-252 rows hold games, and the only games not whole
 are the two over 1024 tokens (their ends are dropped). A run whose logged loss is not finite stops (DONE "diverged").
 
-**Status / next.** Sweep not launched: the user picks the token grid ({1, 2, 5}B or {0.5, 1, 2, 5, 10}B) and where it
-runs (local GPUs or a pod; a pod needs the corpus on S3 under data/chess_pretrain). SFT / RL on the new models needs a
-puzzle dataset rebuilt with `bos: true` (a new config).
+**Launched (2026-11-21 00:00Z; user: "let's begin all the sweeps ... scale-train either borrowing false or true is
+fine ... make sure the runs complete and keep checking").** lr sweep: 50m / 100m / 200m / 410m x lr {5e-4, 1e-3, 2e-3,
+4e-3} at 1B tokens (3,906 steps), seed 0, one GPU each, code `fd5ddd8c`; corpus on S3 under data/chess_pretrain (38
+objects, 10.57 GB). Pods (4 H100 each, supervised, `launch_synth_st.sh`): chess-pt1 (borrowing false,
+job_dc0du0dc6hng07igrarg): lr 5e-4 and 2e-3; chess-pt2 (borrowing true, job_dc0du0bg81n007me05i0): lr 1e-3 and 4e-3.
+Plans /tmp/synth/plans/chess-pt-lr-{0,1}.json (`plan.py pretrain ... --pods 2`); runs
+s3://.../synth/runs/chess_pretrain/pretrain/<size>_1B_lr<lr>_s0; W&B rl-distill/synth-chess_pretrain
+(chess_pretrain-<run>). About 3.5 h per pod (410m: ~3.2 h a run with the validation every 10 steps).
+
+**Next.** Pick each size's lr from the sweep (final validation loss), then the token grid at that lr ({2, 5}B, as the
+user first asked; 0.5B and 10B proposed, not confirmed; the 1B cell is the sweep's best run). SFT / RL on the new
+models needs a puzzle dataset rebuilt with `bos: true` (a new config).
 
 ---
 
