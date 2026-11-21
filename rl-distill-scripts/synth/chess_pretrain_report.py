@@ -21,8 +21,8 @@ SIZES, LRS, TOKENS = ["50m", "100m", "200m", "410m"], [5e-4, 1e-3, 2e-3, 4e-3, 8
 HIGHER = ("50m", "100m")  # the sizes still improving at lr 4e-3: they also ran 8e-3 and 1.6e-2
 BUDGETS = [1e9, 5e9, 10e9]  # the token budgets a size runs at the lr it picked (the 1B run is the sweep's)
 PICKED = {"50m": 4e-3, "100m": 4e-3, "200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
-POD = {("410m", 5e9): "chess-pt3", ("200m", 5e9): "chess-pt3",  # the budget runs on pods
-       ("410m", 10e9): "chess-pt4", ("200m", 10e9): "chess-pt4"}  # (dedicated GPUs); the others ran on the devbox
+POD = {("410m", 5e9): "chess-pt6", ("410m", 10e9): "chess-pt6", ("200m", 10e9): "chess-pt6",  # the budget runs on pods
+       ("100m", 10e9): "chess-pt5", ("50m", 10e9): "chess-pt5"}  # (dedicated GPUs; pt6 data parallel); the others: devbox
 CHECKS = {"50m": [(2e-3, 5e9)]}  # a budget at a lower rate too: does a longer run want a lower rate than the 1B sweep's?
 STEP_TOKENS = 256_000  # configs/chess_pretrain.yaml pretrain.step_tokens
 # their released checkpoints pretrained on ~1.1B tokens (HF pavelslab-nyu/Chess-Pretrain-Models model_<size>_1.1B), on
