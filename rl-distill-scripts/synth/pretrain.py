@@ -12,7 +12,8 @@ model size, token budget, peak lr and init seed per run.
 - Steps: --tokens // step_tokens. The lr rises linearly to --lr over pretrain.warmup of the steps, then follows a cosine
   to pretrain.min_lr x --lr at the last step. AdamW (0.9, 0.95), weight decay pretrain.weight_decay (not on the norms),
   grad-norm clip 1.0. fp32 master weights, bf16 compute (the forward is compiled), --chunk rows per forward (gradient
-  accumulation: the same update for any chunk).
+  accumulation: the same update for any chunk). On several visible GPUs, data parallel: one process per GPU, each
+  taking its share of every batch's rows (supervised.py), the same updates.
 - The validation loss (the same loss over the corpus's validation games, packed likewise) before the first step, every
   pretrain.val_every steps and at the last (val.jsonl); a checkpoint at step 0, every 1 / pretrain.saves of the steps
   and at the last, and with --state-minutes the resumable state alone that often in between (supervised.py: a
@@ -23,14 +24,17 @@ model size, token budget, peak lr and init seed per run.
 """
 
 import argparse
+import os
+import socket
 
 import numpy as np
 import torch
+import torch.distributed as dist
 import torch.nn.functional as F
 
 from corpus import Corpus, games, packed
 from model import hf_config, init_weights
-from supervised import Prefetch, Supervised
+from supervised import Prefetch, Supervised, all_sum, rank, world
 
 
 def run_name(size, tokens, lr, seed):
@@ -102,8 +106,8 @@ class Pretrain(Supervised):
         meta = {"config": {k: cfg[k] for k in ("name", "corpus", "pretrain")}, "size": a.size, "tokens": int(a.tokens),
                 "lr": a.lr, "seed": a.seed, "hf": hf}
         super().__init__(a, hf, init_weights(hf, a.seed), s, meta, ("val",))
-        self.chunk = a.chunk or p["batch"]
-        assert p["batch"] % self.chunk == 0, (p["batch"], self.chunk)
+        self.chunk = a.chunk or p["batch"] // world()
+        assert p["batch"] % (self.chunk * world()) == 0, (p["batch"], self.chunk, world())
         self.loss = torch.compile(lambda params, x: nll(self.model, params, x, self.pad))
         starts, lens = games(self.corpus.val, self.pad)
         val = packed([self.corpus.val[i:i + min(n, self.context)] for i, n in zip(starts, lens)], self.context, len(starts), self.pad)
@@ -119,18 +123,21 @@ class Pretrain(Supervised):
         return (x[:, 1:] != self.pad).sum()
 
     def backward(self, x):
-        """Backward of the batch's mean token loss, `chunk` rows at a time; returns the loss."""
-        targets, total = self.targets(x), 0.0
+        """Backward of the batch's mean token loss, `chunk` rows at a time (this process's share of the rows); returns the
+        batch's loss."""
+        targets, total = self.targets(x), torch.zeros((), device=x.device)
+        x = x[rank() * len(x) // world():(rank() + 1) * len(x) // world()]
         for i in range(0, len(x), self.chunk):
             loss = self.loss(self.params, x[i:i + self.chunk]) / targets
             loss.backward()
             total += loss.detach()
-        return total, self.step_tokens
+        return all_sum(total), self.step_tokens
 
     @torch.no_grad()
     def val_loss(self):
-        sums = [self.loss(self.params, self.val[i:i + self.chunk].long()) for i in range(0, len(self.val), self.chunk)]
-        return (torch.stack(sums).sum() / self.targets(self.val)).item()
+        val = self.val[rank()::world()]
+        sums = [self.loss(self.params, val[i:i + self.chunk].long()) for i in range(0, len(val), self.chunk)]
+        return (all_sum(torch.stack(sums).sum()) / self.targets(self.val)).item()
 
     def evaluate(self):
         s = self.s
@@ -153,5 +160,23 @@ def parser():
     return ap
 
 
+def worker(r, n, port, a):
+    """One data-parallel process (single node: NCCL over the loopback)."""
+    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), NCCL_SOCKET_IFNAME="lo")
+    torch.cuda.set_device(r)
+    dist.init_process_group("nccl", rank=r, world_size=n, device_id=torch.device("cuda", r))
+    try:
+        Pretrain(a).run()
+    finally:
+        dist.destroy_process_group()
+
+
 if __name__ == "__main__":
-    Pretrain(parser().parse_args()).run()
+    a, n = parser().parse_args(), torch.cuda.device_count()
+    if n > 1:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        torch.multiprocessing.spawn(worker, args=(n, port, a), nprocs=n)
+    else:
+        Pretrain(a).run()

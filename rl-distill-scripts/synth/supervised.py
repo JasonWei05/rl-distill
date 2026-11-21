@@ -5,6 +5,11 @@ A run dir holds run.json (what the run is), ckpt/<step>.safetensors (the fp32 we
 last), state.pt (the weights, optimizer, step and records of the last save: a relaunch resumes from it; with
 state_minutes also written between checkpoints, so a preempted run loses minutes), <record>.jsonl (a record's rows so
 far, e.g. the validation losses) and, once the run has finished, DONE.
+
+Data parallel (pretrain.py on several GPUs, one process each under torch.distributed): every process holds the same
+weights and optimizer state; the subclass's backward takes its share of the batch and returns the whole batch's loss
+(summed across processes); the gradients are summed before the clip, so every process makes the same update as one
+process on the whole batch would. Rank 0 alone writes files, prints and logs to W&B.
 """
 
 import json
@@ -15,11 +20,27 @@ import threading
 import time
 
 import torch
+import torch.distributed as dist
 import wandb
 from safetensors.torch import save_file
 
 from files import atomic, write_json
 from model import Qwen2
+
+
+def rank():
+    return dist.get_rank() if dist.is_initialized() else 0
+
+
+def world():
+    return dist.get_world_size() if dist.is_initialized() else 1
+
+
+def all_sum(x):
+    """x summed across the processes (x itself on one)."""
+    if world() > 1:
+        dist.all_reduce(x)
+    return x
 
 
 class Prefetch:
@@ -100,15 +121,18 @@ class Supervised:
             self.opt.load_state_dict(st["opt"])
             self.step = st["step"]
             self.records = {name: st.get(f"{name}s", []) for name in records}
-        # a relaunch restores the run dir from S3, which can hold checkpoints and records of the lost steps past the state
-        for name in os.listdir(self.ckpt_dir):
-            if int(name.split(".")[0]) > self.step:
-                os.remove(os.path.join(self.ckpt_dir, name))
-        for name in records:
-            if os.path.exists(self.record_path(name)):
-                self.write_record(name)
-        write_json(os.path.join(a.out, "run.json"), meta)
-        wandb.init(project=a.wandb_project, id=a.wandb_id, name=a.wandb_id, resume="allow", dir=a.out, config={**vars(a), **meta})
+        self.lead = rank() == 0
+        if self.lead:
+            # a relaunch restores the run dir from S3, which can hold checkpoints and records of the lost steps past the state
+            for name in os.listdir(self.ckpt_dir):
+                if int(name.split(".")[0]) > self.step:
+                    os.remove(os.path.join(self.ckpt_dir, name))
+            for name in records:
+                if os.path.exists(self.record_path(name)):
+                    self.write_record(name)
+            write_json(os.path.join(a.out, "run.json"), meta)
+        wandb.init(project=a.wandb_project, id=a.wandb_id, name=a.wandb_id, resume="allow", dir=a.out, config={**vars(a), **meta},
+                   mode=None if self.lead else "disabled")
 
     def stopped(self):
         return None
@@ -130,11 +154,14 @@ class Supervised:
     def record(self, name, row):
         """Append a row to a record; W&B gets its fields as <name>/<field> (a field's own <name>_ prefix dropped)."""
         self.records[name].append(row)
-        wandb.log({f"{name}/{k.removeprefix(name + '_')}": v for k, v in row.items() if k != "step"}, step=self.step)
-        self.write_record(name)
+        if self.lead:
+            wandb.log({f"{name}/{k.removeprefix(name + '_')}": v for k, v in row.items() if k != "step"}, step=self.step)
+            self.write_record(name)
 
     def save(self, checkpoint=True):
-        """The resumable state and, unless only it is wanted, the step's checkpoint."""
+        """The resumable state and, unless only it is wanted, the step's checkpoint (rank 0)."""
+        if not self.lead:
+            return
         weights = {k: p.detach().cpu() for k, p in self.params.items()}
         if checkpoint:
             atomic(os.path.join(self.ckpt_dir, f"{self.step}.safetensors"), lambda tmp: save_file(weights, tmp))
@@ -147,6 +174,11 @@ class Supervised:
         for group in self.opt.param_groups:
             group["lr"] = self.lr()
         loss, tokens = self.backward(batch)
+        if world() > 1:  # each process's gradient is its rows' share of the batch's mean loss: their sum is the batch's
+            grads = [p.grad for p in self.params.values()]
+            flat = all_sum(torch._utils._flatten_dense_tensors(grads))
+            for g, f in zip(grads, torch._utils._unflatten_dense_tensors(flat, grads)):
+                g.copy_(f)
         grad_norm = torch.nn.utils.clip_grad_norm_(self.params.values(), 1.0)
         self.opt.step()
         self.opt.zero_grad(set_to_none=True)
@@ -169,8 +201,9 @@ class Supervised:
                 m = {"train/loss": loss.item(), "train/grad_norm": grad_norm.item(), "train/lr": self.opt.param_groups[0]["lr"],
                      "perf/steps_per_s": s["log_every"] / dt,
                      "perf/tokens_per_s": tokens / dt, "perf/max_memory_gb": torch.cuda.max_memory_allocated() / 2 ** 30}
-                wandb.log(m, step=self.step)
-                print(f"step {self.step} " + " ".join(f"{k.split('/')[1]} {v:.4g}" for k, v in m.items()), flush=True)
+                if self.lead:
+                    wandb.log(m, step=self.step)
+                    print(f"step {self.step} " + " ".join(f"{k.split('/')[1]} {v:.4g}" for k, v in m.items()), flush=True)
                 t0, tokens = time.perf_counter(), 0
                 if not math.isfinite(m["train/loss"]):  # it never recovers
                     reason = "diverged"
@@ -182,5 +215,6 @@ class Supervised:
                 self.save(checkpoint=due)
                 saved = time.perf_counter()
             t0 += time.perf_counter() - t  # perf/* time the training steps only
-        write_json(os.path.join(self.out, "DONE"), {"step": self.step, "reason": reason or "max_steps"})
+        if self.lead:
+            write_json(os.path.join(self.out, "DONE"), {"step": self.step, "reason": reason or "max_steps"})
         wandb.finish()
