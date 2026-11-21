@@ -100,6 +100,17 @@ still improving at the top rate of the sweep (50m: 1e-3 0.5162, 4e-3 0.4960 done
 pt-local2, plan /tmp/synth/plans/pt-local-hi.json; a run that diverges stops itself). 410m: lr 2e-3 done at 0.4708
 (5e-4 0.4901); 1e-3 and 4e-3 still training on chess-pt2 (preempted again 01:49, 03:10; resumed from the saved states).
 
+**03:30Z, chess-pt1 done (COMPLETE receipt, no failed runs); 03:34Z, token budgets started for the 200m and 410m.**
+Sweep results so far (final validation loss, 1B tokens): 50m 5e-4 0.5403, 1e-3 0.5162, 2e-3 0.5053, 4e-3 0.4960; 100m
+5e-4 0.5198, 1e-3 0.5005, 2e-3 0.4935, 4e-3 0.4858; 200m as below; 410m 5e-4 0.4901, 2e-3 0.4708 (1e-3 / 4e-3 at step
+3,080: 0.4851 / 0.4843 against 0.4809 for 2e-3 there). Picks: **410m lr 2e-3** (ahead of both neighbours at every
+matched step); **200m lr 2e-3** (2e-3 and 4e-3 tied, never more than 0.001 apart: the lower one). 2B and 5B runs at
+those rates (`plan.py pretrain --sizes 410m 200m --tokens 2e9 5e9 --lrs 2e-3`, /tmp/synth/plans/pt-grid-big.json):
+pod chess-pt3 (borrowing false, 2 GPUs, job_dc0h2f3g81n008ec1big, code `d77c33eb`, plan /tmp/synth/plans/chess-pt3.json):
+410m 5B, 200m 5B, then 410m 2B (~16 h: the validation every 10 steps is ~25-30% of a run's time); 200m 2B on devbox
+GPU 1 (tmux pt-local3, plan /tmp/synth/plans/pt-local-200m-2B.json). The 50m / 100m budgets wait for their 8e-3 and
+1.6e-2 runs (both trail 4e-3 at equal steps so far; the 50m at 1.6e-2 spikes: validation loss 4.4 at step 1,660).
+
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
 reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
