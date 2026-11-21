@@ -99,7 +99,7 @@ class SFT(Supervised):
     def __init__(self, a):
         self.data = Dataset(a.data)
         self.cfg, self.task = self.data.cfg, self.data.task
-        s = {**self.cfg["sft"], **({"lr": a.lr} if a.lr else {})}  # --lr: the peak lr instead of sft.lr
+        s = {**self.cfg["sft"], **({"lr": a.lr} if a.lr else {}), **({"dtype": a.dtype} if a.dtype else {})}  # overrides
         assert s["screen_every"] % s["save_every"] == 0 and s["max_steps"] % s["save_every"] == 0, \
             "screens and the last step must land on saves (the state keeps the screens; tuning walks the saved steps)"
         if a.init:
@@ -108,7 +108,7 @@ class SFT(Supervised):
             hf = hf_config(a.size, len(self.task.WORDS), self.data.width)
             init = init_weights(hf, a.seed)
         meta = {"config": self.cfg, "size": a.size, "seed": a.seed, "hf": hf, **({"init": a.init} if a.init else {}),
-                **({"lr": a.lr} if a.lr else {})}
+                **({"lr": a.lr} if a.lr else {}), **({"dtype": a.dtype} if a.dtype else {})}
         super().__init__(a, hf, init, s, meta, ("screen", "val"))
         self.slot = getattr(self.task, "slot", None)
         self.loss = torch.compile(self._loss_joined if self.slot else self._loss)
@@ -122,7 +122,8 @@ class SFT(Supervised):
                     for i in range(0, len(val), 64)] if self.slot else torch.from_numpy(val).cuda().long()
 
     def same_run(self, saved):
-        return same_build(saved["config"], self.cfg) and (saved["size"], saved["seed"], saved.get("lr")) == (self.a.size, self.a.seed, self.a.lr)
+        return same_build(saved["config"], self.cfg) and (saved["size"], saved["seed"], saved.get("lr"), saved.get("dtype")) == \
+            (self.a.size, self.a.seed, self.a.lr, self.a.dtype)
 
     def batches(self, first):
         s = self.s
@@ -202,6 +203,7 @@ def parser():
     ap.add_argument("--init", help="start from this HF model directory instead of ARCH[size]")
     ap.add_argument("--chunk", type=int, help="rows per forward (default: the whole batch)")
     ap.add_argument("--lr", type=float, help="the peak learning rate (default: the config's sft.lr)")
+    ap.add_argument("--dtype", choices=["float32", "bfloat16"], help="compute dtype (default: the config's sft.dtype; the weights stay fp32)")
     ap.add_argument("--out", required=True, help="run dir")
     ap.add_argument("--wandb-project", required=True)
     ap.add_argument("--wandb-id", required=True)
