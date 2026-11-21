@@ -7,6 +7,7 @@ of the same sizes on the same validation games.
 
 import argparse
 import json
+import math
 import os
 import re
 import time
@@ -15,7 +16,8 @@ from files import read_json
 from pretrain import run_name
 from report import S3, aws
 
-SIZES, LRS, TOKENS = ["50m", "100m", "200m", "410m"], [5e-4, 1e-3, 2e-3, 4e-3], 1e9  # the lr sweep
+SIZES, LRS, TOKENS = ["50m", "100m", "200m", "410m"], [5e-4, 1e-3, 2e-3, 4e-3, 8e-3, 1.6e-2], 1e9  # the lr sweep
+HIGHER = ("50m", "100m")  # the sizes still improving at lr 4e-3: they also ran 8e-3 and 1.6e-2
 STEP_TOKENS = 256_000  # configs/chess_pretrain.yaml pretrain.step_tokens
 # their released checkpoints pretrained on ~1.1B tokens (HF pavelslab-nyu/Chess-Pretrain-Models model_<size>_1.1B), on
 # our validation games packed as ours are (pretrain.nll, 2026-11-21)
@@ -28,10 +30,15 @@ def where(size, lr):
     return "chess-pt1" if lr in (5e-4, 2e-3) else "chess-pt2" if size in ("200m", "410m") else "devbox"
 
 
+def lrs(size):
+    return [lr for lr in LRS if lr <= 4e-3 or size in HIGHER]
+
+
 def run(root, size, lr):
     d = os.path.join(root, run_name(size, TOKENS, lr, 0))
     path = lambda name: os.path.join(d, name)
     vals = [json.loads(line) for line in open(path("val.jsonl"))] if os.path.exists(path("val.jsonl")) else []
+    vals = [v for v in vals if math.isfinite(v["val_loss"])]  # a diverging run's last losses can be nan
     done = read_json(path("DONE")) if os.path.exists(path("DONE")) else None
     speed = re.findall(r"tokens_per_s ([\d.e+]+)", open(path("job.log")).read()) if os.path.exists(path("job.log")) else []
     keep = set(range(0, len(vals), max(1, len(vals) // POINTS))) | {len(vals) - 1}
@@ -45,7 +52,7 @@ def collect(cache):
     aws(["aws", "s3", "sync", "--only-show-errors", f"{S3}/runs/chess_pretrain/pretrain", cache, "--exclude", "*",
          "--include", "*/val.jsonl", "--include", "*/DONE", "--include", "*/job.log"])
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "tokens": TOKENS, "lrs": [f"{lr:g}" for lr in LRS],
-            "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS[s], "runs": [run(cache, s, lr) for lr in LRS]} for s in SIZES]}
+            "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS[s], "runs": [run(cache, s, lr) for lr in lrs(s)]} for s in SIZES]}
 
 
 if __name__ == "__main__":

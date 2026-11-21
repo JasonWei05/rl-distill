@@ -94,6 +94,12 @@ run on devbox GPUs 1-4 through `pack.py --gpu-ids` (tmux pt-local, scratchpad ru
 /tmp/synth/plans/pt-local-a.json; same run dirs on S3). chess-pt1 keeps its plan: its two 50m runs start there when its
 100m runs end (~02:57Z); pulling them out would have needed a restart of its 410m runs.
 
+**03:22Z, higher rates for the 50m and 100m (user: "should we try a higher learning rate for 50M and 100M").** Both were
+still improving at the top rate of the sweep (50m: 1e-3 0.5162, 4e-3 0.4960 done; 100m: 5e-4 0.5198, 2e-3 0.4935 done,
+4e-3 already 0.4936 at 835M tokens), so lr 8e-3 and 1.6e-2 run for both at 1B tokens on devbox GPUs 3, 4, 6, 7 (tmux
+pt-local2, plan /tmp/synth/plans/pt-local-hi.json; a run that diverges stops itself). 410m: lr 2e-3 done at 0.4708
+(5e-4 0.4901); 1e-3 and 4e-3 still training on chess-pt2 (preempted again 01:49, 03:10; resumed from the saved states).
+
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
 reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,

@@ -6,14 +6,14 @@
 /* layout: one column; the sweep's answer (a small table) first, then one chart per model size, then every run */
 :root {
   --bg: #f5f4ef; --surface: #fcfcfb; --fg: #0b0b0b; --fg2: #52514e; --fg3: #77766f; --rule: #e2e0d8; --grid: #ebe9e2;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --chip: #ecebe4; --best: #dff3ea;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --chip: #ecebe4; --best: #dff3ea;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --chip: #262523; --best: #17352a; color-scheme: dark } }
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --chip: #262523; --best: #17352a; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --chip: #262523; --best: #17352a; color-scheme: dark }
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --chip: #262523; --best: #17352a; color-scheme: dark }
 body { background: var(--bg); color: var(--fg); font: 15px/1.55 "IBM Plex Sans", system-ui, sans-serif;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 56px; }
 main { max-width: 1120px; margin: 0 auto; display: grid; gap: 28px; }
@@ -62,17 +62,18 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
     <h1>Chess pretraining from scratch: 50M to 410M</h1>
     <p>Four Qwen3 sizes trained on human Lichess games, one game after another in 1,024-token rows that always start at a
       game's first move. This first sweep finds each size's learning rate at 1B tokens; the token-budget grid follows at
-      the rate each size picks.</p>
+      the rate each size picks. The 50M and 100M were still improving at the highest of the four rates first tried, so
+      they also run two higher ones.</p>
     <div class="status" id="status"></div>
     <ul class="findings" id="findings" hidden></ul>
   </header>
 
   <section>
-    <div class="head"><h2>Validation loss by learning rate</h2><span class="sub">1B-token runs · lower is better · best rate per size shaded</span></div>
+    <div class="head"><h2>Validation loss by learning rate</h2><span class="sub">1B-token runs · loss at the end of the run · best finished rate per size shaded</span></div>
     <div class="scroll"><table id="summary"></table></div>
-    <p class="fine">While a size's runs are still training they are compared at the token count all of them have reached,
-      so the comparison is fair at every moment. Their released checkpoint: the same architecture pretrained on about
-      1.1B tokens by the paper's authors, scored on the same validation games.</p>
+    <p class="fine">A run still training shows its loss so far and the tokens it has reached; the charts below compare
+      runs at equal tokens. Their released checkpoint: the same architecture pretrained on about 1.1B tokens by the
+      paper's authors, scored on the same validation games.</p>
   </section>
 
   <section>
@@ -106,11 +107,11 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
 </main>
 <script>
 const D = JSON.parse(document.getElementById("data").textContent);
-const NS = "http://www.w3.org/2000/svg", COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"];
+const NS = "http://www.w3.org/2000/svg", COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];
 const f4 = v => v == null ? "–" : v.toFixed(4), f3 = v => v == null ? "–" : v.toFixed(3);
-const tok = v => v >= 1e9 ? `${+(v / 1e9).toFixed(2)}B` : `${Math.round(v / 1e6)}M`;
+const tok = v => v >= 9.995e8 ? `${+(v / 1e9).toFixed(2)}B` : `${Math.round(v / 1e6)}M`;
 const runs = D.sizes.flatMap(s => s.runs), last = r => r.val.at(-1), best = r => r.val.length ? Math.min(...r.val.map(p => p[1])) : null;
-const at = (r, t) => r.val.reduce((a, p) => p[0] <= t ? p : a, r.val[0]);   // the run's latest point at or before t tokens
+const color = r => COLORS[D.lrs.indexOf(r.lr)];   // a learning rate keeps its color in every chart and table
 
 function el(tag, attrs = {}, parent, text) {
   const e = document.createElementNS(NS, tag);
@@ -130,16 +131,18 @@ if (D.findings.length) {
   ul.hidden = false;
 }
 
-// summary: each size's loss per learning rate at the tokens all of its started runs have reached
+// summary: each size's final loss per learning rate; a run still training shows its loss now and the tokens it has reached
 let sh = `<tr><th class="l">model</th>` + D.lrs.map((lr, i) => `<th><i class="sw" style="background:${COLORS[i]}"></i>lr ${lr}</th>`).join("") +
-  `<th class="l">compared at</th><th>their released checkpoint</th></tr>`;
+  `<th>their released checkpoint</th></tr>`;
 for (const s of D.sizes) {
-  const started = s.runs.filter(r => r.val.length > 1), t = started.length ? Math.min(...started.map(r => last(r)[0])) : 0;
-  const vals = s.runs.map(r => r.val.length > 1 && r.status !== "diverged" ? at(r, t)[1] : null), lo = Math.min(...vals.filter(v => v != null));
-  const all = started.length === s.runs.length && s.runs.every(r => r.status === "done");
-  sh += `<tr><td class="l"><b>${s.label}</b></td>` + vals.map((v, i) =>
-    `<td class="${v != null && v === lo && started.length > 1 ? "best" : ""}">${v == null ? `<span class="dim">${s.runs[i].status}</span>` : f4(v)}</td>`).join("") +
-    `<td class="l">${!started.length ? `<span class="dim">–</span>` : all ? "the end, 1B tokens" : `${tok(t)} tokens`}</td><td class="dim">${f4(s.theirs)}</td></tr>`;
+  const done = s.runs.filter(r => r.status === "done"), lo = Math.min(...done.map(r => last(r)[1]));
+  sh += `<tr><td class="l"><b>${s.label}</b></td>` + D.lrs.map(lr => {
+    const r = s.runs.find(r => r.lr === lr);
+    if (!r) return `<td class="dim">not run</td>`;
+    if (r.status === "done") return `<td class="${done.length > 1 && last(r)[1] === lo ? "best" : ""}">${f4(last(r)[1])}</td>`;
+    if (r.status === "running" && r.val.length > 1) return `<td>${f4(last(r)[1])}<div class="sub">at ${tok(last(r)[0])}</div></td>`;
+    return `<td class="dim">${r.status}</td>`;
+  }).join("") + `<td class="dim">${f4(s.theirs)}</td></tr>`;
 }
 document.getElementById("summary").innerHTML = sh;
 
@@ -155,7 +158,7 @@ for (let v = yLo; v <= TOP + 1e-9; v += 0.05) yTicks.push(+v.toFixed(2));
 const X = v => L + (W - L - R) * v / D.tokens, Y = v => H - B - (H - B - T) * (v - yLo) / (TOP - yLo);
 D.sizes.forEach((s, k) => {
   const fig = document.createElement("figure"), cap = document.createElement("figcaption");
-  const live = s.runs.map((r, i) => ({ r, i, pts: r.val.filter(p => p[0] > 0) })).filter(x => x.pts.length);
+  const live = s.runs.map(r => ({ r, pts: r.val.filter(p => p[0] > 0) })).filter(x => x.pts.length);
   cap.innerHTML = `<b>${s.label}</b><span>${live.length ? `${s.runs.filter(r => r.status === "done").length} of ${s.runs.length} done` : "queued"}</span>`;
   fig.appendChild(cap);
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${s.label}: validation loss against training tokens, one line per learning rate` }, fig);
@@ -166,7 +169,7 @@ D.sizes.forEach((s, k) => {
   el("line", { class: "ref", x1: L, x2: W - R, y1: Y(s.theirs), y2: Y(s.theirs) }, svg);
   el("text", { class: "lbl", x: L + 4, y: Y(s.theirs) - 4 }, svg, `theirs ${f3(s.theirs)}`);
   if (!live.length) el("text", { class: "empty", x: (L + W - R) / 2, y: (T + H - B) / 2, "text-anchor": "middle" }, svg, "queued");
-  live.forEach(x => el("polyline", { class: "line", stroke: COLORS[x.i], "clip-path": `url(#clip${k})`,
+  live.forEach(x => el("polyline", { class: "line", stroke: color(x.r), "clip-path": `url(#clip${k})`,
     points: x.pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ") }, svg));
   // direct end labels (the run's latest loss), nudged apart
   const ends = live.filter(x => x.pts.at(-1)[1] <= TOP).map(x => ({ x, y: Y(x.pts.at(-1)[1]) })).sort((a, b) => a.y - b.y);
@@ -174,7 +177,7 @@ D.sizes.forEach((s, k) => {
   for (const e of ends) el("text", { class: "lbl", x: X(e.x.pts.at(-1)[0]) + 5, y: e.y + 3.5 }, svg, f3(e.x.pts.at(-1)[1]));
   // hover: crosshair + every line's nearest point
   const hover = el("g", { visibility: "hidden" }, svg), rule = el("line", { class: "rule", y1: T, y2: H - B }, hover);
-  const dots = live.map(x => el("circle", { class: "dot", r: 4, fill: COLORS[x.i] }, hover));
+  const dots = live.map(x => el("circle", { class: "dot", r: 4, fill: color(x.r) }, hover));
   const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; fig.appendChild(tip);
   const hit = el("rect", { x: L, y: T, width: W - L - R, height: H - B - T, fill: "transparent" }, svg);
   hit.addEventListener("pointermove", ev => {
@@ -185,7 +188,7 @@ D.sizes.forEach((s, k) => {
     rule.setAttribute("x1", X(lead[0])); rule.setAttribute("x2", X(lead[0])); hover.setAttribute("visibility", "visible");
     near.forEach((p, j) => { dots[j].setAttribute("cx", X(p[0])); dots[j].setAttribute("cy", Math.max(T, Y(p[1]))); });
     tip.innerHTML = `<div class="t">${tok(lead[0])} tokens</div>` + live.map((x, j) =>
-      `<div><i class="sw" style="background:${COLORS[x.i]}"></i>lr ${x.r.lr} <b>${f4(near[j][1])}</b></div>`).join("");
+      `<div><i class="sw" style="background:${color(x.r)}"></i>lr ${x.r.lr} <b>${f4(near[j][1])}</b></div>`).join("");
     tip.hidden = false;
     const fb = fig.getBoundingClientRect(), tx = ev.clientX - fb.left;
     tip.style.left = `${tx + 14 + tip.offsetWidth > fb.width - 6 ? Math.max(6, tx - tip.offsetWidth - 14) : tx + 14}px`; tip.style.top = `${ev.clientY - fb.top + 14}px`;
@@ -199,7 +202,7 @@ let rh = `<tr><th class="l">model</th><th class="l">learning rate</th><th class=
   `<th>vs theirs</th><th>tokens / s</th><th class="l">running on</th></tr>`;
 for (const s of D.sizes) s.runs.forEach((r, i) => {
   const p = r.val.length ? last(r) : null;
-  rh += `<tr class="${i ? "" : "group"}"><td class="l">${i ? "" : `<b>${s.label}</b>`}</td><td class="l"><i class="sw" style="background:${COLORS[i]}"></i>${r.lr}</td>` +
+  rh += `<tr class="${i ? "" : "group"}"><td class="l">${i ? "" : `<b>${s.label}</b>`}</td><td class="l"><i class="sw" style="background:${color(r)}"></i>${r.lr}</td>` +
     `<td class="l"><span class="chip">${r.status}</span></td><td>${p ? `${r.step.toLocaleString()}<span class="dim"> / ${r.steps.toLocaleString()}</span>` : "–"}</td>` +
     `<td>${p ? tok(p[0]) : "–"}</td><td>${p ? f4(p[1]) : "–"}</td><td>${f4(best(r))}</td>` +
     `<td>${p && r.status === "done" ? (p[1] - s.theirs >= 0 ? "+" : "−") + Math.abs(p[1] - s.theirs).toFixed(4) : `<span class="dim">–</span>`}</td>` +
