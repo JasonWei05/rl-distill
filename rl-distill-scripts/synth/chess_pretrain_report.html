@@ -92,7 +92,8 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
     <div class="charts" id="gridcharts"></div>
     <p class="fine">Each budget is its own run: its rate warms up over its first 5% of steps and decays to its last step,
       so a longer run trails a shorter one at equal tokens until its own rate comes down. All runs read the same games in
-      the same order. The 1B run is the sweep's.</p>
+      the same order. The 1B run is the sweep's. A rate check repeats a budget at half the sweep's rate, drawn in that
+      rate's color: published scaling laws say the best rate falls as a run gets longer.</p>
   </section>
 
   <section>
@@ -123,7 +124,7 @@ const tok = v => v >= 9.995e8 ? `${+(v / 1e9).toFixed(2)}B` : `${Math.round(v / 
 const last = r => r.val.at(-1), best = r => r.val.length ? Math.min(...r.val.map(p => p[1])) : null;
 const lrColor = lr => LR[D.lrs.indexOf(lr)];   // a learning rate keeps its color in every chart and table
 const budgets = D.budgets.map(tok), shade = r => SHADE[budgets.indexOf(r.budget)];   // a token budget: a shade of ink
-const longer = s => s.grid.filter(r => r.budget !== budgets[0]);   // (a size's 1B budget run is its sweep's)
+const longer = s => [...s.grid.filter(r => r.budget !== budgets[0]), ...s.checks];   // (a size's 1B budget run is its sweep's)
 const runs = D.sizes.flatMap(s => [...s.runs, ...longer(s)]);
 
 function el(tag, attrs = {}, parent, text) {
@@ -160,13 +161,19 @@ for (const s of D.sizes) {
 document.getElementById("summary").innerHTML = sh;
 document.getElementById("legend").innerHTML = D.lrs.map(lr => `<span>${swatch(lrColor(lr))}lr ${lr}</span>`).join("") + theirs;
 
-// the token budgets: each size's final loss per budget at the rate it picked
+// the token budgets: each size's final loss per budget at the rate it picked, then any budget it also ran at another rate
+const checks = D.sizes.flatMap(s => s.checks), checked = [...new Set(checks.map(r => r.lr))];
 let gh = `<tr><th class="l">model</th><th class="l">learning rate</th>` + budgets.map((b, i) => `<th>${swatch(SHADE[i])}${b} tokens</th>`).join("") + `</tr>`;
-for (const s of D.sizes) gh += `<tr><td class="l"><b>${s.label}</b></td>` + (s.picked
-  ? `<td class="l">${swatch(lrColor(s.picked))}${s.picked}</td>` + budgets.map(b => cell(s.grid.find(r => r.budget === b))).join("")
-  : `<td class="l dim">sweep still running</td>` + budgets.map(() => `<td class="dim">–</td>`).join("")) + `</tr>`;
+for (const s of D.sizes) {
+  gh += `<tr><td class="l"><b>${s.label}</b></td>` + (s.picked
+    ? `<td class="l">${swatch(lrColor(s.picked))}${s.picked}</td>` + budgets.map(b => cell(s.grid.find(r => r.budget === b))).join("")
+    : `<td class="l dim">sweep still running</td>` + budgets.map(() => `<td class="dim">–</td>`).join("")) + `</tr>`;
+  for (const lr of new Set(s.checks.map(r => r.lr))) gh += `<tr><td></td><td class="l">${swatch(lrColor(lr))}${lr} <span class="dim">rate check</span></td>` +
+    budgets.map(b => s.checks.find(r => r.lr === lr && r.budget === b)).map(r => r ? cell(r) : `<td class="dim">–</td>`).join("") + `</tr>`;
+}
 document.getElementById("grid").innerHTML = gh;
-document.getElementById("gridlegend").innerHTML = budgets.map((b, i) => `<span>${swatch(SHADE[i])}${b}-token run</span>`).join("") + theirs;
+document.getElementById("gridlegend").innerHTML = budgets.map((b, i) => `<span>${swatch(SHADE[i])}${b}-token run</span>`).join("") +
+  checked.map(lr => `<span>${swatch(lrColor(lr))}rate check at lr ${lr}</span>`).join("") + theirs;
 
 // a chart of validation loss (cut at TOP) against training tokens, one line per run ({name, color, pts}); hover: a
 // crosshair and every line's point there. Line ends carry the run's latest loss: right of the end (nudged apart), or
@@ -191,9 +198,9 @@ function chart(parent, { title, note, lines, xMax, xTicks, yLo, ref, below }) {
   if (!lines.length) el("text", { class: "empty", x: (L + W - R) / 2, y: (T + H - B) / 2, "text-anchor": "middle" }, svg, "queued");
   [...lines].reverse().forEach(l => el("polyline", { class: "line", stroke: l.color, "clip-path": `url(#clip${k})`,
     points: l.pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ") }, svg));
-  const ends = lines.map(l => l.pts.at(-1)).filter(p => p[1] <= TOP).map(p => ({ p, y: Y(p[1]) })).sort((a, b) => a.y - b.y);
-  if (!below) for (let j = 1; j < ends.length; j++) ends[j].y = Math.max(ends[j].y, ends[j - 1].y + 11);
-  for (const e of ends) el("text", below ? { class: "lbl", x: X(e.p[0]), y: e.y + 14, "text-anchor": "middle" }
+  const ends = lines.map(l => l.pts.at(-1)).filter(p => p[1] <= TOP).map(p => ({ p, y: Y(p[1]) + (below ? 10.5 : 0) })).sort((a, b) => a.y - b.y);
+  ends.forEach((e, j) => { for (const d of ends.slice(0, j)) if (Math.abs(X(d.p[0]) - X(e.p[0])) < 24) e.y = Math.max(e.y, d.y + 11); });   // nudged apart
+  for (const e of ends) el("text", below ? { class: "lbl", x: X(e.p[0]), y: e.y + 3.5, "text-anchor": "middle" }
     : { class: "lbl", x: X(e.p[0]) + 5, y: e.y + 3.5 }, svg, f3(e.p[1]));
   const hover = el("g", { visibility: "hidden" }, svg), rule = el("line", { class: "rule", y1: T, y2: H - B }, hover);
   const dots = lines.map(l => el("circle", { class: "dot", r: 4, fill: l.color }, hover));
@@ -223,8 +230,8 @@ const sweepLo = floor(D.sizes.flatMap(s => s.runs)), gridLo = floor(D.sizes.flat
 for (const s of D.sizes) {
   chart(document.getElementById("charts"), { title: s.label, note: progress(s.runs), lines: drawn(s.runs.map(r => line(r, `lr ${r.lr}`, lrColor(r.lr)))),
     xMax: D.tokens, xTicks: [0, 0.25, 0.5, 0.75, 1].map(q => q * D.tokens), yLo: sweepLo, ref: s.theirs });
-  if (s.picked) chart(document.getElementById("gridcharts"), { title: `${s.label} · lr ${s.picked}`, note: progress(s.grid),
-    lines: drawn(s.grid.map(r => line(r, `${r.budget} run`, shade(r)))), xMax, xTicks: Array.from({ length: xMax / 1e9 + 1 }, (_, i) => i * 1e9),
+  if (s.picked) chart(document.getElementById("gridcharts"), { title: `${s.label} · lr ${s.picked}`, note: progress([...s.grid, ...s.checks]),
+    lines: drawn([...s.grid.map(r => line(r, `${r.budget} run`, shade(r))), ...s.checks.map(r => line(r, `${r.budget} run, lr ${r.lr}`, lrColor(r.lr)))]), xMax, xTicks: Array.from({ length: xMax / 1e9 + 1 }, (_, i) => i * 1e9),
     yLo: gridLo, ref: s.theirs, below: true });
 }
 

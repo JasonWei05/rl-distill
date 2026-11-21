@@ -22,6 +22,7 @@ HIGHER = ("50m", "100m")  # the sizes still improving at lr 4e-3: they also ran 
 BUDGETS = [1e9, 2e9, 5e9]  # the token budgets a size runs at the lr it picked (the 1B run is the sweep's)
 PICKED = {"50m": 4e-3, "100m": 4e-3, "200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
 POD = {("410m", 2e9), ("410m", 5e9), ("200m", 5e9)}  # the budget runs on chess-pt3 (dedicated GPUs)
+CHECKS = {"50m": [(2e-3, 5e9)]}  # a budget at another rate too: does a longer run want a lower rate than the 1B sweep's?
 STEP_TOKENS = 256_000  # configs/chess_pretrain.yaml pretrain.step_tokens
 # their released checkpoints pretrained on ~1.1B tokens (HF pavelslab-nyu/Chess-Pretrain-Models model_<size>_1.1B), on
 # our validation games packed as ours are (pretrain.nll, 2026-11-21)
@@ -62,7 +63,8 @@ def collect(cache):
             "budgets": BUDGETS,
             "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS[s], "runs": [run(cache, s, lr) for lr in lrs(s)],
                        "picked": f"{PICKED[s]:g}" if s in PICKED else None,
-                       "grid": [run(cache, s, PICKED[s], t) for t in BUDGETS] if s in PICKED else []} for s in SIZES]}
+                       "grid": [run(cache, s, PICKED[s], t) for t in BUDGETS] if s in PICKED else [],
+                       "checks": [run(cache, s, lr, t) for lr, t in CHECKS.get(s, [])]} for s in SIZES]}
 
 
 if __name__ == "__main__":
