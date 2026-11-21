@@ -12,7 +12,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (lr sweep done 11-21; 2B / 5B runs training)
+## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (done 11-21: lr sweep, 1B / 5B / 10B runs, SFT and B1-B5 for all 12)
 
 **Goal (user).** Redo the pretraining for a suite of sizes (50M / 100M / 200M / 410M) x token budgets with one tuned
 recipe; a pretrain.py that shares its machinery with sft.py, clean, benchmarked and tested. Later the same day: every
@@ -188,6 +188,29 @@ B1-B5 (%, pass@1 / pass@16; no CoT = pretrain_eval.py, SFT = best checkpoint, n1
 21.7/57.7; 100m 5B 17.9/56.1 -> 28.4/63.7; 200m 1B 10.3/42.0 -> 24.1/58.6; 200m 5B 20.1/59.0 -> 35.0/66.7; 410m 1B
 11.2/43.4 -> 26.6/61.5. Remaining SFT pods (borrowed): 410m 5B, 410m 10B, 100m 10B, 200m 10B. Evals cut to every 128th
 SFT step + the last (`eval_curve.py --every`, `271e4f4f`; 29 checkpoints at 20-30 min each for the 410m were ~14 h).
+
+**17:40Z, all 12 models pretrained, fine-tuned and evaluated (DONE).** B1-B5, %: no CoT (pretrain_eval.py) and after SFT
+(chess_big_bos, size's pretraining lr, bf16, 896 steps; best checkpoint, n16; per-band SFT pass@1 B1/B2/B3/B4/B5):
+
+| model | no CoT pass@1 / pass@16 | SFT pass@1 / pass@16 (step) | SFT pass@1 by band |
+|---|---|---|---|
+| 50m 1B | 8.4 / 37.1 | 19.3 / 55.1 (896) | 43 30 16 5 2 |
+| 50m 5B | 14.9 / 50.8 | 25.1 / 60.1 (864) | 55 38 22 7 2 |
+| 50m 10B | 17.4 / 54.5 | 24.9 / 60.6 (896) | 54 38 22 8 3 |
+| 100m 1B | 9.7 / 39.9 | 21.7 / 57.7 (896) | 48 34 17 6 3 |
+| 100m 5B | 17.9 / 56.1 | 28.4 / 63.6 (896) | 60 44 26 9 3 |
+| 100m 10B | 19.6 / 57.6 | 28.0 / 62.7 (896) | 59 44 25 9 3 |
+| 200m 1B | 10.3 / 42.0 | 24.1 / 58.6 (896) | 53 37 21 7 2 |
+| 200m 5B | 20.1 / 59.0 | 35.0 / 66.7 (896) | 69 56 33 13 5 |
+| 200m 10B | 22.9 / 62.1 | 36.7 / 68.2 (896) | 71 57 36 15 5 |
+| 410m 1B | 11.2 / 43.4 | 26.6 / 61.5 (896) | 58 41 22 8 3 |
+| 410m 5B | 20.9 / 60.0 | 36.1 / 66.0 (896) | 70 57 36 13 4 |
+| 410m 10B | 23.9 / 64.0 | 37.0 / 69.4 (896) | 70 56 39 16 4 |
+
+5B -> 10B helps 200m / 410m after SFT, not 50m / 100m (saturated). All pods finished (COMPLETE receipts, no failed
+jobs). Open next steps (not started): our own CoT generation (their generator is sft/cot_generation in chess/pre2post-chess,
+model mode; needs a Stockfish binary and a loader for our checkpoints), longer SFT, RL, band-specific RL data (RL pool:
+~27k B1, ~4.9k B5 but all rated 2401-2499; benchmark B5 runs to 3110).
 
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
