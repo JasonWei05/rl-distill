@@ -161,6 +161,18 @@ puzzles, 4,284 solver turns): greedy over legal moves, exact pass@k for free T=1
 pass@1 / pass@16, %): 50m 16.4 / 8.4 / 37.1, 100m 17.4 / 9.7 / 39.9, 200m 19.1 / 10.3 / 42.0, 410m 19.8 / 11.2 / 43.4
 (runs/chess_big_bos/nocot_eval/<run>/EVAL.json).
 
+**06:15-07:35Z, faster pretraining and SFT (user: "let's try to finish these pretrains quickly ... use the current big SFT
+dataset ... Don't make a new one").** `pretrain.py` data parallel (`3ced4231`; supervised.py: one process per visible GPU,
+gradient sum before the clip; checked on pod chess-ddptest: 50m on 2 GPUs tracks 1 GPU step for step, 2.0x; 410m on 4
+GPUs 3.7x). chess-pt3 (job_dc0h2f3g81n008ec1big) and chess-pt4 (job_dc0ig4e4lfmg08birpl0) CANCELED 06:39Z; their runs
+resumed from their 06:29Z states: pod chess-pt6 (dedicated, 8 GPUs, job_dc0jpcqcpo5008912q9g): 410m 10B on 4 GPUs (1.78
+steps/s), 200m 10B on 2 (1.59), 410m 5B on 2 (0.86); 200m 5B on devbox GPUs 6, 7 (tmux pt-local9). All pretraining
+expected done ~15:30Z. 50m 5B rate check final: lr 4e-3 0.4509, 2e-3 0.4508 (a tie: the 1B rate costs nothing at 5B).
+SFT in fp32 compute (chess_big's sft.dtype) ran the 410m at 0.031 steps/s; bf16 compute (fp32 weights) 0.21 (7x):
+`sft.py --dtype` (`58b6a390`); every new SFT uses bf16, under runs/chess_big_bos/sft16 / sft16_eval (the fp32 1B and
+50m-5B SFT pods were canceled at ~step 100-450 and rerun). chess-sft1b relaunched on borrowed GPUs (job
+job_dc0khqqcpo5007hv0lj0: the dedicated queue was full); sft_when_ready.sh launches its pods on borrowed GPUs too.
+
 **Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
 rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
 reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
