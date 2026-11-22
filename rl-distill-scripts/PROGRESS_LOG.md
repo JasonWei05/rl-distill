@@ -12,6 +12,23 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-22 — chess: band-balanced RL puzzle sets, B1-B4 x (3000 train + 300 val) (done)
+
+- **Goal:** equal-size RL train/val sets per rating band, disjoint from each other and from all SFT data.
+- **Script:** `synth/rl_bands.py` (seed 0). Output `/tmp/jw_chess/rl_bands/{train,val}.csv` and `stats.json`, also on S3 at
+  `s3://scale-ml/genai/rl-distill/synth/chess/rl_bands/`. Same schema as the released RL CSVs with `_source` = existing_rl, so
+  either file can be a config's `rl:` path.
+- **Pool:** the union of `rl_dataset.csv` and `rl_dataset_easy_skewed.csv` (71,567 puzzles), banded by `_bin`
+  (B1 [800,1200), B2 [1200,1600), B3 [1600,2000), B4 [2000,2400)). B5 was not used, at the user's request.
+- **Dropped:**
+  - anything sharing a PuzzleId, FEN or source game with the full SFT pool (91,619 puzzles) or the B1-B5 benchmark: 1 puzzle;
+  - 6,215 with no game text (`ctx`);
+  - 12 whose game text doesn't end at the puzzle's FEN;
+  - 84 with prompts over 512 tokens.
+- **Available after filtering:** B1 25,100; B2 19,045; B3 10,450; B4 6,007.
+- **Split:** train and val are disjoint by source game. Median train ratings: B1 1013, B2 1392, B3 1775, B4 2272
+  (B4 spans the full 2000-2399, unlike the SFT pool's B4).
+
 ## 2026-11-22 — chess: new search-trace CoT from our 410m (10B tokens), answer injected vs not, SFT of the 1B / 5B models (done 11-22 ~15:50Z)
 
 **Goal (user).** Make our own SFT traces with their recipe, sampled from our 410m pretrained on 10B tokens: 40k puzzles,
