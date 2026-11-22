@@ -108,6 +108,34 @@ footer { font-size: .82rem; color: var(--fg3); max-width: 90ch; }
   </section>
 
   <section>
+    <div class="head"><h2>SFT on our own traces</h2><span class="sub">traces from our 410M pretrained on 10B tokens · the 1B and 5B models · B1-B5 % solved</span></div>
+    <p>We regenerated the search traces with their recipe and our 410M (10B tokens) as the proposal model: 40,000 SFT-pool
+      puzzles, 10,000 from each of B1-B4, in two versions. <b>Injected</b> always has the solution's first move among the
+      candidates and the full solution as one of its lines (their setting); <b>not injected</b> has only the model's own
+      candidates and rollouts. Each was fine-tuned on all eight 1B and 5B models at batch 64 for 1,875 steps (3 epochs), at
+      the model's pretraining rate and with the pretraining schedule (5% warmup, cosine down to 10% of peak).</p>
+    <div class="scroll"><table id="cot"></table></div>
+    <p class="fine">pass@1 / pass@16 at the best checkpoint (16 samples per puzzle, every 250 steps and the last); the
+      highest pass@1 in each row is shaded. Released traces: the SFT in the section above (76,780 traces, batch 256, 896 steps).
+      The bands are pass@1 of the not-injected run.</p>
+    <div class="legend" id="cotlegend"></div>
+    <div class="charts" id="cotcharts"></div>
+    <div class="scroll"><table>
+      <tr><th class="l">trace set</th><th>puzzles</th><th>correct move among the model's 8</th><th>candidates</th><th>lines per trace</th><th>plies per line</th><th>response tokens</th></tr>
+      <tr><td class="l">B1</td><td>10,000</td><td>98.5%</td><td>7.79</td><td>64.2</td><td>4.65</td><td rowspan="4" class="dim">1,157 mean<br>(released 681)</td></tr>
+      <tr><td class="l">B2</td><td>10,000</td><td>95.2%</td><td>7.80</td><td>65.4</td><td>4.70</td></tr>
+      <tr><td class="l">B3</td><td>10,000</td><td>93.3%</td><td>7.76</td><td>66.6</td><td>4.74</td></tr>
+      <tr><td class="l">B4</td><td>10,000</td><td>92.7%</td><td>7.74</td><td>67.4</td><td>4.76</td></tr>
+    </table></div>
+    <p class="fine">How the traces differ from the released ones. Candidates: 8 distinct legal moves drawn without
+      replacement from the model's distribution (theirs filled unreadable samples with uniformly random legal moves).
+      Rollouts: 10 per candidate, depth drawn with mean 5 plies; pawn moves are kept (their parser ended every line at its
+      first pawn move after the candidate, so their lines averaged 3.9 plies). No Stockfish: in the label-free format the SFT
+      reads, it only set hidden labels and the rollout split. So the gain over the released traces mixes the proposal model
+      with these fixes, the smaller set (40k vs 77k) and the different batch, steps and schedule.</p>
+  </section>
+
+  <section>
     <div class="head"><h2>Runs</h2><span class="sub">a step is 256,000 game tokens · 3,906 steps per 1B tokens</span></div>
     <div class="scroll"><table id="runs"></table></div>
   </section>
@@ -260,7 +288,7 @@ for (const s of D.sizes) s.post.forEach((e, i) => {
 });
 document.getElementById("post").innerHTML = ph;
 document.getElementById("postlegend").innerHTML = budgets.map((b, i) => `<span>${swatch(SHADE[i])}pretrained on ${b} tokens</span>`).join("");
-function pct(parent, { title, note, lines, xMax }) {   // lines: {name, color, pts: [[step, pass@1]]}
+function pct(parent, { title, note, lines, xMax, xTicks = [0, 224, 448, 672, 896] }) {   // lines: {name, color, pts: [[step, pass@1]]}
   const top = Math.max(10, ...lines.flatMap(l => l.pts.map(p => p[1]))), yMax = Math.ceil(top / 5) * 5;
   const X = v => L + (W - L - R) * v / xMax, Y = v => H - B - (H - B - T) * v / yMax;
   const fig = document.createElement("figure"), cap = document.createElement("figcaption");
@@ -270,7 +298,7 @@ function pct(parent, { title, note, lines, xMax }) {   // lines: {name, color, p
     el("line", { class: j ? "gl" : "base", x1: L, x2: W - R, y1: Y(v), y2: Y(v) }, svg);
     el("text", { class: "ax", x: L - 6, y: Y(v) + 3.5, "text-anchor": "end" }, svg, `${+v.toFixed(1)}%`);
   }
-  [0, 224, 448, 672, 896].forEach(t => el("text", { class: "ax", x: X(t), y: H - 10, "text-anchor": "middle" }, svg, `${t}`));
+  xTicks.forEach(t => el("text", { class: "ax", x: X(t), y: H - 10, "text-anchor": "middle" }, svg, `${t}`));
   if (!lines.length) el("text", { class: "empty", x: (L + W - R) / 2, y: (T + H - B) / 2, "text-anchor": "middle" }, svg, "SFT not started");
   lines.forEach(l => el("polyline", { class: "line", stroke: l.color, points: l.pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ") }, svg));
   const ends = lines.map(l => ({ p: l.pts.at(-1), y: Y(l.pts.at(-1)[1]) })).sort((a, b) => a.y - b.y);
@@ -300,6 +328,28 @@ for (const s of D.sizes) if (s.post.length) {
   const lines = s.post.filter(e => e.sft.curve.length).map(e => ({ name: `${e.budget} tokens`, color: shade(e), pts: e.sft.curve.map(c => [c[0], c[1]]) }));
   pct(document.getElementById("postcharts"), { title: `${s.label} · B1-B5 pass@1 after SFT`, note: `${s.post.filter(e => e.sft.done).length} of ${s.post.length} SFT done`, lines, xMax: 896 });
 }
+
+// SFT on our own traces: per 1B / 5B model, the released traces' SFT (best checkpoint) next to the two new versions
+const COTV = [["inj", "injected", "var(--s1)"], ["noinj", "not injected", "var(--s2)"]];
+const bestOf = c => c.length ? c.reduce((a, x) => x[1] > a[1] ? x : a) : null;
+let ch = `<tr><th class="l">model</th><th class="l">pretraining</th><th>released traces</th><th>injected</th><th>not injected</th>` +
+  ["B1", "B2", "B3", "B4", "B5"].map(b => `<th>${b}</th>`).join("") + `</tr>`;
+for (const s of D.sizes) (s.cot || []).forEach((c, i) => {
+  const old = bestOf((s.post.find(e => e.budget === c.budget) || { sft: { curve: [] } }).sft.curve);
+  const cells = [old, ...COTV.map(([v]) => bestOf(c[v].curve))];
+  const top = Math.max(...cells.map(x => x ? x[1] : -1));
+  const nb = cells[2];
+  ch += `<tr class="${i ? "" : "group"}"><td class="l">${i ? "" : `<b>${s.label}</b>`}</td><td class="l">${c.budget} tokens</td>` +
+    cells.map(x => `<td class="${x && x[1] === top ? "best" : ""}">${x ? `${f1(x[1])} <span class="dim">/ ${f1(x[2])}</span>` : "–"}</td>`).join("") +
+    ["B1", "B2", "B3", "B4", "B5"].map(b => `<td>${nb ? nb[3][b][0].toFixed(0) : "–"}</td>`).join("") + `</tr>`;
+});
+document.getElementById("cot").innerHTML = ch;
+document.getElementById("cotlegend").innerHTML = COTV.map(([, n, c]) => `<span>${swatch(c)}${n}</span>`).join("");
+for (const s of D.sizes) (s.cot || []).forEach(c => {
+  const lines = COTV.filter(([v]) => c[v].curve.length).map(([v, n, col]) => ({ name: n, color: col, pts: c[v].curve.map(x => [x[0], x[1]]) }));
+  pct(document.getElementById("cotcharts"), { title: `${s.label} · ${c.budget} tokens · B1-B5 pass@1`, note: `${COTV.filter(([v]) => c[v].done).length} of 2 done`,
+    lines, xMax: 1875, xTicks: [0, 500, 1000, 1500, 1875] });
+});
 
 // runs table: each size's sweep, then its longer budgets
 let rh = `<tr><th class="l">model</th><th class="l">budget</th><th class="l">learning rate</th><th class="l">status</th><th>step</th><th>tokens</th><th>loss now</th><th>best</th>` +

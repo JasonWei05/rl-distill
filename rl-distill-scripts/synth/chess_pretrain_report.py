@@ -79,19 +79,44 @@ def evals(root, size, tokens, lr):
                     "curve": curve}}
 
 
+COT = ("inj", "noinj")  # the 410m-10B traces (cot_gen.py): SFT of the 1B / 5B models on each (runs/chess_cot410_<v>)
+
+
+def cot_evals(root, size, tokens, lr):
+    """The SFT on the new traces (chess_cot410_inj / _noinj; eval_curve.py n 16 every 250 steps): per variant, the curve
+    [step, pass@1, pass@16, {group: [pass@1, pass@16]}] and whether it is done."""
+    name = f"{run_name(size, tokens, lr, 0)}_sftlr{lr:g}"
+    out = {}
+    for v in COT:
+        d = os.path.join(root, f"chess_cot410_{v}", "sft_eval", name)
+        curve = []
+        for f in (os.listdir(d) if os.path.isdir(d) else []):
+            if f.startswith("step") and f.endswith(".json") and f != "step0.json":
+                x = read_json(os.path.join(d, f))
+                curve.append([int(f[4:-5]), round(100 * x["all"]["pass@1"], 2), round(100 * x["all"]["pass@16"], 2),
+                              {g: [round(100 * y["pass@1"], 1), round(100 * y["pass@16"], 1)] for g, y in x["groups"].items()}])
+        out[v] = {"done": os.path.exists(os.path.join(d, "DONE")), "curve": sorted(curve, key=lambda c: c[0])}
+    return {"budget": f"{tokens / 1e9:g}B", **out}
+
+
 def collect(cache):
     aws(["aws", "s3", "sync", "--only-show-errors", f"{S3}/runs/chess_pretrain/pretrain", cache, "--exclude", "*",
          "--include", "*/val.jsonl", "--include", "*/DONE", "--include", "*/job.log"])
     post = os.path.join(cache, "post")  # the SFT and its evaluations
     aws(["aws", "s3", "sync", "--only-show-errors", f"{S3}/runs/chess_big_bos", post, "--exclude", "*", "--include", "nocot_eval/*/EVAL.json",
          "--include", "sft16_eval/*/step*.json", "--include", "sft16/*/val.jsonl", "--include", "sft16/*/DONE"])
+    cot = os.path.join(cache, "cot410")
+    for v in COT:
+        aws(["aws", "s3", "sync", "--only-show-errors", f"{S3}/runs/chess_cot410_{v}/sft_eval", f"{cot}/chess_cot410_{v}/sft_eval",
+             "--exclude", "*", "--include", "*/step*.json", "--include", "*/DONE"])
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "tokens": TOKENS, "lrs": [f"{lr:g}" for lr in LRS],
             "budgets": BUDGETS,
             "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS[s], "runs": [run(cache, s, lr) for lr in lrs(s)],
                        "picked": f"{PICKED[s]:g}" if s in PICKED else None,
                        "grid": [run(cache, s, PICKED[s], t) for t in BUDGETS] if s in PICKED else [],
                        "checks": [run(cache, s, lr, t) for lr, t in CHECKS.get(s, [])],
-                       "post": [evals(post, s, t, PICKED[s]) for t in BUDGETS] if s in PICKED else []} for s in SIZES]}
+                       "post": [evals(post, s, t, PICKED[s]) for t in BUDGETS] if s in PICKED else [],
+                       "cot": [cot_evals(cot, s, t, PICKED[s]) for t in BUDGETS[:2]] if s in PICKED else []} for s in SIZES]}
 
 
 if __name__ == "__main__":
