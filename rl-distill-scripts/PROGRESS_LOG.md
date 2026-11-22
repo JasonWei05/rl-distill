@@ -64,7 +64,7 @@ Pods first failed to launch (TAG with capital B: invalid k8s name) -> lowercase 
 to dedicated (borrowing false). All 8 COMPLETE, no failed jobs (~8 h, the evals dominate: traces 1.7x longer).
 
 **Results** (B1-B5 pass@1 / pass@16 %, n 16, best checkpoint; `synth/cot410_results.py`). old = released traces
-(77k, batch 256, 896 steps, constant-ish their schedule); inj / noinj = our 40k traces, batch 64, 1875 steps.
+(77k, batch 256, 896 steps, pretraining lr, 13 warmup steps, cosine to 1e-5); inj / noinj = our 40k traces, batch 64, 1875 steps.
 
 | model | old | inj | noinj | inj B1 / B5 | noinj B1 / B5 |
 |---|---|---|---|---|---|
