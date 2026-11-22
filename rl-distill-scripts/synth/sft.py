@@ -10,7 +10,8 @@
   (sft/scripts/train/run_sft.py on 4 GPUs) with optional settings: sft.group (the loss is the mean over the batch's
   consecutive groups of that many rows of each group's token mean: their per-micro-batch means under gradient
   accumulation), sft.dtype float32 (compute), sft.decay_norms false (no weight decay on the norms), sft.warmup and
-  sft.min_lr (linear warmup over that many steps, then cosine to min_lr at sft.decay_steps); --chunk rows per forward.
+  sft.min_lr (linear warmup over that many steps, then cosine to min_lr at sft.decay_steps; or sft.min_lr_frac, min_lr as
+  a fraction of the peak lr, as pretrain.py); --chunk rows per forward.
 - Every sft.save_every steps: a checkpoint and the resumable training state (supervised.py, which pretrain.py shares).
   Every sft.screen_every steps: validation loss and a screen, the judge's outcomes over sft.screen_k samples of each
   prompt of the dev split (or sft.screen_split; chess: test, the benchmark its models are matched on) (fp16,
@@ -100,6 +101,8 @@ class SFT(Supervised):
         self.data = Dataset(a.data)
         self.cfg, self.task = self.data.cfg, self.data.task
         s = {**self.cfg["sft"], **({"lr": a.lr} if a.lr else {}), **({"dtype": a.dtype} if a.dtype else {})}  # overrides
+        if "min_lr_frac" in s:  # pretrain.py's schedule: cosine to this fraction of the run's peak lr
+            s["min_lr"] = s["min_lr_frac"] * s["lr"]
         assert s["screen_every"] % s["save_every"] == 0 and s["max_steps"] % s["save_every"] == 0, \
             "screens and the last step must land on saves (the state keeps the screens; tuning walks the saved steps)"
         if a.init:

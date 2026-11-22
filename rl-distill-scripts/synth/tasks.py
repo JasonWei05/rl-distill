@@ -403,12 +403,16 @@ class Chess:
             # the first 85 trace shards in name order (their max_train_files; the last 2 held out), or all 180 (the 2
             # held out the same, the other 178 for training)
             shards = sorted(n for n in os.listdir(src["traces"]) if n.endswith(".json"))
-            assert len(shards) in (85, 180), len(shards)
-            shards = shards[:83] + shards[85:] + shards[83:85]
             trace = lambda names: [(f"{x['index']}", x["pgn"], x["moves_list"][1:], None,
                                     x["cot_by_method"]["trajectory_sep"]["cot_format_no_labels"])
                                    for n in names for x in json.load(open(os.path.join(src["traces"], n)))["results"]]
-            held, train = trace(shards[-2:]), trace(shards[:-2])
+            if any(n.startswith("val-") for n in shards):  # cot_gen.py assemble: train-*.json and val-*.json
+                held = trace([n for n in shards if n.startswith("val-")])
+                train = trace([n for n in shards if n.startswith("train-")])
+            else:
+                assert len(shards) in (85, 180), len(shards)
+                shards = shards[:83] + shards[85:] + shards[83:85]
+                held, train = trace(shards[-2:]), trace(shards[:-2])
             rl = pd.read_csv(src["rl"])
             rl = [(r.PuzzleId, (r.ctx, r.Moves.split()[0]), r.Moves.split()[1:], None)
                   for r in rl[rl["_source"] == "existing_rl"].itertuples()]

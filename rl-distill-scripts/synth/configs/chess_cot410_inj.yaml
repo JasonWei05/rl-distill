@@ -1,0 +1,24 @@
+# chess_big_bos.yaml with new search-trace CoT (cot_gen.py, variant inj): sampled from our 410m pretrained on 10B tokens
+# (chess/bases_pt/410m_10B_lr0.002_s0) on 40k SFT-pool puzzles (10k each from B1-B4) and the 937 held-out (val) puzzles;
+# inj: the solution's first move always a candidate with the full solution as one of its lines (their --inject_answer);
+# noinj: the model's own candidates and rollouts only. Traces at /tmp/jw_chess/traces/cot410_inj
+# (s3://scale-ml/genai/rl-distill/synth/chess/traces/cot410_inj); test / dev / rl as chess_big_bos.
+task: {name: chess, slot: 832, bench: /tmp/jw_chess/hf/chess_puzzle_benchmark/think, bos: true,
+       traces: /tmp/jw_chess/traces/cot410_inj,
+       rl: /tmp/jw_chess/hf/chess_puzzle_training_datasets/rl/rl_dataset_easy_skewed.csv}
+max_response: 2304           # trace responses (prompt + response <= their 3072-token SFT block)
+data: {seed_base: 0}
+# 3 epochs of the 40k traces at 64 per step = 1875 steps; the pretraining schedule (pretrain.py): linear warmup over 5%
+# of the steps (94), cosine to 10% of the peak lr (the run's pretraining lr, sft.py --lr); a checkpoint every 125 steps
+# (eval_curve.py --every 250), the validation loss every 25, a k 1 screen every 375
+sft: {batch: 64, group: 4, lr: 2.0e-3, min_lr_frac: 0.1, warmup: 94, decay_steps: 1875, context: 3072, dtype: bfloat16,
+      decay_norms: false, data_seed: 0, max_steps: 1875, log_every: 5, save_every: 125, screen_every: 375, screen_k: 1,
+      stop_at: 2.0, val_every: 25, screen_split: test}
+# their multi-turn rollout: 2560 sampled tokens, 3072 tokens of context (prompt + response), T 1
+decode: {max_new: 2624, mem_gb: 24.0, budget: 2560, max_ctx: 3072}  # mem_gb: 2 evals per GPU (pack.eval 0.5)
+# RL (fastrl.py): their puzzles (rl split), validation on every 3rd benchmark puzzle (494, B1-B5) x 4 samples; the
+# synth recipe: GRPO, PPO clip x TIS (cap 2), lr 5e-5 after 20 warmup steps, early stop after 100 validations (2,000
+# steps) without a new best; group size, prompts per step, mini-batches and micro-batches per run (plan)
+rl: {split: rl, val_split: test, val_stride: 3, val_prompts: 494, val_n: 4, n: 16, lr: 5.0e-5, warmup: 20, tis_cap: 2.0,
+     patience: 100, test_freq: 20}
+pack: {sft: 1.0, eval: 0.5}
