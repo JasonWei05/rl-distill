@@ -12,7 +12,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-22 — chess: new search-trace CoT from our 410m (10B tokens), answer injected vs not, SFT of the 1B / 5B models (running)
+## 2026-11-22 — chess: new search-trace CoT from our 410m (10B tokens), answer injected vs not, SFT of the 1B / 5B models (done 11-22 ~15:50Z)
 
 **Goal (user).** Make our own SFT traces with their recipe, sampled from our 410m pretrained on 10B tokens: 40k puzzles,
 10k from each of B1-B4. Two variants: *inj* (their --inject_answer: the solution's first move is always a candidate and
@@ -60,6 +60,27 @@ S3: data/chess_cot410_{inj,noinj}, chess/traces/cot410_{inj,noinj}, chess/traces
 125, val every 25). One 4-GPU pod per base model (plans /tmp/synth/plans/cot410-<size>-<tokens>.json from scratchpad
 sft_plan_cot410.py; pods chess-cot410-<size>-<tokens>, code `a80c2812`, launched 07:41Z): SFT inj and noinj, eval_curve
 n 16 every 250 steps + last, each on its own GPU; runs runs/chess_cot410_{inj,noinj}/sft/<run>_sftlr<lr>, evals sft_eval/.
+Pods first failed to launch (TAG with capital B: invalid k8s name) -> lowercase tags; 6 of 8 queued as borrowed, moved
+to dedicated (borrowing false). All 8 COMPLETE, no failed jobs (~8 h, the evals dominate: traces 1.7x longer).
+
+**Results** (B1-B5 pass@1 / pass@16 %, n 16, best checkpoint; `synth/cot410_results.py`). old = released traces
+(77k, batch 256, 896 steps, constant-ish their schedule); inj / noinj = our 40k traces, batch 64, 1875 steps.
+
+| model | old | inj | noinj | inj B1 / B5 | noinj B1 / B5 |
+|---|---|---|---|---|---|
+| 50m 1B | 19.3 / 55.1 | 22.4 / 57.2 | 22.8 / 57.1 | 50 / 2 | 53 / 2 |
+| 100m 1B | 21.7 / 57.7 | 24.7 / 58.4 | 25.4 / 59.9 | 53 / 2 | 56 / 2 |
+| 200m 1B | 24.1 / 58.6 | 27.5 / 60.7 | 28.1 / 60.3 | 58 / 2 | 61 / 2 |
+| 410m 1B | 26.6 / 61.5 | 30.7 / 63.7 | 30.9 / 63.1 | 64 / 3 | 65 / 4 |
+| 50m 5B | 25.1 / 60.1 | 27.2 / 62.1 | 28.0 / 61.0 | 57 / 3 | 60 / 3 |
+| 100m 5B | 28.4 / 63.6 | 31.5 / 65.3 | 32.0 / 64.0 | 62 / 4 | 65 / 3 |
+| 200m 5B | 35.0 / 66.7 | 38.0 / 65.9 | 37.9 / 66.0 | 73 / 4 | 74 / 4 |
+| 410m 5B | 36.1 / 66.0 | 40.1 / 66.6 | 39.5 / 65.9 | 76 / 4 | 77 / 3 |
+
+New traces beat the old SFT by +2 to +4 pass@1 for every model (pass@16 -0.8 to +2.2). inj vs noinj: within 0.8
+pass@1 everywhere (noinj higher in 6 of 8). B5 unchanged (2-4%). The new-vs-old gap is confounded: proposal model,
+pawn-parse fix, 8 real candidates, 40k vs 77k traces, batch 64 x 1875 steps and the lr schedule all changed together.
+Best checkpoint = last (1875) or 1750 everywhere.
 
 ---
 
