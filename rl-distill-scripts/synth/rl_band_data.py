@@ -2,8 +2,9 @@
 
 The dir's meta.json carries the base data dir's config (so fastrl's same_build check passes: task / max_response / data /
 sft unchanged) with its rl section pointed at the band: split rl = the band's train puzzles, val_split rlval = its val
-puzzles (all of them, stride 1). Rows are built with the base config's task exactly as data.py builds its rl split
-(Chess._puzzle on (ctx, trigger move), the rest of the solution); test.npy (the benchmark) is copied from the base dir.
+puzzles (all of them, stride 1, every 10 steps; early stop after 15 validations in a row below the best, a tie resetting
+the count). Rows are built with the base config's task exactly as data.py builds its rl split (Chess._puzzle on (ctx,
+trigger move), the rest of the solution); test.npy (the benchmark) is copied from the base dir.
 
     python rl_band_data.py --base-data /tmp/synth/data/chess_cot410_noinj --bands /tmp/jw_chess/rl_bands --band B1 \
         --out /tmp/synth/data/chess_rlb_b1
@@ -55,7 +56,7 @@ def main():
         n[split] = len(arr)
     cfg = {**cfg, "name": os.path.basename(a.out.rstrip("/")), "rl": {
         **cfg["rl"], "split": "rl", "val_split": "rlval", "val_stride": 1, "val_prompts": n["rlval"], "val_n": 4,
-        "patience": 1000000}}  # no early stop: every run goes to its --steps
+        "test_freq": 10, "patience": 15, "tie_resets_patience": True}}  # stop after 15 validations below the best
     write_json(os.path.join(a.out, "meta.json"), {**meta, "config": cfg, "splits": splits, "base_data": a.base_data})
     print(a.out, n)
 

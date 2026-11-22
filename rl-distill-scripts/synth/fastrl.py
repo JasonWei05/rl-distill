@@ -267,12 +267,15 @@ class Trainer:
 
     def checkpoint(self, val_metrics):
         """Track the best validation (strictly greater = new best, saved to best_hf), save the training state; returns
-        True when rl.patience (or --patience) validations in a row brought no new best."""
+        True when rl.patience (or --patience) validations in a row brought no new best (with rl.tie_resets_patience, a
+        validation tying the best also resets the count; best_hf stays the first one to reach it)."""
         value, b = val_metrics[ES_METRIC], self.best  # every rank keeps the same record
         b["history"].append([self.step, value])
         improved = b["best_value"] is None or value > b["best_value"]
         if improved:
             b.update(best_value=value, best_step=self.step, since_best=0)
+        elif self.r.get("tie_resets_patience") and value == b["best_value"]:
+            b["since_best"] = 0
         else:
             b["since_best"] += 1
         rng = [None] * self.world

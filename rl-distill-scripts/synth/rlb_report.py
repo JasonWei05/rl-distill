@@ -1,5 +1,5 @@
 """The band RL lr sweep's page (rl_band_plan.py): per (band, model) the 4 lrs' validation pass@1 on the band's 300 val
-puzzles (every 20 steps, S3 best.json) and their training curves (W&B: train score, response length, entropy).
+puzzles (every 10 steps, S3 best.json) and their training curves (W&B: train score, response length, entropy).
 
     python rlb_report.py --html /tmp/synth/rlb.html [--cache /tmp/synth/rlb_cache] [--note "..."] [--findings FILE]
 """
@@ -14,13 +14,13 @@ from files import read_json
 from report import S3, aws
 from rl_band_plan import BANDS, LRS, MINIBATCHES, N, PROMPTS, STEPS, run_name
 
-WANDB = "rl-distill/synth-chess-rlb"
+WANDB = "rl-distill/synth-chess-rlb2"
 KEYS = {"score": "train/score", "length": "response_length/mean", "entropy": "actor/entropy", "step_s": "timing_s/step"}
 
 
 def wandb_curves(api, band, name):
     try:
-        h = api.run(f"{WANDB}/rlb-{band}-{name}").history(keys=list(KEYS.values()), samples=500, pandas=False)
+        h = api.run(f"{WANDB}/rlb2-{band}-{name}").history(keys=list(KEYS.values()), samples=500, pandas=False)
     except (wandb.errors.CommError, ValueError):
         return {}
     return {k: [[x["_step"], x[v]] for x in h if x.get(v) is not None] for k, v in KEYS.items()}
@@ -28,14 +28,14 @@ def wandb_curves(api, band, name):
 
 def run(api, root, band, size, lr):
     name = run_name(size, lr)
-    d = os.path.join(root, f"chess_rlb_{band}", "rl", name)
+    d = os.path.join(root, f"chess_rlb_{band}", "rl2", name)
     get = lambda f: read_json(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else None
     best, done = get("best.json"), get("COMPLETE.json")
     started = os.path.exists(os.path.join(d, "job.log"))
     curves = wandb_curves(api, band, name) if best else {}
     step_s = curves.get("step_s", [])
     last = curves.get("score", [[0]])[-1][0] if curves.get("score") else (best["history"][-1][0] if best else 0)
-    return {"lr": f"{lr:g}", "status": "done" if done else "running" if best else "starting" if started else "queued",
+    return {"lr": f"{lr:g}", "status": ("early stop" if done["reason"] == "early_stop" else "done") if done else "running" if best else "starting" if started else "queued",
             "val": [[s, 100 * v] for s, v in best["history"]] if best else [],
             "best": [best["best_step"], 100 * best["best_value"]] if best else None, "step": last,
             "step_s": sum(v for _, v in step_s[-20:]) / len(step_s[-20:]) if step_s else None,
@@ -44,8 +44,8 @@ def run(api, root, band, size, lr):
 
 def collect(cache):
     for band in BANDS:
-        aws(["aws", "s3", "sync", "--delete", "--only-show-errors", f"{S3}/runs/chess_rlb_{band}/rl",
-             os.path.join(cache, f"chess_rlb_{band}", "rl"), "--exclude", "*", "--include", "*/best.json",
+        aws(["aws", "s3", "sync", "--delete", "--only-show-errors", f"{S3}/runs/chess_rlb_{band}/rl2",
+             os.path.join(cache, f"chess_rlb_{band}", "rl2"), "--exclude", "*", "--include", "*/best.json",
              "--include", "*/COMPLETE.json", "--include", "*/job.log"])
     api = wandb.Api()
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "steps": STEPS, "lrs": [f"{x:g}" for x in LRS],
