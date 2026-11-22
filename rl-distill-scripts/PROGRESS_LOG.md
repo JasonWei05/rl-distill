@@ -12,6 +12,37 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-22 — chess: new search-trace CoT from our 410m (10B tokens), answer injected vs not, SFT of the 1B / 5B models (running)
+
+**Goal (user).** Make our own SFT traces with their recipe, sampled from our 410m pretrained on 10B tokens: 40k puzzles,
+10k from each of B1-B4. Two variants: *inj* (their --inject_answer: the solution's first move is always a candidate and
+the full solution line is one of its lines) and *noinj* (the model's own candidates and rollouts only). SFT both on all
+eight 1B / 5B pretrained models at batch 64, each run's pretraining lr and the pretraining schedule (5% warmup, cosine
+to 10% of peak), 3 epochs (1875 steps); B1-B5 evals during training.
+
+**Their generator, read.** In the label-stripped `trajectory_sep` format our SFT reads, Stockfish only set the hidden
+labels and the rollouts per candidate (budget 10 x candidates split by a Stockfish uncertainty weight); the answer after
+</T> is always the puzzle's solution. Their rollout parser stops a line at the first pawn move: in the released traces
+pawn moves are 11% of candidate moves but 885 of ~520k later moves, so lines average 3.9 plies against the sampled 5.
+Lines on the correct move track the puzzle's length (corr 0.70, the injected solution line); other lines do not (0.09).
+
+**Generator.** `synth/cot_gen.py` (no Stockfish): 16 first-move samples (16 more if fewer than 8 distinct legal), the
+first 8 distinct legal ones; 10 rollouts per candidate, depth ~ Lognormal(mean 5, sigma 0.4) in [1, 20] plies, any legal
+move parsed (pawns included), a line ends at its depth, an illegal word, game over or <eos>; exact repeats dropped;
+candidates and lines shuffled; the answer copied from the released trace of the same puzzle. vLLM (bf16, T 1). Puzzles:
+`cot_gen.py select` (seed 0) from the SFT-pool puzzles with a released trace in the 178 training shards, plus the 937
+held-out val puzzles (all B1). CPU smoke test (2 puzzles): responses ~950-1140 tokens (released: 681 mean).
+Pods chess-cotgen-a / -b (4 GPUs each, borrowed, code `7ea9c884`, plans /tmp/synth/plans/chess-cotgen-{a,b}.json,
+16 shards -> s3://.../synth/chess/cot410/gen/shard-XX/gen.jsonl). Then `cot_gen.py assemble` ->
+/tmp/jw_chess/traces/cot410_{inj,noinj} (train-000.json, val-000.json; tasks.Chess reads that layout) and
+`data.py --config configs/chess_cot410_{inj,noinj}.yaml`.
+
+**SFT.** configs chess_cot410_{inj,noinj}.yaml (batch 64, sft.min_lr_frac 0.1, warmup 94, 1875 steps, checkpoints every
+125, val every 25). One 4-GPU pod per base model (plans /tmp/synth/plans/cot410-<size>-<tokens>.json from scratchpad
+sft_plan_cot410.py): SFT inj and noinj, eval_curve n 16 every 250 steps + last, each on its own GPU.
+
+---
+
 ## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (done 11-21: lr sweep, 1B / 5B / 10B runs, SFT and B1-B5 for all 12)
 
 **Goal (user).** Redo the pretraining for a suite of sizes (50M / 100M / 200M / 410M) x token budgets with one tuned
