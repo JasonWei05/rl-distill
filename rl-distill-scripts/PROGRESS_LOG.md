@@ -14,6 +14,13 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (running)
 
+**Restarted ~21:00Z (user):** validation every 10 steps (was 20), early stop after 15 validations in a row below the best,
+where a tie resets the count (new fastrl option `rl.tie_resets_patience`; best_hf stays the first checkpoint to reach the
+best). Warmup was already 20 steps, not 20 updates: fastrl sets the lr once per step for all 4 updates. The first launch
+(`rl/`, W&B synth-chess-rlb, ~30 steps) was stopped and its 8 jobs cancelled by ID. Restart: runs in
+`runs/chess_rlb_<band>/rl2/`, W&B synth-chess-rlb2, pods `chess-rlb2-<size>-<band>`, code `f5a4def3`.
+Page: https://claude.ai/artifact/CPSWHeuCnXeyrmnPYDzQ6s (`synth/rlb_report.py`).
+
 - **Goal:** pick an RL lr per size before the main RL runs.
 - **Bases:** the 1B-token pretrained models SFT'd on the cot410 noinj traces, final step 1875, exported to
   `chess/bases/cot410noinj_<size>_1B@1875`.
