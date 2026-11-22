@@ -3,8 +3,10 @@ trajectory_sep format, without Stockfish: in the label-stripped format the SFT r
 labels and the rollout allocation).
 
 Per puzzle (the game up to the solver's first move, and the solution line):
-  candidates  16 first moves sampled from the model (T 1; 16 more if fewer than 8 distinct legal ones), the first 8
-              distinct legal ones in sampled order
+  candidates  8 distinct legal first moves sampled without replacement from the model's distribution over the legal
+              moves (T 1; every legal move's tokens scored as pretrain_eval.py does, Gumbel top-8; fewer if fewer legal)
+              (their sampler took the distinct moves among 16 samples and put a uniformly random legal move in place of
+              every sample their parser could not read)
   rollouts    10 per candidate; each line's depth (plies, the candidate included) ~ Lognormal with mean 5, sigma 0.4,
               rounded, clipped to [1, 20]; the model continues after the candidate and the line ends at that depth, at
               the first token sequence that is not a legal move (any piece: their parser dropped every pawn move after
@@ -36,7 +38,7 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BANDS = ((1200, "B1"), (1600, "B2"), (2000, "B3"), (10 ** 9, "B4"))
-N_CAND, N_SAMPLE, N_ROLL, DEPTH_MEAN, DEPTH_SIGMA, DEPTH_MAX, MOVE_TOKENS = 8, 16, 10, 5.0, 0.4, 20, 7
+N_CAND, N_ROLL, DEPTH_MEAN, DEPTH_SIGMA, DEPTH_MAX, MOVE_TOKENS = 8, 10, 5.0, 0.4, 20, 7
 MOVE = re.compile(r"^([KQRBNP])([a-h][1-8])x?([a-h][1-8])(?:=([QRBN]))?[+#]?$")
 
 
@@ -129,8 +131,9 @@ class Gen:
         mu = math.log(DEPTH_MEAN) - 0.5 * DEPTH_SIGMA ** 2
         return min(DEPTH_MAX, max(1, round(self.rng.lognormvariate(mu, DEPTH_SIGMA))))
 
-    def run(self, puzzles, sample):
-        """sample(list of (prompt ids, n, max_tokens)) -> per request, n token lists."""
+    def run(self, puzzles, sample, score):
+        """sample(list of (prompt ids, n, max_tokens)) -> per request, n token lists; score(context, candidate token
+        lists) -> their log-probabilities."""
         chess = self.chess
         P = []
         for p in puzzles:
@@ -139,22 +142,16 @@ class Gen:
             gt = chess.Move.from_uci(p["moves_list"][1])
             assert board.is_legal(gt), p["index"]
             P.append({"p": p, "board": board, "ctx": ctx, "gt": gt})
-        # candidates: up to 2 rounds of 16 samples
+        # candidates: 8 legal moves without replacement from the model's distribution over the legal moves
         for q in P:
-            q["cands"], q["n_samples"] = [], 0
-        for _ in range(2):
-            todo = [q for q in P if len(q["cands"]) < min(N_CAND, q["board"].legal_moves.count())]
-            if not todo:
-                break
-            outs = sample([(q["ctx"], N_SAMPLE, MOVE_TOKENS) for q in todo])
-            for q, out in zip(todo, outs):
-                q["n_samples"] += N_SAMPLE
-                for toks in out:
-                    words, _ = self.continuation(q["board"], toks, 1)
-                    if words:
-                        mv = self.parse(q["board"], words[0])
-                        if mv not in q["cands"] and len(q["cands"]) < N_CAND:
-                            q["cands"].append(mv)
+            legal = list(q["board"].legal_moves)
+            lp = score(q["ctx"], [self.ids(self.lan_word(q["board"], mv)) for mv in legal])
+            keys = [v - math.log(-math.log(self.rng.random() or 1e-300)) for v in lp]  # Gumbel top-k
+            order = sorted(range(len(legal)), key=lambda i: -keys[i])[:N_CAND]
+            q["cands"] = [legal[i] for i in order]
+            total = math.log(sum(math.exp(v) for v in lp))
+            q["legal_mass"] = math.exp(total)
+            q["cand_mass"] = sum(math.exp(lp[i] - total) for i in order)
         # rollouts: 10 per model candidate, and per solution first move if the model did not sample it
         reqs, slots = [], []
         for q in P:
@@ -208,7 +205,7 @@ class Gen:
             cands[self.rng.randrange(len(cands))] = gt
         inj, l_in = trace(cands, {gt: [sol]})
         rolls = [r for v in q["roll"].values() for r in v]
-        stats = {"cands": len(q["cands"]), "samples": q["n_samples"], "gt_found": q["gt_found"],
+        stats = {"cands": len(q["cands"]), "legal_mass": q["legal_mass"], "cand_mass": q["cand_mass"], "gt_found": q["gt_found"],
                  "lines_inj": len(l_in), "lines_noinj": len(l_no), "plies_noinj": [len(l) for l in l_no],
                  "stop": dict(Counter(why for _, why, _ in rolls)),
                  "short": sum(len(w) < d for w, _, d in rolls), "rollouts": len(rolls)}
@@ -230,6 +227,15 @@ def vllm_sampler(model, seed):
         outs = llm.generate(prompts, params, use_tqdm=False)
         return [[list(o.token_ids) for o in out.outputs] for out in outs]
     return sample
+
+
+def hf_scorer(model, device):
+    """pretrain_eval.move_logprobs on the model in bf16."""
+    import torch
+    from transformers import AutoModelForCausalLM
+    from pretrain_eval import move_logprobs
+    m = AutoModelForCausalLM.from_pretrained(model, dtype=torch.bfloat16 if device == "cuda" else torch.float32).to(device).eval()
+    return lambda ctx, cands: move_logprobs(m, ctx, cands, device=device)
 
 
 def hf_sampler(model):
@@ -260,10 +266,11 @@ def gen(a):
         done = {json.loads(l)["index"] for l in open(path)}
     puzzles = [p for p in puzzles if p["index"] not in done]
     sample = hf_sampler(a.model) if a.backend == "hf" else vllm_sampler(a.model, a.seed + a.shard)
+    score = hf_scorer(a.model, "cpu" if a.backend == "hf" else "cuda")
     t0 = time.time()
     with open(path, "a") as f:
         for i in range(0, len(puzzles), a.chunk):
-            for r in g.run(puzzles[i:i + a.chunk], sample):
+            for r in g.run(puzzles[i:i + a.chunk], sample, score):
                 f.write(json.dumps(r) + "\n")
             f.flush()
             n = min(i + a.chunk, len(puzzles))

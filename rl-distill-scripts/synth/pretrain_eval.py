@@ -59,7 +59,7 @@ def build(config, out):
 
 
 @torch.no_grad()
-def move_logprobs(model, context, cands, batch=256):
+def move_logprobs(model, context, cands, batch=256, device="cuda"):
     """log p(candidate's tokens | context) for each candidate (rows of context + candidate, one forward each)."""
     out = []
     for i in range(0, len(cands), batch):
@@ -68,7 +68,7 @@ def move_logprobs(model, context, cands, batch=256):
         x = torch.zeros(len(part), width, dtype=torch.long)
         for r, c in enumerate(part):
             x[r, :len(context) + len(c)] = torch.tensor(context + c)
-        x = x.cuda()
+        x = x.to(device)
         logp = F.log_softmax(model(input_ids=x).logits.float(), -1)
         for r, c in enumerate(part):
             pos = torch.arange(len(context) - 1, len(context) - 1 + len(c), device=x.device)
