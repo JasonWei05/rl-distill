@@ -37,9 +37,29 @@ Pods chess-cotgen-a / -b (4 GPUs each, borrowed, code `7ea9c884`, plans /tmp/syn
 /tmp/jw_chess/traces/cot410_{inj,noinj} (train-000.json, val-000.json; tasks.Chess reads that layout) and
 `data.py --config configs/chess_cot410_{inj,noinj}.yaml`.
 
+**Generation, done 07:36Z.** First pods (code `7ea9c884`) failed in vLLM's flash-attn backend (the image's
+flash_attn.cute does not import: cutlass ThrMma) -> Triton attention (`57737932`). That run (gen/) sampled candidates
+as distinct moves among 2 x 16 samples: only 4.3-5.2 distinct per puzzle (our 410m is sharp; their 7.2 came from
+replacing every unparsed sample with a uniformly random legal move), so it was replaced: v2 (`a80c2812`, gen2/, pods
+chess-cotgen2-{a,b}, ~11 min per 2,560-puzzle shard) takes 8 candidates without replacement from the model's
+distribution over the legal moves (Gumbel top-8 on every legal move's scored log-prob).
+
+| set | puzzles | correct move among the model's 8 | candidates | their prob. mass | lines inj / noinj | plies per line |
+|---|---|---|---|---|---|---|
+| B1 | 10,000 | 98.5% | 7.79 | 0.968 | 64.4 / 64.2 | 4.65 |
+| B2 | 10,000 | 95.2% | 7.80 | 0.957 | 65.7 / 65.4 | 4.70 |
+| B3 | 10,000 | 93.3% | 7.76 | 0.954 | 67.0 / 66.6 | 4.74 |
+| B4 | 10,000 | 92.7% | 7.74 | 0.952 | 68.0 / 67.4 | 4.76 |
+| val (B1) | 937 | 98.3% | 7.79 | 0.970 | 64.5 / 64.3 | 4.66 |
+
+Rollout ends: depth 81%, <eos> 13%, game over 5%, illegal word 0.6%. Data (`data.py`, 0 traces dropped): train 40,000,
+val 937; response tokens mean 1,164 / p99 1,520 / max 1,730 (inj), 1,157 (noinj); released set 681. ~46M CoT tokens.
+S3: data/chess_cot410_{inj,noinj}, chess/traces/cot410_{inj,noinj}, chess/traces/cot410_stats.json.
+
 **SFT.** configs chess_cot410_{inj,noinj}.yaml (batch 64, sft.min_lr_frac 0.1, warmup 94, 1875 steps, checkpoints every
 125, val every 25). One 4-GPU pod per base model (plans /tmp/synth/plans/cot410-<size>-<tokens>.json from scratchpad
-sft_plan_cot410.py): SFT inj and noinj, eval_curve n 16 every 250 steps + last, each on its own GPU.
+sft_plan_cot410.py; pods chess-cot410-<size>-<tokens>, code `a80c2812`, launched 07:41Z): SFT inj and noinj, eval_curve
+n 16 every 250 steps + last, each on its own GPU; runs runs/chess_cot410_{inj,noinj}/sft/<run>_sftlr<lr>, evals sft_eval/.
 
 ---
 
