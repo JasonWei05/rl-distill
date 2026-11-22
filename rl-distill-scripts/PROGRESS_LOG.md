@@ -12,6 +12,21 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (running)
+
+- **Goal:** pick an RL lr per size before the main RL runs.
+- **Bases:** the 1B-token pretrained models SFT'd on the cot410 noinj traces, final step 1875, exported to
+  `chess/bases/cot410noinj_<size>_1B@1875`.
+- **Data:** `chess_rlb_b1` / `chess_rlb_b4` (`synth/rl_band_data.py`), the band's 3,000 train puzzles from `rl_bands.py`.
+  Validation on the band's 300 val puzzles x 4 samples every 20 steps. The meta.json keeps the noinj config's frozen
+  sections, so fastrl's same_build check passes; rows match data.py's rl rows byte for byte.
+- **Recipe:** `fastrl.py`: GRPO, PPO clip x TIS (cap 2), group size 4, 4 updates per step, 20 warmup steps, 2,000 steps,
+  no early stop.
+  - Prompts per update / micro-batch: 50M 128 / 32; 100M 64 / 16; 200M 32 / 8; 410M 16 / 4.
+  - lrs: 2e-6, 5e-6, 1e-5, 2e-5 (5e-5 dropped: the earlier grid collapsed at <= 256 rollouts per update).
+- **Compute:** 8 pods `chess-rlb-<size>-<band>` (4 GPUs, borrowing false, one run per GPU), code `588ceb30`, plans
+  `synth/rl_band_plan.py`. Runs `runs/chess_rlb_<band>/rl/<size>_1B_noinj_b<P>x4_n4_lr<lr>`, W&B synth-chess-rlb.
+
 ## 2026-11-22 — chess: band-balanced RL puzzle sets, B1-B4 x (3000 train + 300 val) (done)
 
 - **Goal:** equal-size RL train/val sets per rating band, disjoint from each other and from all SFT data.
