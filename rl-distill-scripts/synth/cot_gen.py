@@ -220,7 +220,8 @@ def vllm_sampler(model, seed):
     from vllm import LLM, SamplingParams
     from vllm.inputs import TokensPrompt
     llm = LLM(model=model, dtype="bfloat16", skip_tokenizer_init=True, max_model_len=1024, seed=seed,
-              gpu_memory_utilization=0.8, enable_prefix_caching=True)
+              gpu_memory_utilization=0.8, enable_prefix_caching=True,
+              attention_config={"backend": "TRITON_ATTN"})  # the image's flash_attn.cute does not import (cutlass)
 
     def sample(reqs):
         prompts = [TokensPrompt(prompt_token_ids=list(r[0])) for r in reqs]
