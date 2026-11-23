@@ -23,7 +23,9 @@ GPU to itself, except 2 and 4 prompts (four / two per GPU) and 8 prompts (two pe
 GPU, 79 GB, and the first backward fails to allocate).
 (Launched 2026-11-23 16:36Z as four pods with the later jobs queued; at 17:50Z mid, b1024 and big were restarted with
 these plans and the queued jobs moved to new pods, half of them on borrowed capacity; 4-GPU pods stayed queued, so the
-one-GPU and two-GPU jobs went to 2-GPU pods at 18:20Z. The 16-prompt runs shared GPUs in pairs until 17:50Z.)
+one-GPU and two-GPU jobs went to 2-GPU pods at 18:20Z: the borrowed ones started within minutes, the others stayed
+queued (the dedicated capacity was the 12 GPUs in use), so every new pod is a borrowed 2-GPU pod from 18:40Z, and the
+256-prompt run that had not started runs on 2 GPUs. The 16-prompt runs shared GPUs in pairs until 17:50Z.)
 bench.py on an H100, s per step alone at 4 / 16 / 64 prompts per update: 5.3 / 11.4 / 38.6, a validation 39-43 s; two
 16-prompt runs on a GPU 17.7 each; four 4-prompt runs 10.3 each (2x the throughput); four 16-prompt runs do not fit
 (22 GB each at an 12 GB KV budget). The preliminary grid: about 48 / 49 / 98 / 63 rollouts per second per run at
@@ -54,9 +56,10 @@ def run_name(prompts, lr):
     return f"20m_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}"
 
 
-def job(prompts, lr, early=False, share=None):
+def job(prompts, lr, early=False, share=None, gpus=None):
     """A run to its budget; early: a preliminary run's first VAL_ROLLOUTS rollouts again, with the EARLY validations."""
-    budget, gpus, share, mem = (*PROMPTS[prompts][:2], share or PROMPTS[prompts][2], PROMPTS[prompts][3])
+    budget, mem = PROMPTS[prompts][0], PROMPTS[prompts][3]
+    gpus, share = gpus or PROMPTS[prompts][1], share or PROMPTS[prompts][2]
     name, per_step = run_name(prompts, lr) + "_early" * early, MINIBATCHES * prompts * N
     if early:
         budget, gpus = VAL_ROLLOUTS, 1
@@ -70,17 +73,17 @@ def job(prompts, lr, early=False, share=None):
         "--wandb-id", f"rls-{name}"]]}
 
 
-def runs(prompts, lrs=LRS, first=False, share=None):
+def runs(prompts, lrs=LRS, first=False, share=None, gpus=None):
     """The grid's runs at these rates: the new ones, or (first) the preliminary grid's, continued."""
-    return [job(prompts, lr, share=share) for lr in lrs if (lr in FIRST.get(prompts, ())) == first]
+    return [job(prompts, lr, share=share, gpus=gpus) for lr in lrs if (lr in FIRST.get(prompts, ())) == first]
 
 
 def early(prompts):
     return [job(prompts, lr, early=True) for lr in LRS if lr in FIRST[prompts]]
 
 
-PODS = {"small": (4, False), "mid": (4, False), "b1024": (4, False), "big": (4, False), "xc": (4, True),
-        "xa1": (2, False), "xa2": (2, True), "xb1": (2, False), "xb2": (2, True), "xd1": (2, False), "xd2": (2, True)}
+PODS = {"small": (4, False), "mid": (4, False), "b1024": (4, False), "big": (4, False),
+        **{pod: (2, True) for pod in ("xa1", "xa2", "xb1", "xb2", "xc", "xd1", "xd2", "xe1", "xe2", "xe3")}}
 
 
 def plans():
@@ -88,13 +91,14 @@ def plans():
     jobs = {"small": [*early(4), *runs(2), *runs(8)],
             "mid": [*runs(16, share=1.0), *runs(4, share=0.5), *runs(32, LRS[:1]), *early(16)],
             "b1024": [*runs(64), *runs(32, LRS[2:4])],
-            "big": [*runs(256, LRS[1:2]), *runs(128, LRS[:2])],
-            "xc": [*runs(256, LRS[3:4]), *runs(128, LRS[4:])],
+            "big": runs(256, LRS[1:2]),
             "xa1": runs(16, first=True, share=1.0)[:2],
             "xa2": [*runs(16, first=True, share=1.0)[2:], *runs(32, LRS[1:2])],
             "xb1": runs(64, first=True)[:2],
             "xb2": [*runs(64, first=True)[2:], *runs(32, LRS[4:])],
-            "xd1": runs(128, LRS[2:3]), "xd2": runs(128, LRS[3:4])}
+            "xc": runs(256, LRS[3:4], gpus=2),
+            "xd1": runs(128, LRS[2:3]), "xd2": runs(128, LRS[3:4]),
+            "xe1": runs(128, LRS[:1]), "xe2": runs(128, LRS[1:2]), "xe3": runs(128, LRS[4:])}
     assert set(jobs) == set(PODS)
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
