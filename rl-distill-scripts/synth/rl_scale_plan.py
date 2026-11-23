@@ -19,7 +19,8 @@ its 4- and 16-prompt runs at LRS are run again for their first 32,768 rollouts a
 
 Four 4-GPU pods. small: 2 and 8 prompts, and the 4-prompt early runs; mid: 16 prompts, the 16-prompt early runs, the new
 4-prompt runs and two 32-prompt runs; b1024: 64 prompts and three 32-prompt runs; big: 256 prompts on 4 GPUs a run, then
-128 prompts on 2 GPUs a run (4,096 rollouts per step on each GPU, the sampler's best throughput).
+128 prompts on 2 GPUs a run (4,096 rollouts per step on each GPU, the sampler's best throughput; a 44 GB KV budget:
+at 60 a rank fills its GPU, 79 GB, and the first backward fails to allocate).
 bench.py on an H100, s per step alone at 4 / 16 / 64 prompts per update: 5.3 / 11.4 / 38.6, a validation 39-43 s; two
 16-prompt runs on a GPU 17.7 each; four 4-prompt runs 10.3 each (2x the throughput); four 16-prompt runs do not fit
 (22 GB each at an 12 GB KV budget). The preliminary grid: about 48 / 49 / 98 / 63 rollouts per second per run at
@@ -35,7 +36,7 @@ MINIBATCHES, N, MICRO, VAL_ROLLOUTS, EARLY = 4, 16, 64, 32768, (8192, 16384)
 LRS = (4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4)
 # prompts per update: (rollout budget, GPUs, share of each, sampler KV budget in GB)
 PROMPTS = {2: (2 ** 19, 1, 0.25, 12), 4: (2 ** 20, 1, 0.25, 12), 8: (2 ** 20, 1, 0.5, 24), 16: (2 ** 21, 1, 0.5, 24),
-           32: (2 ** 21, 1, 1.0, 60), 64: (2 ** 21, 1, 1.0, 60), 128: (2 ** 21, 2, 1.0, 60), 256: (2 ** 21, 4, 1.0, 60)}
+           32: (2 ** 21, 1, 1.0, 60), 64: (2 ** 21, 1, 1.0, 60), 128: (2 ** 21, 2, 1.0, 44), 256: (2 ** 21, 4, 1.0, 44)}
 FIRST = {4: (1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4), 16: (1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4), 64: (2e-5, 4e-5, 8e-5, 1.6e-4),
          256: (2e-5, 4e-5, 8e-5, 1.6e-4)}
 CONTINUED, EARLY_AGAIN, EARLY_MAX = (16, 64), (4, 16), 32
