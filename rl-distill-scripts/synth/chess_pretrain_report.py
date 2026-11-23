@@ -36,7 +36,7 @@ POINTS = 160  # validation points kept per run (every 10 steps on disk)
 def where(size, lr, tokens):
     """Where each run ran: a ScaleTrain pod (chess-pt2: borrowed GPUs, the others dedicated) or the devbox."""
     if size in SMALL:
-        return "chess-pts-5b" if tokens > TOKENS else "chess-pts-lr0" if lr in (2e-3, 8e-3) else "chess-pts-lr1"
+        return f"chess-pts-5b-{size}" if tokens > TOKENS else "chess-pts-lr0" if lr in (2e-3, 8e-3) else "chess-pts-lr1"
     if tokens > TOKENS:
         return POD.get((size, tokens), "devbox")
     return "devbox" if lr > 4e-3 else "chess-pt1" if lr in (5e-4, 2e-3) else "chess-pt2" if size in ("200m", "410m") else "devbox"
