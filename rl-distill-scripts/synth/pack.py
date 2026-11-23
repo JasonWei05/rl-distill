@@ -8,6 +8,7 @@ head of the queue). Every --sync-seconds and at the end of each job its run dir 
 failed (a relaunched pod resumes from S3).
 
     python pack.py --plan plan.json --gpus 4 --root /tmp/synth --s3 s3://scale-ml/genai/rl-distill/synth
+    python pack.py --plan plan.json --gpus 3 --gpu-ids 1 2 6 ...   # on a shared machine: only these devices
 """
 
 import argparse
@@ -38,6 +39,8 @@ class Packer:
         with open(a.plan) as f:
             self.plan = json.load(f)
         self.free = [1.0] * a.gpus
+        self.ids = a.gpu_ids or list(range(a.gpus))  # the device of each GPU slot
+        assert len(self.ids) == a.gpus, (a.gpus, a.gpu_ids)
         self.running, self.failed, self.lock = {}, [], threading.Lock()
         self.sync_lock = threading.Lock()  # one upload at a time: a later snapshot never lands before an earlier one
 
@@ -85,7 +88,8 @@ class Packer:
         """The job's commands ([script, *args]: a synth script, paths relative to --root) in order, as one process."""
         cmd = " && ".join(shlex.join([sys.executable, os.path.join(HERE, c[0]), *c[1:]]) for c in job["cmds"])
         with open(os.path.join(self.path(job["run"]), "job.log"), "a") as log:
-            return subprocess.Popen(["bash", "-c", cmd], cwd=self.a.root, env={**os.environ, "CUDA_VISIBLE_DEVICES": ",".join(map(str, gpus))},
+            devices = ",".join(str(self.ids[g]) for g in gpus)
+            return subprocess.Popen(["bash", "-c", cmd], cwd=self.a.root, env={**os.environ, "CUDA_VISIBLE_DEVICES": devices},
                                     stdout=log, stderr=subprocess.STDOUT)
 
     def run(self):
@@ -145,6 +149,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plan", required=True)
     ap.add_argument("--gpus", type=int, required=True)
+    ap.add_argument("--gpu-ids", type=int, nargs="+", help="the devices to use (default: 0 .. gpus - 1)")
     ap.add_argument("--root", required=True, help="local root: data/ and the run dirs")
     ap.add_argument("--s3", required=True, help="S3 root with the same layout")
     ap.add_argument("--sync-seconds", type=int, default=300)

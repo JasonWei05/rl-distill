@@ -1,5 +1,5 @@
-"""An SFT run's checkpoint as an HF model directory (run.json's config, ckpt/<step>.safetensors; the task's tokenizer files),
-e.g. for their evaluation or transformers.
+"""A checkpoint of an SFT or pretraining run as an HF model directory (run.json's config, ckpt/<step>.safetensors; an SFT
+run's also gets its task's tokenizer files), e.g. for their evaluation, transformers or sft.py --init.
 
     python export.py --run runs/chess/sft/model_20m_16B --step 384 --out runs/chess/sft/model_20m_16B/hf/384
 """
@@ -20,4 +20,7 @@ if __name__ == "__main__":
     a = ap.parse_args()
     run = read_json(os.path.join(a.run, "run.json"))
     weights = load_file(os.path.join(a.run, "ckpt", f"{a.step}.safetensors"))
-    save_model(a.out, weights, run["hf"], {"config": run["config"], "sft": {"run": a.run, "step": a.step, "init": run.get("init")}})
+    at = {"run": a.run, "step": a.step}
+    source = {"pretrain": {**at, **{k: run[k] for k in ("tokens", "lr", "seed")}}} if "tokens" in run else \
+        {"sft": {**at, "init": run.get("init")}}
+    save_model(a.out, weights, run["hf"], {"config": run["config"], **source})

@@ -27,12 +27,18 @@ fused = torch.compile(dynamic=True)
 torch.fx.experimental._config.backed_size_oblivious = True
 torch.fx.experimental._config.use_duck_shape = False
 
-ARCH = {  # hidden layers heads kv_heads ffn
-    "3XS": (96, 4, 4, 2, 384),     # 0.55M
+ARCH = {  # hidden layers heads kv_heads ffn [head size]
+    "3XS": (96, 4, 4, 2, 384),     # 0.55M    Qwen2 (head size hidden / heads): the synthetic tasks
     "2XS": (128, 4, 4, 2, 512),    # 1.0M
     "XS": (192, 4, 4, 2, 768),     # 2.2M
     "S": (256, 4, 4, 2, 1024),     # 3.9M
     "L": (384, 6, 6, 3, 1536),     # 13.3M
+    "20m": (512, 6, 4, 4, 1536, 128),      # 20.5M   Qwen3 with 128-wide heads: the pre2post-chess sizes (their released
+    "32m": (512, 8, 8, 4, 1536, 128),      # 31.5M
+    "50m": (512, 12, 8, 4, 1536, 128),     # 47.2M   configs; parameters over their 81 words)
+    "100m": (768, 12, 12, 4, 2304, 128),   # 101.5M
+    "200m": (768, 24, 12, 4, 2304, 128),   # 203.0M
+    "410m": (1024, 28, 16, 4, 3072, 128),  # 411.2M
 }
 SEG = 32  # decode tokens per CUDA-graph segment
 GROW = 8 * SEG  # response cache slots added at a time as the decode layout's responses grow
@@ -40,32 +46,42 @@ SCRIPT = ("pos", "env", "env_len", "turns", "calls", "fpos", "fleft", "count")  
 COMPACT_KEEP_FRAC = 0.75  # compact the decode layout when the unfinished rows fit in this fraction of it
 
 
-def hf_config(arch, vocab_size, max_len):
-    hidden, layers, heads, kv_heads, ffn = ARCH[arch]
-    return {"architectures": ["Qwen2ForCausalLM"], "model_type": "qwen2", "vocab_size": vocab_size, "hidden_size": hidden,
-            "intermediate_size": ffn, "num_hidden_layers": layers, "num_attention_heads": heads,
-            "num_key_value_heads": kv_heads, "max_position_embeddings": max_len, "hidden_act": "silu", "rms_norm_eps": 1e-6,
-            "rope_theta": 1e6, "rope_scaling": None, "tie_word_embeddings": True, "use_sliding_window": False,
-            "sliding_window": None, "attention_dropout": 0.0, "initializer_range": 0.02, "bos_token_id": BOS,
-            "eos_token_id": EOS, "pad_token_id": PAD, "torch_dtype": "float32", "use_cache": True}
+def hf_config(arch, vocab_size, max_len, bos=BOS, eos=EOS, pad=PAD):
+    """The HF config of ARCH[arch]: Qwen2ForCausalLM, or Qwen3ForCausalLM for a size with its own head size."""
+    hidden, layers, heads, kv_heads, ffn, *head = ARCH[arch]
+    c = {"architectures": ["Qwen2ForCausalLM"], "model_type": "qwen2", "vocab_size": vocab_size, "hidden_size": hidden,
+         "intermediate_size": ffn, "num_hidden_layers": layers, "num_attention_heads": heads,
+         "num_key_value_heads": kv_heads, "max_position_embeddings": max_len, "hidden_act": "silu", "rms_norm_eps": 1e-6,
+         "rope_theta": 1e6, "rope_scaling": None, "tie_word_embeddings": True, "use_sliding_window": False,
+         "sliding_window": None, "attention_dropout": 0.0, "initializer_range": 0.02, "bos_token_id": bos,
+         "eos_token_id": eos, "pad_token_id": pad, "torch_dtype": "float32", "use_cache": True}
+    if head:
+        c.update(architectures=["Qwen3ForCausalLM"], model_type="qwen3", head_dim=head[0], attention_bias=False,
+                 max_window_layers=layers)
+    return c
 
 
 def init_weights(c, seed):
-    """HF Qwen2 initialization: N(0, 0.02) matrices and embedding (the <pad> row zero), zero biases, unit norms (fp32)."""
+    """HF Qwen2 / Qwen3 initialization (fp32): N(0, 0.02) matrices and embedding (the <pad> row, if there is one, zero),
+    unit norms; Qwen2 has zero q / k / v biases, Qwen3 a norm over each head of q and k instead."""
     g = torch.Generator().manual_seed(seed)
     H, h, kvh, F_ = c["hidden_size"], c["num_attention_heads"], c["num_key_value_heads"], c["intermediate_size"]
-    d = H // h
+    qwen3 = c["model_type"] == "qwen3"
+    d = c["head_dim"] if qwen3 else H // h
     normal = lambda *shape: torch.randn(*shape, generator=g) * c["initializer_range"]
     w = {"model.embed_tokens.weight": normal(c["vocab_size"], H)}
-    w["model.embed_tokens.weight"][PAD] = 0
+    if c["pad_token_id"] is not None:
+        w["model.embed_tokens.weight"][c["pad_token_id"]] = 0
     for i in range(c["num_hidden_layers"]):
         p = f"model.layers.{i}."
+        proj = lambda name, heads: {p + f"self_attn.{name}_proj.weight": normal(heads * d, H),
+                                    **({} if qwen3 else {p + f"self_attn.{name}_proj.bias": torch.zeros(heads * d)})}
         w.update({p + "input_layernorm.weight": torch.ones(H), p + "post_attention_layernorm.weight": torch.ones(H),
-                  p + "self_attn.q_proj.weight": normal(h * d, H), p + "self_attn.q_proj.bias": torch.zeros(h * d),
-                  p + "self_attn.k_proj.weight": normal(kvh * d, H), p + "self_attn.k_proj.bias": torch.zeros(kvh * d),
-                  p + "self_attn.v_proj.weight": normal(kvh * d, H), p + "self_attn.v_proj.bias": torch.zeros(kvh * d),
-                  p + "self_attn.o_proj.weight": normal(H, h * d), p + "mlp.gate_proj.weight": normal(F_, H),
-                  p + "mlp.up_proj.weight": normal(F_, H), p + "mlp.down_proj.weight": normal(H, F_)})
+                  **proj("q", h), **proj("k", kvh), **proj("v", kvh), p + "self_attn.o_proj.weight": normal(H, h * d),
+                  p + "mlp.gate_proj.weight": normal(F_, H), p + "mlp.up_proj.weight": normal(F_, H),
+                  p + "mlp.down_proj.weight": normal(H, F_)})
+        if qwen3:
+            w.update({p + "self_attn.q_norm.weight": torch.ones(d), p + "self_attn.k_norm.weight": torch.ones(d)})
     w["model.norm.weight"] = torch.ones(H)
     return w
 
@@ -76,11 +92,11 @@ def save_model(path, weights, hf_cfg, synth):
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     save_file({k: v.detach().float().cpu().contiguous() for k, v in weights.items()}, os.path.join(tmp, "model.safetensors"))
-    task = make_task(synth["config"]["task"])
+    task = make_task(synth["config"]["task"]) if "task" in synth["config"] else None  # None: a pretraining corpus's model
     files = [("config.json", hf_cfg), ("synth.json", synth)]
     if hasattr(task, "HF_FILES"):  # the task's own tokenizer files (a released checkpoint's)
         shutil.copytree(task.HF_FILES, tmp, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
-    else:
+    elif task:
         tok = Tokenizer(models.WordLevel(vocab={w: i for i, w in enumerate(task.WORDS)}, unk_token="<unk>"))
         tok.pre_tokenizer = pre_tokenizers.Whitespace()
         tok.add_special_tokens([AddedToken(t, special=True) for t in SPECIAL])

@@ -357,8 +357,9 @@ class Chess:
     Rows: the prompt slot is [the model's prompt | pad | the script, from column `slot`]. The script lists, per solver
     move, its UCI squares (and promotion piece), <sep>, the environment's reply tokens (none after the last), <call_env>.
       puzzle rows (splits test, dev, rl): the prompt is the game's LAN tokens and <T> (no <bos>: their RL and evaluation
-        prompts); the response is a minimal correct answer, </T> m1 <call_env> o1 ... mH <call_env>. Prompts over 512
-        tokens are dropped (their max_prompt_length filter).
+        prompts; with bos: true it starts with <bos>, as the trace rows and the pretraining games do); the response is a
+        minimal correct answer, </T> m1 <call_env> o1 ... mH <call_env>. Prompts over 512 tokens (without the <bos>) are
+        dropped (their max_prompt_length filter).
       trace rows (splits train, val; their SFT data): the prompt is <bos>, the game and <T>; the response is the rest of
         the released trace (fully label-stripped) and <eos>. Opponent moves after a <call_env> are + ENV (their SFT
         masks them: MultiTurnSFTDataset._mask_env_responses).
@@ -378,8 +379,8 @@ class Chess:
     HF_FILES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chess_hf")
     SPLITS, STEP = ("test", "dev", "val", "train", "rl"), 10 ** 7  # example seeds: split k's i-th example is k * STEP + i
 
-    def __init__(self, slot, bench=None, traces=None, rl=None):
-        self.slot, self.prompt_len = slot, slot + 96
+    def __init__(self, slot, bench=None, traces=None, rl=None, bos=False):
+        self.slot, self.prompt_len, self.bos = slot, slot + 96, bos
         self.sources, self._src, self._lan = {"bench": bench, "traces": traces, "rl": rl}, None, None
         self.ids = {w: i for i, w in enumerate(self.WORDS)}
         self.T, self.T_END, self.SEP, self.CALL = (self.ids[w] for w in ("<T>", "</T>", "<sep>", "<call_env>"))
@@ -402,12 +403,16 @@ class Chess:
             # the first 85 trace shards in name order (their max_train_files; the last 2 held out), or all 180 (the 2
             # held out the same, the other 178 for training)
             shards = sorted(n for n in os.listdir(src["traces"]) if n.endswith(".json"))
-            assert len(shards) in (85, 180), len(shards)
-            shards = shards[:83] + shards[85:] + shards[83:85]
             trace = lambda names: [(f"{x['index']}", x["pgn"], x["moves_list"][1:], None,
                                     x["cot_by_method"]["trajectory_sep"]["cot_format_no_labels"])
                                    for n in names for x in json.load(open(os.path.join(src["traces"], n)))["results"]]
-            held, train = trace(shards[-2:]), trace(shards[:-2])
+            if any(n.startswith("val-") for n in shards):  # cot_gen.py assemble: train-*.json and val-*.json
+                held = trace([n for n in shards if n.startswith("val-")])
+                train = trace([n for n in shards if n.startswith("train-")])
+            else:
+                assert len(shards) in (85, 180), len(shards)
+                shards = shards[:83] + shards[85:] + shards[83:85]
+                held, train = trace(shards[-2:]), trace(shards[:-2])
             rl = pd.read_csv(src["rl"])
             rl = [(r.PuzzleId, (r.ctx, r.Moves.split()[0]), r.Moves.split()[1:], None)
                   for r in rl[rl["_source"] == "existing_rl"].itertuples()]
@@ -444,8 +449,8 @@ class Chess:
             board.push_uci(trigger)
             game = re.sub(r"\s*(1-0|0-1|1/2-1/2|\*)\s*$", "", str(chess.pgn.Game.from_board(board).accept(
                 chess.pgn.StringExporter(headers=False, variations=False, comments=False)))).strip()
-        prompt = lan.encode(game + " <T>")[1:-1]
-        if len(prompt) > self.MAX_PROMPT:
+        prompt = lan.encode(game + " <T>")[0 if self.bos else 1:-1]
+        if len(prompt) - self.bos > self.MAX_PROMPT:
             return None
         board = chess.pgn.read_game(io.StringIO(game)).end().board()
         answer, script = [self.T_END], []
