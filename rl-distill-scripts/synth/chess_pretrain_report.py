@@ -22,7 +22,7 @@ HIGHER = ("50m", "100m")  # the sizes still improving at lr 4e-3: they also ran 
 SMALL = ("20m", "32m")  # added 11-23: sweep 2e-3 ... 1.6e-2, budgets 1B and 5B, SFT on the noinj traces only
 BUDGETS = [1e9, 5e9, 10e9]  # the token budgets a size runs at the lr it picked (the 1B run is the sweep's)
 SIZE_BUDGETS = {s: [1e9, 5e9] for s in SMALL}
-PICKED = {"20m": 8e-3, "50m": 4e-3, "100m": 4e-3, "200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
+PICKED = {"20m": 8e-3, "32m": 8e-3, "50m": 4e-3, "100m": 4e-3, "200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
 POD = {("410m", 5e9): "chess-pt6", ("410m", 10e9): "chess-pt6", ("200m", 10e9): "chess-pt6",  # the budget runs on pods
        ("100m", 10e9): "chess-pt5", ("50m", 10e9): "chess-pt5"}  # (dedicated GPUs; pt6 data parallel); the others: devbox
 CHECKS = {"50m": [(2e-3, 5e9)]}  # a budget at a lower rate too: does a longer run want a lower rate than the 1B sweep's?
