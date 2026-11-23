@@ -6,8 +6,10 @@ PuzzleId, FEN or source game is in the SFT pool (sft/sft_dataset.csv, all 91,619
 any puzzle with no `ctx` (game text) or one that doesn't end at the puzzle's FEN, and any puzzle whose prompt is over Chess.MAX_PROMPT tokens (the loader would drop it). Train and val are disjoint by
 source game (a game's puzzles all go to one side). Both files keep the released schema with `_source` = existing_rl (what
 Chess._records reads for the rl split), so either can be a config's `rl:` path; `split` and `_source_released` are added.
+--n-train 0: every puzzle left after the val games as train (same val puzzles, and the same first puzzles of train).
 
   python rl_bands.py --out /tmp/jw_chess/rl_bands   # -> train.csv, val.csv, stats.json
+  python rl_bands.py --n-train 0 --out /tmp/jw_chess/rl_bands_full   # the whole pool (B1: 24,8xx train)
 """
 import argparse
 import io
@@ -32,7 +34,7 @@ def game_id(url):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="/tmp/jw_chess/rl_bands")
-    ap.add_argument("--n-train", type=int, default=3000)
+    ap.add_argument("--n-train", type=int, default=3000, help="per band; 0: every puzzle outside the val games")
     ap.add_argument("--n-val", type=int, default=300)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
@@ -76,8 +78,9 @@ def main():
             val_games.add(g)
             n += k
         val = order[order.game.isin(val_games)].head(a.n_val)
-        train = order[~order.game.isin(val_games)].sample(frac=1, random_state=a.seed).head(a.n_train)
-        assert len(val) == a.n_val and len(train) == a.n_train, (band, len(p), len(val), len(train))
+        train = order[~order.game.isin(val_games)].sample(frac=1, random_state=a.seed)
+        train = train.head(a.n_train) if a.n_train else train
+        assert len(val) == a.n_val and len(train) >= a.n_train, (band, len(p), len(val), len(train))
         out["val"].append(val)
         out["train"].append(train)
         stats[band] = {"available": len(p), "rating_train": [int(train.Rating.min()), int(train.Rating.median()),

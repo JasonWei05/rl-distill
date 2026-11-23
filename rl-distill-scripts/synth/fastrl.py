@@ -19,10 +19,13 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
 - Chess (a scripted multi-turn task, tasks.Chess): prompts from rl.split, rollouts with the environment's replies fed
   after each call (model.Decoder), the loss and the advantage on the sampled tokens only; --n overrides rl.n, --micro
   rl.micro, --decode-mem-gb decode.mem_gb.
-- Validation at step 0 and every rl.test_freq steps on the first rl.val_prompts prompts of rl.val_split (dev), every
+- Validation at step 0 and every rl.test_freq steps (--val-rollouts R: every R sampled rollouts instead, the same
+  compute budgets for every batch size) on the first rl.val_prompts prompts of rl.val_split (dev), every
   rl.val_stride-th (1), x rl.val_n samples. Writes
-  best.json, best_hf/ (the best validation score's weights) and COMPLETE.json, and checkpoints at every validation
-  (resumed in place).
+  best.json (with the cumulative training TFLOPs at every validation), best_hf/ (the best validation score's weights)
+  and COMPLETE.json, and checkpoints at every validation (resumed in place).
+- The run ends at --steps, after rl.patience validations without a new best (early_stop), or, with --collapse F, after
+  COLLAPSE_VALS validations in a row below F x the first validation's score (collapse).
 - --gpus K > 1: data parallel. Each rank samples, judges and updates on its 1/K of every mini-batch's prompts (and of
   the validation prompts) with its own sampling seed; gradients are averaged before each optimizer step, so the updates
   equal the one-GPU updates on the same samples. Rank 0 writes files.
@@ -46,6 +49,7 @@ from model import Decoder, Qwen2, evaluate, half, load_model, response_mask, sav
 from tasks import ENV, EOS, first_true
 
 ES_METRIC = "val/score"
+COLLAPSE_VALS = 3  # --collapse: this many validations in a row below the threshold end the run
 
 
 def grpo_advantage(scores, n):
@@ -124,6 +128,9 @@ class Trainer:
         self.model = Qwen2(self.hf)
         self.params = {k: v.requires_grad_() for k, v in weights.items()}
         self.lr = a.lr or self.r["lr"]
+        if a.val_rollouts:
+            assert a.val_rollouts % (a.batch * self.n) == 0, (a.val_rollouts, a.batch, self.n)
+            self.r["test_freq"] = a.val_rollouts // (a.batch * self.n)
         self.opt = torch.optim.AdamW(self.params.values(), lr=self.lr, betas=(0.9, 0.999), weight_decay=0.01)
         self.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
         self.decoder = Decoder(self.model, **{**self.data.cfg["decode"], **({"mem_gb": a.decode_mem_gb} if a.decode_mem_gb else {})})
@@ -278,12 +285,22 @@ class Trainer:
             "training/global_step": self.step, "perf/max_memory_allocated_gb": torch.cuda.max_memory_allocated() / 2 ** 30})
         return metrics
 
+    def stop_reason(self):
+        """Why the run ends at its last validation, if it does: early_stop (rl.patience, or --patience, validations in a
+        row without a new best) or collapse (--collapse F: COLLAPSE_VALS in a row below F x the first validation)."""
+        if self.best["since_best"] >= self.r["patience"]:
+            return "early_stop"
+        if self.a.collapse and self.best.get("low", 0) >= COLLAPSE_VALS:
+            return "collapse"
+
     def checkpoint(self, val_metrics):
-        """Track the best validation (strictly greater = new best, saved to best_hf), save the training state; returns
-        True when rl.patience (or --patience) validations in a row brought no new best (with rl.tie_resets_patience, a
-        validation tying the best also resets the count; best_hf stays the first one to reach it)."""
+        """Track the best validation (strictly greater = new best, saved to best_hf; with rl.tie_resets_patience, a
+        validation tying the best also resets the patience count; best_hf stays the first one to reach it), save the
+        training state; returns stop_reason()."""
         value, b = val_metrics[ES_METRIC], self.best  # every rank keeps the same record
         b["history"].append([self.step, value])
+        b.setdefault("tflops", []).append([self.step, self.flops["total"]])
+        b["low"] = b.get("low", 0) + 1 if self.a.collapse and value < self.a.collapse * b["history"][0][1] else 0
         improved = b["best_value"] is None or value > b["best_value"]
         if improved:
             b.update(best_value=value, best_step=self.step, since_best=0)
@@ -302,7 +319,7 @@ class Trainer:
                 "params": {k: p.detach() for k, p in self.params.items()}, "opt": self.opt.state_dict(),
                 "scaler": self.scaler.state_dict(), "rng": rng, "step": self.step, "flops": self.flops, "best": b,
                 "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n}, tmp))
-        return b["since_best"] >= self.r["patience"]
+        return self.stop_reason()
 
     def run(self):
         r = self.r
@@ -312,7 +329,7 @@ class Trainer:
             metrics["timing_s/testing"] = time.perf_counter() - t
             self.checkpoint(metrics)
             wandb.log(metrics, step=self.step)
-        stop = self.best["since_best"] >= r["patience"]
+        stop = self.stop_reason()
         while self.step < self.a.steps and not stop:
             self.step += 1
             t = time.perf_counter()
@@ -330,7 +347,7 @@ class Trainer:
             wandb.log(metrics, step=self.step)
         if self.rank == 0:
             write_json(os.path.join(self.a.out, "COMPLETE.json"), {
-                "reason": "early_stop" if stop else "max_steps", "last_step": self.step, "best_step": self.best["best_step"],
+                "reason": stop or "max_steps", "last_step": self.step, "best_step": self.best["best_step"],
                 "best_value": self.best["best_value"], "metric": ES_METRIC, "flops_total_tflops": self.flops["total"]})
         wandb.finish()
 
@@ -349,6 +366,10 @@ def parser():
     ap.add_argument("--patience", type=int, help="instead of rl.patience: stop after this many validations without a new best")
     ap.add_argument("--n", type=int, help="instead of rl.n: samples per prompt (the GRPO group)")
     ap.add_argument("--micro", type=int, help="instead of rl.micro[...]: samples per update micro-batch")
+    ap.add_argument("--val-rollouts", type=int, help="instead of rl.test_freq: validate every this many sampled rollouts "
+                    "(a multiple of batch x n)")
+    ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "
+                    "of the first validation's score")
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")
     ap.add_argument("--wandb-project", required=True)
     ap.add_argument("--wandb-id", required=True)

@@ -1,0 +1,275 @@
+<title>Chess RL Batch × LR Scaling</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* layout: one column; the budget heatmap (batch x lr at equal compute) first, then curves against rollouts, then the run table */
+:root {
+  --bg: #f5f4ef; --surface: #fcfcfb; --fg: #0b0b0b; --fg2: #52514e; --fg3: #77766f; --rule: #e2e0d8; --grid: #ebe9e2;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --chip: #ecebe4; --good: #1baf7a;
+  --heat-lo: #dbe9fb; --heat-hi: #5598e7; --warn: #d03b3b;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --chip: #262523; --good: #199e70;
+  --heat-lo: #14294a; --heat-hi: #256abf; --warn: #e66767; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --chip: #262523; --good: #199e70;
+  --heat-lo: #14294a; --heat-hi: #256abf; --warn: #e66767; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.55 "IBM Plex Sans", system-ui, sans-serif;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 56px; }
+main { max-width: 1180px; margin: 0 auto; display: grid; gap: 28px; }
+h1, h2 { font-family: "Space Grotesk", system-ui, sans-serif; text-wrap: balance; margin: 0; letter-spacing: -.01em; }
+h1 { font-size: 1.9rem; line-height: 1.15; } h2 { font-size: 1.2rem; }
+header { display: grid; gap: 10px; } p { margin: 0; max-width: 76ch; color: var(--fg2); }
+.eyebrow { font: 500 .74rem/1 "IBM Plex Mono", monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--fg3); }
+.status { font-size: .9rem; color: var(--fg2); } .status b { color: var(--fg); font-weight: 600; }
+section { display: grid; gap: 12px; min-width: 0; } .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .86rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th { font-weight: 500; color: var(--fg3); font-size: .72rem; letter-spacing: .05em; text-transform: uppercase; }
+tr:last-child td { border-bottom: 0; } td.l, th.l { text-align: left; }
+.dim { color: var(--fg3); } .up { color: var(--good); font-weight: 600; } .sub { color: var(--fg3); font-size: .78rem; }
+.bad { color: var(--warn); }
+.sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .86rem; color: var(--fg2); }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; background: var(--surface); flex-wrap: wrap; }
+.seg button { font: inherit; font-size: .84rem; border: 0; padding: 5px 12px; background: transparent; color: var(--fg2); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--chip); color: var(--fg); font-weight: 500; }
+.seg button:disabled { color: var(--fg3); opacity: .5; cursor: default; }
+.seg button:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
+/* heatmap: a table whose cells carry the sequential fill; 2px surface gaps between cells */
+.heat { border-collapse: separate; border-spacing: 2px; padding: 8px; }
+.heat th, .heat td { border-bottom: 0; }
+.heat td.c { text-align: center; min-width: 84px; padding: 12px 8px; border-radius: 4px; font-size: .98rem; font-weight: 500; color: var(--fg); position: relative; }
+.heat td.c .sub { display: block; font-weight: 400; color: var(--fg2); }
+.heat td.none { background: transparent; color: var(--fg3); font-weight: 400; }
+.heat td.best { outline: 2px solid var(--fg); outline-offset: -2px; font-weight: 600; }
+.heat td.near { outline: 2px dashed var(--fg3); outline-offset: -2px; }
+.heat th.r { text-align: right; text-transform: none; letter-spacing: 0; font-size: .86rem; color: var(--fg2); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .82rem; color: var(--fg3); align-items: center; }
+.key i { display: inline-block; width: 22px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+.ramp { display: inline-block; width: 90px; height: 10px; border-radius: 3px; vertical-align: -1px; margin: 0 6px;
+  background: linear-gradient(90deg, var(--heat-lo), var(--heat-hi)); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+figure { margin: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 10px 6px; position: relative; min-width: 0; }
+figcaption { display: flex; justify-content: space-between; gap: 8px; padding: 0 4px 4px; font-size: .9rem; }
+figcaption b { font-family: "Space Grotesk", system-ui, sans-serif; font-weight: 600; } figcaption span { color: var(--fg3); font-size: .78rem; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ax { fill: var(--fg3); font: 10px "IBM Plex Sans", system-ui, sans-serif; } .gl { stroke: var(--grid); }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.rule { stroke: var(--fg3); stroke-width: 1; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 6px 9px; font-size: .78rem; line-height: 1.45; box-shadow: 0 4px 14px rgb(0 0 0 / .12); white-space: nowrap; z-index: 2; }
+.tip .t { color: var(--fg3); margin-bottom: 2px; }
+.empty { fill: var(--fg3); font: 12px "IBM Plex Sans", system-ui, sans-serif; }
+.findings { margin: 4px 0 0; padding-left: 1.2em; max-width: 82ch; color: var(--fg2); display: grid; gap: 4px; font-size: .92rem; }
+footer { font-size: .82rem; color: var(--fg3); } code { font: .8rem "IBM Plex Mono", monospace; color: var(--fg2); }
+</style>
+<script type="application/json" id="data">__DATA__</script>
+<main>
+  <header>
+    <div class="eyebrow">pre2post-chess · 20M model · rating band B1 · synth fastrl</div>
+    <h1>RL batch size × learning rate at equal compute</h1>
+    <p>A first, sparse grid for scaling laws of RL hyperparameters, after DeepSeek LLM (arXiv 2401.02954, section 3.1).
+      The 20M model pretrained on 1B tokens and fine-tuned on our 410M search traces is trained with GRPO + PPO clip × TIS (cap 2):
+      group size 16, four updates per step, 20 warmup steps, then a constant learning rate, on the whole B1 pool (about 24,800 puzzles).
+      Every run validates on the same 300 held-out B1 puzzles × 16 samples every 32,768 rollouts, so each batch size and learning
+      rate has a score at the same compute budgets. Because the rate is constant, a run's score at a smaller budget is exactly what
+      a run planned for that budget would get. Runs train to 1M rollouts (2M for the largest batch); a run stops early only after
+      three validations in a row below half its starting score.</p>
+    <div class="status" id="status"></div>
+    <ul class="findings" id="findings" hidden></ul>
+  </header>
+
+  <section>
+    <div class="head"><h2>Validation pass@1 at a compute budget</h2>
+      <div class="seg" id="budget" role="group" aria-label="Rollout budget"></div></div>
+    <div class="scroll"><table class="heat" id="heat"></table></div>
+    <div class="key" id="key"></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Best setting at each budget</h2><span class="sub">near-optimal: within 1.5 points of the best cell; validation noise is about 0.7 points</span></div>
+    <div class="scroll"><table id="opt"></table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Curves against rollouts</h2>
+      <div class="seg" id="metric" role="group" aria-label="Metric"></div></div>
+    <div class="legend" id="legend"></div>
+    <div class="charts" id="charts"></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Runs</h2><span class="sub">best validation pass@1 % at its rollout count · latest · state</span></div>
+    <div class="scroll"><table id="table"></table></div>
+  </section>
+  <footer id="foot"></footer>
+</main>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)"];
+const METRICS = [["val", "Val pass@1 %"], ["score", "Train score %"], ["mixed", "Groups mixed %"], ["all_zero", "Groups all 0 %"],
+  ["all_one", "Groups all 1 %"], ["length", "Response tokens"], ["entropy", "Entropy"]];
+const NEAR = 1.5;
+let metric = "val";
+const fmt = (v, d = 1) => v == null ? "–" : v.toFixed(d);
+const roll = r => r >= 1e6 ? (r / 1e6).toFixed(r % 1048576 ? 2 : 2).replace(/0$/, "") + "M" : Math.round(r / 1e3) + "k";
+const flops = t => t == null ? "–" : (t * 1e12).toExponential(1).replace("e+", "e");
+const el = (t, a = {}, h = "") => { const e = document.createElement(t); Object.assign(e, a); if (h) e.innerHTML = h; return e; };
+const runs = D.batches.flatMap(b => b.runs.filter(Boolean));
+const at = (r, budget) => r.val.find(v => v[0] === budget);
+
+// status
+const count = s => runs.filter(r => r.status === s).length;
+document.getElementById("status").innerHTML = `<b>${count("done")} of ${runs.length} done, ${count("running")} running` +
+  (count("collapsed") ? `, ${count("collapsed")} collapsed` : "") + (count("queued") + count("starting") ? `, ${count("queued") + count("starting")} waiting` : "") +
+  `</b> · updated ${D.updated}${D.note ? " · " + D.note : ""}`;
+if (D.findings.length) { const f = document.getElementById("findings"); f.hidden = false; D.findings.forEach(x => f.append(el("li", {}, x))); }
+document.getElementById("foot").innerHTML = `Runs <code>runs/chess_rlb_b1full/rls/20m_1B_noinj_b&lt;P&gt;x4_n16_lr&lt;lr&gt;</code> · W&amp;B synth-chess-rls · plans <code>synth/rl_scale_plan.py</code> · ` +
+  `compute is training FLOPs (sampling + updates, validation left out), counted per rollout at its full length`;
+
+// budgets: powers of two times the validation interval, up to the largest run budget
+const BUDGETS = []; for (let b = D.val_rollouts; b <= Math.max(...D.batches.map(x => x.budget)); b *= 2) BUDGETS.push(b);
+const reached = b => runs.filter(r => at(r, b)).length;
+let budget = [...BUDGETS].reverse().find(b => D.batches.every(x => x.runs.some(r => r && at(r, b)))) || BUDGETS[0];
+
+function cellsAt(b) {  // every (batch, lr) with a score at this budget
+  return D.batches.flatMap(x => x.runs.map((r, i) => r && at(r, b) ? { x, r, i, v: at(r, b) } : null).filter(Boolean));
+}
+function heat() {
+  const cells = cellsAt(budget), vals = cells.map(c => c.v[1]);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const t = document.getElementById("heat");
+  t.innerHTML = `<thead><tr><th class="l">Rollouts per update<br><span class="sub">prompts × 16</span></th>${D.lrs.map(l => `<th style="text-align:center">lr ${l}</th>`).join("")}</tr></thead>`;
+  const tb = el("tbody");
+  for (const x of [...D.batches].reverse()) {
+    const tr = el("tr");
+    tr.append(el("th", { className: "r l" }, `${x.rollouts.toLocaleString()} <span class="sub">${x.prompts} × 16</span>`));
+    x.runs.forEach((r, i) => {
+      const td = el("td", { className: "c" });
+      const v = r && at(r, budget);
+      if (!r) { td.className = "c none"; td.textContent = ""; td.title = "not in the grid"; }
+      else if (!v) {
+        td.className = "c none";
+        const last = r.val[r.val.length - 1];
+        td.innerHTML = r.status === "collapsed" ? `<span class="bad">collapsed</span><span class="sub">at ${roll(last[0])}: ${fmt(last[1])}</span>` :
+          r.val.length ? `–<span class="sub">at ${roll(last[0])}: ${fmt(last[1])}</span>` : `–<span class="sub">${r.status}</span>`;
+      } else {
+        const f = hi > lo ? (v[1] - lo) / (hi - lo) : 1;
+        td.style.background = `color-mix(in oklab, var(--heat-hi) ${(100 * f).toFixed(0)}%, var(--heat-lo))`;
+        td.textContent = fmt(v[1]);
+        if (v[1] === hi) td.classList.add("best"); else if (hi - v[1] <= NEAR) td.classList.add("near");
+        td.title = `${x.rollouts} rollouts per update, lr ${r.lr}: ${fmt(v[1])}% at ${v[0].toLocaleString()} rollouts (${flops(v[2])} FLOPs, step ${v[0] / x.per_step})`;
+      }
+      tr.append(td);
+    });
+    tb.append(tr);
+  }
+  t.append(tb);
+  const fl = cells.map(c => c.v[2]).sort((a, b) => a - b), med = fl[Math.floor(fl.length / 2)];
+  document.getElementById("key").innerHTML = cells.length ?
+    `<span>${fmt(lo)}<span class="ramp"></span>${fmt(hi)} pass@1 % at ${budget.toLocaleString()} rollouts (about ${flops(med)} training FLOPs); step 0 is ${fmt(runs.find(r => r.val.length)?.val[0][1])}</span>` +
+    `<span><i style="outline:2px solid var(--fg);outline-offset:-2px"></i>best</span><span><i style="outline:2px dashed var(--fg3);outline-offset:-2px"></i>within ${NEAR} points of the best</span>` +
+    `<span>${cells.length} of ${runs.length} runs have reached this budget</span>` : `<span>No run has reached ${budget.toLocaleString()} rollouts yet.</span>`;
+}
+const bseg = document.getElementById("budget");
+BUDGETS.forEach(b => {
+  const btn = el("button", { type: "button", textContent: roll(b), id: "budget-" + b, disabled: !reached(b) });
+  btn.setAttribute("aria-pressed", b === budget);
+  btn.onclick = () => { budget = b; [...bseg.children].forEach(c => c.setAttribute("aria-pressed", c === btn)); heat(); };
+  bseg.append(btn);
+});
+heat();
+
+// best setting per budget
+const ot = document.getElementById("opt");
+ot.innerHTML = `<thead><tr><th class="l">Rollouts</th><th>Training FLOPs</th><th>Runs there</th><th>Best rollouts / update</th><th>Best lr</th><th>Pass@1 %</th><th class="l">Also within ${NEAR} points (rollouts / update, lr)</th></tr></thead>`;
+const ob = el("tbody");
+BUDGETS.forEach(b => {
+  const cells = cellsAt(b); if (!cells.length) return;
+  const best = cells.reduce((a, c) => c.v[1] > a.v[1] ? c : a);
+  const near = cells.filter(c => c !== best && best.v[1] - c.v[1] <= NEAR).sort((a, c) => c.v[1] - a.v[1]);
+  const fl = cells.map(c => c.v[2]).sort((a, c) => a - c);
+  ob.append(el("tr", {}, `<td class="l">${b.toLocaleString()}</td><td>${flops(fl[Math.floor(fl.length / 2)])}</td><td>${cells.length} / ${runs.length}</td>` +
+    `<td>${best.x.rollouts.toLocaleString()}</td><td>${best.r.lr}</td><td class="up">${fmt(best.v[1])}</td>` +
+    `<td class="l sub">${near.map(c => `${c.x.rollouts.toLocaleString()}, ${c.r.lr} (${fmt(c.v[1])})`).join(" · ") || "none"}</td>`));
+});
+ot.append(ob);
+
+// curves
+const seg = document.getElementById("metric");
+METRICS.forEach(([k, label]) => {
+  const b = el("button", { type: "button", textContent: label, id: "metric-" + k });
+  b.setAttribute("aria-pressed", k === metric);
+  b.onclick = () => { metric = k; [...seg.children].forEach(c => c.setAttribute("aria-pressed", c === b)); draw(); };
+  seg.append(b);
+});
+document.getElementById("legend").innerHTML = D.lrs.map((l, i) => `<span><span class="sw" style="background:${COLORS[i]}"></span>lr ${l}</span>`).join("");
+function series(r) { return !r ? [] : metric === "val" ? r.val : (r.train[metric] || []); }
+function smooth(pts) {  // training curves are noisy per step: a trailing mean over a tenth of the points
+  if (metric === "val" || pts.length < 12) return pts;
+  const w = Math.max(5, Math.round(pts.length / 25));
+  return pts.map((p, i) => { const s = pts.slice(Math.max(0, i - w + 1), i + 1); return [p[0], s.reduce((a, q) => a + q[1], 0) / s.length]; });
+}
+function chart(x) {
+  const W = 320, H = 200, L = 38, R = 12, T = 8, B = 24;
+  const lines = x.runs.map(r => smooth(series(r)));
+  const pts = lines.flat();
+  const fig = el("figure");
+  fig.append(el("figcaption", {}, `<b>${x.rollouts.toLocaleString()} rollouts per update</b><span>${x.prompts} prompts × 16 · ${x.budget / x.per_step} steps</span>`));
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${METRICS.find(m => m[0] === metric)[1]} against rollouts, ${x.rollouts} rollouts per update, one line per learning rate`);
+  fig.append(svg);
+  if (!pts.length) { svg.innerHTML = `<text class="empty" x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text>`; return fig; }
+  const xmax = x.budget;
+  let ymin = Math.min(...pts.map(q => q[1])), ymax = Math.max(...pts.map(q => q[1]));
+  const pad = (ymax - ymin) * 0.08 || Math.abs(ymax) * 0.1 || 1; ymin -= pad; ymax += pad;
+  if (metric !== "entropy" && ymin < 0) ymin = 0;
+  const X = v => L + (v / xmax) * (W - L - R), Y = y => T + (1 - (y - ymin) / (ymax - ymin)) * (H - T - B);
+  let s = "";
+  for (let i = 0; i <= 4; i++) { const y = ymin + (ymax - ymin) * i / 4; s += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text class="ax" x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${metric === "entropy" ? y.toFixed(2) : y.toFixed(y > 100 ? 0 : 1)}</text>`; }
+  for (let i = 0; i <= 4; i++) { const v = xmax * i / 4; s += `<text class="ax" x="${X(v)}" y="${H - 6}" text-anchor="middle">${i ? roll(v) : "0"}</text>`; }
+  const path = ln => ln.map((q, j) => (j ? "L" : "M") + X(q[0]).toFixed(1) + "," + Y(q[1]).toFixed(1)).join("");
+  lines.forEach((ln, i) => { if (ln.length) s += `<path class="line" stroke="${COLORS[i]}" d="${path(ln)}"/>`; });
+  s += `<line class="rule" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
+  svg.innerHTML = s;
+  const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
+  const cross = svg.querySelector(".rule");
+  svg.addEventListener("pointermove", e => {
+    const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W;
+    const v = Math.max(0, Math.min(xmax, (px - L) / (W - L - R) * xmax));
+    const near = lines.map(ln => ln.length ? ln.reduce((a, q) => Math.abs(q[0] - v) < Math.abs(a[0] - v) ? q : a) : null);
+    const ref = near.filter(Boolean).reduce((a, q) => !a || Math.abs(q[0] - v) < Math.abs(a[0] - v) ? q : a, null); if (!ref) return;
+    cross.setAttribute("x1", X(ref[0])); cross.setAttribute("x2", X(ref[0])); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<div class="t">${ref[0].toLocaleString()} rollouts · step ${Math.round(ref[0] / x.per_step)}</div>` +
+      near.map((q, i) => q ? `<div><span class="sw" style="background:${COLORS[i]}"></span>lr ${D.lrs[i]}: ${metric === "entropy" ? q[1].toFixed(3) : q[1].toFixed(1)}${Math.abs(q[0] - ref[0]) > x.per_step * 2 ? ` <span class="sub">at ${roll(q[0])}</span>` : ""}</div>` : "").join("");
+    tip.hidden = false;
+    const fx = (X(ref[0]) / W) * b.width; tip.style.left = (fx > b.width / 2 ? fx - tip.offsetWidth - 4 : fx + 14) + "px"; tip.style.top = "36px";
+  });
+  svg.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); });
+  return fig;
+}
+function draw() { const c = document.getElementById("charts"); c.innerHTML = ""; D.batches.forEach(x => c.append(chart(x))); }
+draw();
+
+// runs table
+const t = document.getElementById("table");
+t.innerHTML = `<thead><tr><th class="l">Rollouts / update</th><th>Steps</th><th>SFT (step 0)</th>${D.lrs.map(l => `<th>lr ${l}</th>`).join("")}<th>s / step</th></tr></thead>`;
+const tb = el("tbody");
+for (const x of D.batches) {
+  const live = x.runs.filter(Boolean), v0 = live.map(r => r.val[0]?.[1]).find(v => v != null);
+  const top = Math.max(...live.map(r => r.best?.[1] ?? -1));
+  tb.append(el("tr", {}, `<td class="l">${x.rollouts.toLocaleString()} <span class="sub">${x.prompts} × 16</span></td><td>${x.budget / x.per_step}</td><td>${fmt(v0)}</td>` + x.runs.map(r => {
+    if (!r) return `<td class="dim">not run</td>`;
+    if (!r.best) return `<td class="dim">${r.status}</td>`;
+    const last = r.val[r.val.length - 1];
+    const st = r.status === "collapsed" ? ` <span class="bad">collapsed</span>` : r.status === "done" ? ` <span class="sub">done</span>` : "";
+    return `<td><span class="${r.best[1] === top && r.best[0] > 0 ? "up" : ""}">${fmt(r.best[1])}</span> <span class="sub">@${roll(r.best[0])}</span> · ${fmt(last[1])} <span class="sub">@${roll(last[0])}</span>${st}</td>`;
+  }).join("") + `<td>${fmt(live.map(r => r.step_s).find(v => v != null), 0)}</td>`));
+}
+t.append(tb);
+</script>

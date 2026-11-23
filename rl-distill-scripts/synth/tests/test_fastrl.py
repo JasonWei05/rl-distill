@@ -26,7 +26,8 @@ def base(sudoku_data, tmp_path_factory):
 
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
-                              lr=None, patience=None, n=None, micro=None, decode_mem_gb=None, wandb_project="x", wandb_id="t")
+                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, collapse=None, decode_mem_gb=None,
+                              wandb_project="x", wandb_id="t")
 
 
 def test_train_and_resume(base, sudoku_data, tmp_path):
@@ -152,6 +153,24 @@ def test_early_stop(base, sudoku_data, tmp_path):
     best = json.load(open(tmp_path / "best.json"))
     assert best["history"] == [[0, 0.5], [2, 0.5], [4, 0.6], [6, 0.6], [8, 0.6]] and best["best_step"] == 4
     assert json.load(open(tmp_path / "COMPLETE.json"))["reason"] == "early_stop"
+
+
+def test_val_rollouts_and_collapse(base, sudoku_data, tmp_path):
+    """--val-rollouts 192 at 4 prompts x 16 samples per step validates every 3 steps and records the cumulative TFLOPs
+    of each validation; with --collapse 0.5 the run stops at the third validation in a row below half the first one's
+    score (0.25: steps 9, 12, 15; the 0.2 at step 3 is followed by a 0.3, which resets the count)."""
+    tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 30)), "val_rollouts": 192, "collapse": 0.5}))
+    scores = iter([0.5, 0.2, 0.3, 0.2, 0.1, 0.2])
+    tr.validate = lambda: {"val/score": next(scores)}
+    tr.run()
+    best = json.load(open(tmp_path / "best.json"))
+    assert [h[0] for h in best["history"]] == [t[0] for t in best["tflops"]] == [0, 3, 6, 9, 12, 15]
+    flops = [t[1] for t in best["tflops"]]
+    assert flops[0] == 0 and all(a < b for a, b in zip(flops, flops[1:]))
+    done = json.load(open(tmp_path / "COMPLETE.json"))
+    assert done["reason"] == "collapse" and done["last_step"] == 15 and done["flops_total_tflops"] == flops[-1]
+    with pytest.raises(AssertionError):  # not a whole number of steps
+        fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path / "x", 3)), "val_rollouts": 100}))
 
 
 def test_rejects_other_dataset(base, maze_data, tmp_path):
