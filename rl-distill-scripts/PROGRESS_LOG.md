@@ -12,7 +12,56 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-23 — chess RL: batch size x learning rate at equal compute, 20M 1B, preliminary grid (running)
+## 2026-11-23 — chess RL: batch size x learning rate, 20M 1B, the full grid (running, launched 16:36Z)
+
+- **Goal (user):** fill in the preliminary grid below: more batch sizes and learning rates, budgets to 2M rollouts and
+  down to 8k, for fitting the optimal batch size and learning rate against compute.
+- **Grid (user's choices):** 8 batch sizes, 32 .. 4,096 rollouts per update (2 .. 256 prompts x 16), by 5 rates a factor
+  sqrt 2 apart: 4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4. Only these rates for now; a rate or batch size is added only where
+  the optimum lands on the grid's edge (already visible: the top rate at batch 4,096; batch 16 if batch 32 wins the small
+  budgets). GRPO kept (a group-size-1 batch-baseline variant was discussed and dropped). One seed, 20 warmup steps.
+- **Budgets:** 2^21 rollouts; 2^20 for batch 64 and 128, 2^19 for batch 32 (small batches leave the frontier early).
+  Validation every 32,768 rollouts as before, and at 8,192 and 16,384 for batches up to 512 (`fastrl.py --val-at`, new).
+- **Runs (40 jobs):** 28 new; the 6 preliminary runs at batch 256 and 1,024 with a grid rate continue to 2^21 in their
+  run dirs (constant lr: the same as a run planned for 2M; their COMPLETE.json removed on S3 first); the 6 preliminary
+  batch-64 and -256 runs with a grid rate run their first 32,768 rollouts again as `<run>_early` for the 8k / 16k
+  validations (the page merges them).
+- **Compute:** 4 pods x 4 GPUs, borrowing false, code `8a5b722d` (`e6bd4f21` for big), plans `synth/rl_scale_plan.py`:
+  chess-rls2-small (batch 32 four per GPU, batch 128 two per GPU, batch-64 early runs), chess-rls2-mid (batch 256 two per
+  GPU, its early runs, then the two new batch-64 runs and two batch-512 runs), chess-rls2-b1024 (batch 1,024, three
+  batch-512 runs), chess-rls2-big (batch 4,096 on 4 GPUs a run, then batch 2,048 on 2 GPUs a run: 4,096 rollouts per
+  step on each GPU). Expected about 13 h.
+- **Multi-GPU memory:** the first 4-GPU run filled its GPUs (79 GB) at a 60 GB sampler KV budget and failed at its first
+  backward (CUBLAS_STATUS_ALLOC_FAILED; the retries then found the devices busy under MPS). Job cancelled, KV budget 44 GB
+  for the multi-GPU runs, pod relaunched 16:40Z: 60-64 GB per GPU, about 50 s per 16,384-rollout step (the one-GPU runs:
+  about 260 s).
+- **Throughput notes** (from the preliminary runs' timings): sampling is 60-80% of a step, the update 12-24%, the reward
+  2-4%; a validation about 40 s. Sampling time fits 2.9 s per call + 5.4 ms per rollout; about 100 rollouts per second
+  per H100 is the ceiling (batch 1,024 alone 98; batch 64 alone 48, four per GPU 99; batch 4,096 on one GPU 63, its
+  caches spill to host memory).
+- **Page:** `synth/rls_report.py` (+ `.html`): eight batch rows, grid rates in color and the first grid's 1e-5 / 2e-5 in
+  gray, every run against training FLOPs with the frontier (best score at or below each compute) and its stretches.
+
+## 2026-11-23 — chess RL: batch size x learning rate at equal compute, 20M 1B, preliminary grid (done ~17:00Z)
+
+- **Result** (validation pass@1 %, 300 B1 puzzles x 16; 28.1 before RL; one seed; validation noise about 0.7 points from
+  the jitter of each run's curve):
+
+  | rollouts per update | budget | lr 1e-5 | 2e-5 | 4e-5 | 8e-5 | 1.6e-4 |
+  |---|---|---|---|---|---|---|
+  | 64 | 1M | 52.3 | 57.0 | 56.8 | 51.3 | 28.7 |
+  | 256 | 1M | 48.5 | 54.4 | 59.4 | 59.1 | 51.4 |
+  | 1,024 | 1M | - | 47.0 | 54.1 | 59.5 | 58.1 |
+  | 4,096 | 1M | - | 40.3 | 45.2 | 49.9 | 55.3 |
+  | 4,096 | 2M | - | 45.5 | 52.2 (at 2.06M) | 57.9 | 61.5 |
+
+  The best batch grows with the budget (64 up to about 260k rollouts, 256 - 1,024 at 1M); the best rate falls with the
+  budget at a fixed batch and about doubles per 4x batch (2e-5 - 4e-5 at 64, 8e-5 at 1,024, 1.6e-4 or more at 4,096,
+  not bracketed). Too high a rate degrades without tripping the collapse stop (64 x 1.6e-4: 40.7 at 98k, 28.7 at 1M,
+  responses shrinking). Mixed groups fall from 87% to 53-61% in the best runs (all-correct groups up to 31%), so the
+  rollouts that carry a gradient are 43-87% of the nominal batch, differing across cells.
+
+### The preliminary grid's setup
 
 - **Goal (user):** scaling laws for RL hyperparameters after DeepSeek LLM (arXiv 2401.02954, section 3.1: optimal batch
   size and learning rate as power laws of the compute budget). Sweep batch size and lr with everything else fixed, train
