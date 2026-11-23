@@ -12,6 +12,21 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-23 — chess models on the Hugging Face Hub (done)
+
+- **What (user):** the final models in one collection on HF account JWei05, **private**:
+  https://huggingface.co/collections/JWei05/chess-pretraining-from-scratch-and-sft-20m-410m-6b049e0119251bf659661ba8
+  - 13 pretrained: `chess-<size>-{1b,5b}-pretrain` for 20m ... 410m at each size's picked lr, plus
+    `chess-410m-10b-pretrain` (the cot410 trace proposal model);
+  - 12 SFT: `chess-<size>-{1b,5b}-sft`, the cot410 noinj SFT at its final step (1875).
+- **Model cards:** architecture, B1-B5 scores (SFT: with CoT, n 16, pass@1 / pass@16 per band; pretrained: no-CoT
+  greedy / pass@1 / pass@16 from pretrain_eval.py, run on 11-23 for the four 20m / 32m models, stored with the others
+  under runs/chess_big_bos/nocot_eval/), pretraining config, the size's 1B lr sweep, SFT config and trace recipe, usage
+  (`pip install transformers chess`, `trust_remote_code=True` for the released LAN tokenizer).
+- **Script:** `synth/hf_upload.py` (`stage` exports and writes the cards under /tmp/synth/hf_upload; `upload` creates the
+  repos and the collection; `--public` for public). Token: the repo `.env` HF_TOKEN (fine-grained, JWei05, repo.write +
+  collection.write). Checked: two staged repos load with plain transformers and predict sensible next moves.
+
 ## 2026-11-23 — chess RL: batch size x learning rate, 20M 1B, the full grid (running, launched 16:36Z)
 
 - **Goal (user):** fill in the preliminary grid below: more batch sizes and learning rates, budgets to 2M rollouts and
