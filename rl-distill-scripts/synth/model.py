@@ -34,6 +34,7 @@ ARCH = {  # hidden layers heads kv_heads ffn [head size]
     "S": (256, 4, 4, 2, 1024),     # 3.9M
     "L": (384, 6, 6, 3, 1536),     # 13.3M
     "20m": (512, 6, 4, 4, 1536, 128),      # 20.5M   Qwen3 with 128-wide heads: the pre2post-chess sizes (their released
+    "32m": (512, 8, 8, 4, 1536, 128),      # 31.5M
     "50m": (512, 12, 8, 4, 1536, 128),     # 47.2M   configs; parameters over their 81 words)
     "100m": (768, 12, 12, 4, 2304, 128),   # 101.5M
     "200m": (768, 24, 12, 4, 2304, 128),   # 203.0M

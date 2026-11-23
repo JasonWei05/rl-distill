@@ -14,5 +14,5 @@ pretrain: {context: 1024, batch: 256, step_tokens: 256000, warmup: 0.05, min_lr:
            val_every: 10, saves: 10, log_every: 10}
 # per size: a run's share of a GPU and its rows per forward (bench_pretrain.py: a run alone keeps an H100 busy, and runs
 # sharing one lose throughput, so each gets a whole GPU; the chunk is the largest that still buys over 5% more tokens/s)
-pack: {pretrain: {20m: {share: 1.0, chunk: 64}, 50m: {share: 1.0, chunk: 64}, 100m: {share: 1.0, chunk: 32},
+pack: {pretrain: {20m: {share: 1.0, chunk: 64}, 32m: {share: 1.0, chunk: 64}, 50m: {share: 1.0, chunk: 64}, 100m: {share: 1.0, chunk: 32},
                   200m: {share: 1.0, chunk: 32}, 410m: {share: 1.0, chunk: 16}}}
