@@ -237,6 +237,8 @@ class Trainer:
         stats, norms = [], []
         for j in range(k):
             st = torch.zeros(len(STATS), device=tok.device)
+            if not micro[j]:  # no trained row here: the loss scale is set on first use, which unscale_ needs
+                self.scaler.scale(torch.zeros((), device=tok.device))
             for s in micro[j]:
                 logp = logprobs(self.weights16(), s)
                 r = logp.shape[1]
