@@ -31,12 +31,21 @@ bench.py on an H100, s per step alone at 4 / 16 / 64 prompts per update: 5.3 / 1
 (22 GB each at an 12 GB KV budget). The preliminary grid: about 48 / 49 / 98 / 63 rollouts per second per run at
 4 / 16 (two per GPU) / 64 / 256 prompts on one GPU.
 
-    python rl_scale_plan.py /tmp/synth/plans   # -> rls2-<pod>.json
+The 100m (WIDE: chess/bases/cot410noinj_100m_1B@1875, the same data and recipe), a wide first grid as the 20m's
+preliminary one: 4 batch sizes 4x apart x 4 rates 2x apart, 2^20 rollouts (2^21 at 256 prompts), validations at 8,192
+and 16,384 too up to 16 prompts. fastrl from 80ba29b7: zero-advantage groups stay out of the update and of the TFLOPs.
+Its KV cache is twice the 20m's per token and its activations about three times: a 30 GB KV budget, 24-row
+micro-batches; 4 prompts two runs per GPU, 16 prompts a GPU each, 64 and 256 prompts on 2 GPUs a run. Eleven borrowed
+2-GPU pods (w...); w64 first runs the fastrl tests of the update.
+
+    python rl_scale_plan.py /tmp/synth/plans   # -> rls2-<pod>.json, rls100m-<pod>.json
 """
 import json
 import sys
 
 BASE, DATA = "chess/bases/cot410noinj_20m_1B@1875", "chess_rlb_b1full"
+WIDE_BASE, WIDE_LRS, WIDE_MICRO = "chess/bases/cot410noinj_100m_1B@1875", (2e-5, 4e-5, 8e-5, 1.6e-4), 24
+WIDE = {4: (2 ** 20, 1, 0.5, 30), 16: (2 ** 20, 1, 1.0, 30), 64: (2 ** 20, 2, 1.0, 30), 256: (2 ** 21, 2, 1.0, 30)}
 MINIBATCHES, N, MICRO, VAL_ROLLOUTS, EARLY = 4, 16, 64, 32768, (8192, 16384)
 LRS = (4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4)
 # prompts per update: (rollout budget, GPUs, share of each, sampler KV budget in GB)
@@ -52,8 +61,8 @@ def cells(prompts):
     return sorted({*LRS, *FIRST.get(prompts, ())})
 
 
-def run_name(prompts, lr):
-    return f"20m_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}"
+def run_name(prompts, lr, size="20m"):
+    return f"{size}_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}"
 
 
 def job(prompts, lr, early=False, share=None, gpus=None):
@@ -103,7 +112,32 @@ def plans():
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
 
+def wide_job(prompts, lr):
+    """A 100m run of the wide grid."""
+    budget, gpus, share, mem = WIDE[prompts]
+    name, per_step = run_name(prompts, lr, "100m"), MINIBATCHES * prompts * N
+    run = f"runs/{DATA}/rls/{name}"
+    return {"run": run, "done": "COMPLETE.json", "inputs": [WIDE_BASE], "share": share, "gpus": gpus, "cmds": [[
+        "fastrl.py", "--base", WIDE_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(WIDE_MICRO), "--lr", f"{lr:g}", "--seed", "0",
+        "--gpus", str(gpus), "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS),
+        *(["--val-at", *map(str, EARLY)] if prompts <= 16 else []), "--patience", "1000000", "--collapse", "0.5",
+        "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", f"rls-{name}"]]}
+
+
+def wide_plans():
+    """pod -> plan for the 100m's wide grid: every pod 2 GPUs, borrowed."""
+    tests = {"run": "runs/test_fastrl/80ba29b7", "done": "DONE", "inputs": [], "share": 1.0, "gpus": 2, "cmds": [[
+        "tests/run.py", "-q", "-o", "faulthandler_timeout=900", "test_fastrl.py"]]}
+    jobs = {"w64": [tests, *(wide_job(4, lr) for lr in WIDE_LRS)],
+            "w256a": [wide_job(16, lr) for lr in WIDE_LRS[:2]], "w256b": [wide_job(16, lr) for lr in WIDE_LRS[2:]],
+            **{f"w{prompts * N}-{lr:g}": [wide_job(prompts, lr)] for prompts in (64, 256) for lr in WIDE_LRS}}
+    return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
+
+
 if __name__ == "__main__":
+    for pod, plan in wide_plans().items():
+        json.dump(plan, open(f"{sys.argv[1]}/rls100m-{pod}.json", "w"), indent=1)
     for pod, plan in plans().items():
         path = f"{sys.argv[1]}/rls2-{pod}.json"
         json.dump(plan, open(path, "w"), indent=1)
