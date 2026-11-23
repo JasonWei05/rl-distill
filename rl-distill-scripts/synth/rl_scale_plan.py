@@ -10,9 +10,10 @@ validates every 32,768 rollouts, so every (batch, lr) has scores at the same bud
 training TFLOPs of each validation.
 Grid: PROMPTS x LRS, plus LOW_LR for the two smallest batches; 2^20 rollouts each, 2^21 for the largest batch (64
 steps would be a third warmup).
-Four 4-GPU pods. A run per GPU, except the 256-rollout runs, two per GPU (bench.py on an H100, s per step alone: 5.3 /
-11.4 / 38.6 at 256 / 1,024 / 4,096 rollouts per step, a validation 39-43 s; two 1,024-rollout runs per GPU 17.7 each
-(1.29x the throughput), four 256-rollout ones 10.3 each (2x, but 13 h a run); four 1,024-rollout ones do not fit).
+Four 4-GPU pods, named by rollouts per update. A run per GPU, except the 16-prompt runs, two per GPU. bench.py on an
+H100, s per step alone at 4 / 16 / 64 prompts per update: 5.3 / 11.4 / 38.6, a validation 39-43 s; two 16-prompt runs
+on a GPU 17.7 each (1.29x the throughput); four 4-prompt runs 10.3 each (2x, but 13 h a run); four 16-prompt runs do
+not fit (22 GB each at an 12 GB KV budget).
 
     python rl_scale_plan.py /tmp/synth/plans   # -> rls-<pod>.json
 """

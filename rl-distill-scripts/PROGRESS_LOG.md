@@ -12,6 +12,44 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-23 — chess RL: batch size x learning rate at equal compute, 20M 1B, preliminary grid (running)
+
+- **Goal (user):** scaling laws for RL hyperparameters after DeepSeek LLM (arXiv 2401.02954, section 3.1: optimal batch
+  size and learning rate as power laws of the compute budget). Sweep batch size and lr with everything else fixed, train
+  every run to one rollout budget and read the smaller budgets off its intermediate validations (exact here: the lr is
+  constant after warmup). This grid is wide and sparse, to find where the good region is before a finer one.
+- **Base:** the 20m pretrained on 1B tokens, SFT'd on the cot410 noinj traces, final step: exported to
+  `chess/bases/cot410noinj_20m_1B@1875` (B1-B5 pass@1 10.7, B1 25.8; step-0 validation here 28.1).
+- **Data:** `chess_rlb_b1full`: every B1 puzzle of the RL pool outside the validation games, 24,800 (`rl_bands.py
+  --n-train 0` -> `/tmp/jw_chess/rl_bands_full`, S3 `chess/rl_bands_full`; then `rl_band_data.py`). Validation: the same
+  300 B1 puzzles as `chess_rlb_b1` (rlval.npy byte-identical), 16 samples each. 1M rollouts is 2.6 passes over the pool.
+- **Recipe:** `fastrl.py`: GRPO, PPO clip x TIS (cap 2), group size 16, 4 updates per step, 20 warmup steps, constant
+  lr, seed 0. New options (`ead3fa1f`): `--val-rollouts 32768` (validation every 32,768 sampled rollouts = every 128 /
+  32 / 8 / 2 steps, the same budgets for every batch size), `--collapse 0.5` (stop after 3 validations in a row below
+  half the first one's score; COMPLETE.json reason `collapse`), best.json `tflops` (cumulative training TFLOPs at every
+  validation). No patience stop (`--patience 1000000`).
+- **Grid (18 runs):**
+
+  | rollouts per update | prompts x group | rollouts per step | steps | budget | lrs |
+  |---|---|---|---|---|---|
+  | 64 | 4 x 16 | 256 | 4,096 | 2^20 | 1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4 |
+  | 256 | 16 x 16 | 1,024 | 1,024 | 2^20 | 1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4 |
+  | 1,024 | 64 x 16 | 4,096 | 256 | 2^20 | 2e-5, 4e-5, 8e-5, 1.6e-4 |
+  | 4,096 | 256 x 16 | 16,384 | 128 | 2^21 | 2e-5, 4e-5, 8e-5, 1.6e-4 |
+
+  The largest batch runs to 2M rollouts: 64 steps would be a third warmup.
+- **FLOPs:** fastrl's counter (verl's: 6 x dense parameters + the attention term 12 x layers x attention width x
+  sequence length, per token; sampling 1/3, update 1, old-policy forward 1/4 of that), as DeepSeek's M except that it
+  keeps the vocabulary term (0.4% for the 20m) and charges the prompt to every rollout (the sampler and the update run it
+  once per group: ~13% over at group 16). Pretraining on the same scale: M(1024) = 1.60e8 FLOPs/token, 1B tokens = 1.6e17.
+- **Benchmark** (pod chess-rls-bench, 2 H100, `bench.py`, done and cancelled; the new fastrl test passed there): s per
+  step alone 5.3 / 11.4 / 38.6 at 4 / 16 / 64 prompts per update, a validation 39-43 s; two 16-prompt runs per GPU 17.7
+  each; four 4-prompt runs per GPU 10.3 each; four 16-prompt runs per GPU run out of memory.
+- **Compute:** 4 pods x 4 GPUs, borrowing false, code `ead3fa1f`, plans `synth/rl_scale_plan.py`: chess-rls-b64 (4
+  runs), chess-rls-b256 (the fifth 64-rollout run + the five 256-rollout runs two per GPU), chess-rls-b1024,
+  chess-rls-b4096; launched 06:20-06:33Z, expected ~6-7 h. Runs `runs/chess_rlb_b1full/rls/20m_1B_noinj_b<P>x4_n16_lr<lr>`,
+  W&B synth-chess-rls. Page: `synth/rls_report.py` (+ `.html`).
+
 ## 2026-11-23 — chess pretraining: the 20M and 32M sizes (done 04:55Z)
 
 - **Goal (user):** add the two smaller sizes of their table (20M: 6 layers x 512; 32M: 8 x 512, new `model.ARCH["32m"]`,
