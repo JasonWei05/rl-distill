@@ -123,9 +123,10 @@ const block = k => `<div class="size">
     <p>Where the good learning rates sit and how the best score grows with compute. Doubling the batch and multiplying the
       learning rate by √2 leaves the score about the same, so the good settings lie on a diagonal; B*/lr*² (B in rollouts per
       update) says where that diagonal is at each budget. The best score is the best cell's at each budget (equal rollouts),
-      placed at the rollouts and at the training FLOPs that cell had spent. Pass@1 is bounded, so besides a power law of the
-      failure rate and a log-linear line it gets ScaleRL's sigmoid, S = S₀ + (A − S₀) / (1 + (X<sub>mid</sub>/X)<sup>b</sup>),
-      with S₀ the score before RL and A the asymptote it would approach. As in ScaleRL, the score fits leave out the early
+      placed at the rollouts and at the training FLOPs that cell had spent. It gets two fits: a log-linear line (the local
+      growth per decade; it cannot hold forever, as it passes 100%) and, since pass@1 plateaus at what the model can solve,
+      ScaleRL's sigmoid, S = S₀ + (A − S₀) / (1 + (X<sub>mid</sub>/X)<sup>b</sup>), with S₀ the score before RL and A the
+      asymptote it approaches. As in ScaleRL, the score fits leave out the early
       budgets (hollow points). Curves continue, dashed, a decade past the data. In the ridge chart the faint dots are the runs
       at each budget, at their own B/lr², darker the more weight they have in that budget's fit (exp(−(best − score)/4));
       the solid dot is the fitted peak.</p>
@@ -333,7 +334,6 @@ function render(D) {
     const law = (f, axis) => { const a = 10 ** (f.intercept - f.slope * Math.log10(AX[axis].unit)); return `${sci(a)} · ${AX[axis].sym}<sup>${sup(f.slope)}</sup>`; };
     const loglin = (f, axis) => { const a = f.intercept - f.slope * Math.log10(AX[axis].unit); return `${a.toFixed(1)} + ${f.slope.toFixed(1)} · log<sub>10</sub> ${AX[axis].sym}`; };
     $("lawlegend").innerHTML = `<span><svg viewBox="0 0 12 12" style="width:12px;height:12px;margin-right:6px;vertical-align:-1px"><circle cx="6" cy="6" r="4" fill="var(--fg2)"/></svg>best cell at a budget</span>` +
-      `<span><span class="sw" style="background:var(--s1)"></span>power law of the failure rate (100 − pass@1)</span>` +
       `<span><span class="sw" style="background:var(--s2)"></span>log-linear</span>` +
       `<span><span class="sw" style="background:var(--s4)"></span>sigmoid (ScaleRL)</span>` +
       `<span><span class="sw" style="background:var(--s3)"></span>ridge fit</span>`;
@@ -380,15 +380,13 @@ function render(D) {
       return fig;
     }
     const sig = (g, axis, x) => g.s0 + (g.top - g.s0) / (1 + 10 ** (g.b * (g.mid - Math.log10(x / AX[axis].unit))));
-    const perf = axis => lawChart(`Best pass@1 vs ${AX[axis].name}`, "three fits", axis, p => p.score, false, [
-      { f: x => 100 - ev(L[axis].power, axis, x, true), color: "var(--s1)", label: "power law" },
+    const perf = axis => lawChart(`Best pass@1 vs ${AX[axis].name}`, "two fits", axis, p => p.score, false, [
       { f: x => ev(L[axis].loglin, axis, x, false), color: "var(--s2)", label: "log-linear" },
       ...(L[axis].sigmoid ? [{ f: x => sig(L[axis].sigmoid, axis, x), color: "var(--s4)", label: "sigmoid" }] : [])], "best pass@1 %", 1, L.fit_from);
     const c = $("laws"); c.innerHTML = "";
     c.append(lawChart("Ridge position B*/lr*²", "log–log", "rollouts", p => p.ridge, true,
       [{ f: x => ev(L.rollouts.ridge, "rollouts", x, true), color: "var(--s3)", label: "fit" }], "B*/lr*²", 0, 0, true), perf("rollouts"), perf("tflops"));
     const rows = [["Ridge position", "B*/lr*²", "ridge", law, f => `${(10 ** f.scatter).toFixed(2)}× (${f.scatter.toFixed(2)} decades)`],
-                  ["Failure-rate power law", "100 − pass@1*", "power", law, f => `${(10 ** f.scatter).toFixed(3)}× (${f.scatter.toFixed(3)} decades)`],
                   ["Log-linear", "pass@1*", "loglin", loglin, f => `${f.scatter.toFixed(2)} points`],
                   ["Sigmoid (ScaleRL)", "pass@1*", "sigmoid", (g, axis) => g ? `${fmt(g.s0)} + (A − ${fmt(g.s0)}) / (1 + (${AX[axis].sym}<sub>mid</sub>/${AX[axis].sym})<sup>${g.b.toFixed(2)}</sup>), ` +
                     `A = ${fmt(g.top)} ± ${Number.isFinite(g.top_se) ? fmt(g.top_se) : "?"}, ${AX[axis].sym}<sub>mid</sub> = ${AX[axis].fmt(10 ** g.mid * AX[axis].unit)}` : "did not converge",

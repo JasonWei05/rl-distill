@@ -128,7 +128,7 @@ def laws(batches):
     neighbouring validations. At every budget from VAL_ROLLOUTS on that at least half the runs (and 8) have reached:
     the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
     exp(-(best - score) / 4)), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
-    100 - S* = a x^b, S* = a + b log10 x and the sigmoid (S0, the score before RL, fixed; the asymptote at most 100), for x
+    S* = a + b log10 x and the sigmoid (S0, the score before RL, fixed; the asymptote at most 100), for x
     the rollouts and the TFLOPs; the score fits use the budgets from FIT_FROM on. Scatter = rms residual (decades or
     points); the sigmoid's asymptote also has its standard error."""
     runs = {}
@@ -176,8 +176,8 @@ def laws(batches):
     out = {"points": pts, "fit_from": FIT_FROM if late is not pts else 0, "s0": s0}
     for axis in ("rollouts", "tflops"):
         x, xl = [p[axis] for p in pts], [p[axis] for p in late]
-        out[axis] = {"ridge": fit(x, [p["ridge"] for p in pts], True), "power": fit(xl, [100 - p["score"] for p in late], True),
-                     "loglin": fit(xl, [p["score"] for p in late], False), "sigmoid": fit_sigmoid(xl, [p["score"] for p in late])}
+        out[axis] = {"ridge": fit(x, [p["ridge"] for p in pts], True), "loglin": fit(xl, [p["score"] for p in late], False),
+                     "sigmoid": fit_sigmoid(xl, [p["score"] for p in late])}
     return out
 
 
