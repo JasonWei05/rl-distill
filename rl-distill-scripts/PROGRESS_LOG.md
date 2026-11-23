@@ -42,7 +42,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 - **Page:** `synth/rls_report.py` (+ `.html`): eight batch rows, grid rates in color and the first grid's 1e-5 / 2e-5 in
   gray, every run against training FLOPs with the frontier (best score at or below each compute) and its stretches.
 
-## 2026-11-23 — chess RL: batch size x learning rate at equal compute, 20M 1B, preliminary grid (done ~17:00Z)
+## 2026-11-23 — chess RL: batch size x learning rate at equal compute, 20M 1B, preliminary grid (done 16:55Z)
 
 - **Result** (validation pass@1 %, 300 B1 puzzles x 16; 28.1 before RL; one seed; validation noise about 0.7 points from
   the jitter of each run's curve):
@@ -53,7 +53,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
   | 256 | 1M | 48.5 | 54.4 | 59.4 | 59.1 | 51.4 |
   | 1,024 | 1M | - | 47.0 | 54.1 | 59.5 | 58.1 |
   | 4,096 | 1M | - | 40.3 | 45.2 | 49.9 | 55.3 |
-  | 4,096 | 2M | - | 45.5 | 52.2 (at 2.06M) | 57.9 | 61.5 |
+  | 4,096 | 2M | - | 45.5 | 52.4 | 57.9 | 61.5 |
 
   The best batch grows with the budget (64 up to about 260k rollouts, 256 - 1,024 at 1M); the best rate falls with the
   budget at a fixed batch and about doubles per 4x batch (2e-5 - 4e-5 at 64, 8e-5 at 1,024, 1.6e-4 or more at 4,096,
