@@ -26,11 +26,17 @@ what was run (config + exact scripts/data), results, and status, so work is resu
   run dirs (constant lr: the same as a run planned for 2M; their COMPLETE.json removed on S3 first); the 6 preliminary
   batch-64 and -256 runs with a grid rate run their first 32,768 rollouts again as `<run>_early` for the 8k / 16k
   validations (the page merges them).
-- **Compute:** 4 pods x 4 GPUs, borrowing false, code `8a5b722d` (`e6bd4f21` for big), plans `synth/rl_scale_plan.py`:
-  chess-rls2-small (batch 32 four per GPU, batch 128 two per GPU, batch-64 early runs), chess-rls2-mid (batch 256 two per
-  GPU, its early runs, then the two new batch-64 runs and two batch-512 runs), chess-rls2-b1024 (batch 1,024, three
-  batch-512 runs), chess-rls2-big (batch 4,096 on 4 GPUs a run, then batch 2,048 on 2 GPUs a run: 4,096 rollouts per
-  step on each GPU). Expected about 13 h.
+- **Compute:** launched 16:36Z as 4 pods x 4 GPUs, borrowing false, code `8a5b722d` (plans `synth/rl_scale_plan.py`),
+  with the later jobs queued behind the first. The user asked for borrowed capacity too, to finish sooner; 17:49Z: mid,
+  b1024 and big restarted with trimmed plans (runs resume from their last validation's checkpoint) and the queued jobs
+  moved to new pods. What the cluster gave: dedicated capacity only for the 12 GPUs of small, mid and b1024 (the
+  relaunched big, 4 GPUs, stayed queued, as did every other pod with borrowing false); no 4-GPU pod with borrowing true
+  either; 2-GPU pods with borrowing true: three scheduled within minutes (18:20Z), the next seven queued. Layout now
+  (`rl_scale_plan.PODS`): small (batch 32 four per GPU, batch 128 two per GPU), mid (batch 256 new runs a GPU each, the
+  new batch-64 runs, one batch-512 run), b1024 (batch 1,024 new runs, two batch-512 runs), big (the batch-4,096 run at
+  5.66e-5 on 4 GPUs: half done when its pod was restarted, its checkpoint resumes on 4 GPUs only), and ten borrowed 2-GPU
+  pods chess-rls2-x{a1,a2,b1,b2,c,d1,d2,e1,e2,e3} (continuations, two batch-512 runs, batch 2,048 on 2 GPUs a run, the
+  batch-4,096 run at 1.13e-4 on 2 GPUs). Queued pods start as capacity frees.
 - **Multi-GPU memory:** the first 4-GPU run filled its GPUs (79 GB) at a 60 GB sampler KV budget and failed at its first
   backward (CUBLAS_STATUS_ALLOC_FAILED; the retries then found the devices busy under MPS). Job cancelled, KV budget 44 GB
   for the multi-GPU runs, pod relaunched 16:40Z: 60-64 GB per GPU, about 50 s per 16,384-rollout step (the one-GPU runs:
