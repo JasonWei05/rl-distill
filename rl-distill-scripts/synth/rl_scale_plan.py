@@ -10,6 +10,9 @@ validates every 32,768 rollouts, so every (batch, lr) has scores at the same bud
 training TFLOPs of each validation.
 Grid: PROMPTS x LRS, plus LOW_LR for the two smallest batches; 2^20 rollouts each, 2^21 for the largest batch (64
 steps would be a third warmup).
+Four 4-GPU pods. A run per GPU, except the 256-rollout runs, two per GPU (bench.py on an H100, s per step alone: 5.3 /
+11.4 / 38.6 at 256 / 1,024 / 4,096 rollouts per step, a validation 39-43 s; two 1,024-rollout runs per GPU 17.7 each
+(1.29x the throughput), four 256-rollout ones 10.3 each (2x, but 13 h a run); four 1,024-rollout ones do not fit).
 
     python rl_scale_plan.py /tmp/synth/plans   # -> rls-<pod>.json
 """
@@ -19,9 +22,8 @@ import sys
 BASE, DATA = "chess/bases/cot410noinj_20m_1B@1875", "chess_rlb_b1full"
 MINIBATCHES, N, MICRO, VAL_ROLLOUTS = 4, 16, 64, 32768
 LRS, LOW_LR = (2e-5, 4e-5, 8e-5, 1.6e-4), 1e-5
-# prompts per update: (rollout budget, GPU share, sampler KV budget in GB, pod)
-PROMPTS = {4: (2 ** 20, 0.25, 8, "small"), 16: (2 ** 20, 0.5, 24, "small"), 64: (2 ** 20, 1.0, 60, "b1024"),
-           256: (2 ** 21, 1.0, 60, "b4096")}
+# prompts per update: (rollout budget, GPU share, sampler KV budget in GB)
+PROMPTS = {4: (2 ** 20, 1.0, 60), 16: (2 ** 20, 0.5, 24), 64: (2 ** 20, 1.0, 60), 256: (2 ** 21, 1.0, 60)}
 
 
 def lrs(prompts):
@@ -33,7 +35,7 @@ def run_name(prompts, lr):
 
 
 def job(prompts, lr):
-    budget, share, mem, _ = PROMPTS[prompts]
+    budget, share, mem = PROMPTS[prompts]
     name, per_step = run_name(prompts, lr), MINIBATCHES * prompts * N
     run = f"runs/{DATA}/rls/{name}"
     return {"run": run, "done": "COMPLETE.json", "inputs": [BASE], "share": share, "gpus": 1, "cmds": [[
@@ -45,11 +47,10 @@ def job(prompts, lr):
 
 
 def plans():
-    """pod -> plan; within a pod the larger batches (the longer jobs) first."""
-    out = {}
-    for prompts in sorted(PROMPTS, reverse=True):
-        out.setdefault(PROMPTS[prompts][3], {"data": [DATA], "jobs": []})["jobs"] += [job(prompts, lr) for lr in lrs(prompts)]
-    return out
+    """pod -> plan, named by rollouts per update; the fifth 64-rollout run goes with the 256-rollout ones (3.5 GPUs)."""
+    runs = {"b64": [(4, lr) for lr in lrs(4)[:4]], "b256": [(4, lrs(4)[4]), *((16, lr) for lr in lrs(16))],
+            "b1024": [(64, lr) for lr in lrs(64)], "b4096": [(256, lr) for lr in lrs(256)]}
+    return {pod: {"data": [DATA], "jobs": [job(*r) for r in rs]} for pod, rs in runs.items()}
 
 
 if __name__ == "__main__":
