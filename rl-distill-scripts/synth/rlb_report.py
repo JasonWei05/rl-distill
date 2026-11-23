@@ -37,12 +37,12 @@ def run(api, root, band, size, lr):
     name = run_name(size, lr)
     d = os.path.join(root, f"chess_rlb_{band}", "rl2", name)
     get = lambda f: read_json(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else None
-    best, done = get("best.json"), get("COMPLETE.json")
+    best, done, stopped = get("best.json"), get("COMPLETE.json"), get("STOPPED.json")
     started = os.path.exists(os.path.join(d, "job.log"))
     curves = wandb_curves(api, band, name) if best else {}
     step_s = curves.get("step_s", [])
     last = curves.get("score", [[0]])[-1][0] if curves.get("score") else (best["history"][-1][0] if best else 0)
-    return {"lr": f"{lr:g}", "status": ("early stop" if done["reason"] == "early_stop" else "done") if done else "running" if best else "starting" if started else "queued",
+    return {"lr": f"{lr:g}", "status": ("early stop" if done["reason"] == "early_stop" else "done") if done else "stopped" if stopped else "running" if best else "starting" if started else "queued",
             "val": [[s, 100 * v] for s, v in best["history"]] if best else [],
             "val4": [[s, 100 * v] for s, v in best.get("previous", {}).get("history", [])] if best else [],
             "best4": [best["previous"]["best_step"], 100 * best["previous"]["best_value"]] if best and "previous" in best else None,
@@ -55,7 +55,7 @@ def collect(cache):
     for band in BANDS:
         aws(["aws", "s3", "sync", "--delete", "--only-show-errors", f"{S3}/runs/chess_rlb_{band}/rl2",
              os.path.join(cache, f"chess_rlb_{band}", "rl2"), "--exclude", "*", "--include", "*/best.json",
-             "--include", "*/COMPLETE.json", "--include", "*/job.log"])
+             "--include", "*/COMPLETE.json", "--include", "*/STOPPED.json", "--include", "*/job.log"])
     api = wandb.Api()
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "steps": STEPS, "lrs": [f"{x:g}" for x in LRS],
             "panels": [{"band": band.upper(), "size": size.upper(), "prompts": PROMPTS[size],

@@ -86,7 +86,7 @@ let metric = "val";
 const fmt = (v, d = 1) => v == null ? "–" : v.toFixed(d);
 const el = (t, a = {}, h = "") => { const e = document.createElement(t); Object.assign(e, a); if (h) e.innerHTML = h; return e; };
 
-const all = D.panels.flatMap(p => p.runs), running = all.filter(r => r.status === "running").length, done = all.filter(r => r.status === "done" || r.status === "early stop").length;
+const all = D.panels.flatMap(p => p.runs), running = all.filter(r => r.status === "running").length, done = all.filter(r => ["done", "early stop", "stopped"].includes(r.status)).length;
 const maxStep = Math.max(0, ...all.map(r => r.step || 0));
 document.getElementById("status").innerHTML = `<b>${done}/32 done, ${running} running</b> · furthest run at step ${maxStep} of ${D.steps} · updated ${D.updated}${D.note ? " · " + D.note : ""}`;
 if (D.findings.length) { const f = document.getElementById("findings"); f.hidden = false; D.findings.forEach(x => f.append(el("li", {}, x))); }
@@ -107,7 +107,7 @@ for (const p of D.panels) {
     if (!r.best) return `<td class="dim">${r.status}</td>`;
     const last = r.val[r.val.length - 1];
     const cls = top > 0 && bests[i] === top && r.best[0] > 0 ? "up" : "";
-    const st = r.status === "early stop" ? ` <span class="sub">(stopped)</span>` : "";
+    const st = r.status === "early stop" ? ` <span class="sub">(early stop)</span>` : r.status === "stopped" ? ` <span class="sub">(stopped by hand)</span>` : "";
     return `<td><span class="${cls}">${fmt(r.best[1])}</span> <span class="sub">@${r.best[0]}</span> · ${fmt(last[1])} <span class="sub">@${last[0]}</span>${st}${b4}</td>`;
   }).join("") + `<td>${fmt(p.runs.map(r => r.step_s).find(v => v != null), 0)}</td>`;
   tb.append(tr);

@@ -154,7 +154,28 @@ what was run (config + exact scripts/data), results, and status, so work is resu
   All SFTs were still improving at their last step. 5x the pretraining tokens is worth about one size step (20m 5B ~
   32m 1B; 32m 5B ~ 50m 1B). Pods all finished; the 5B SFTs were launched by /tmp/synth/small_5b_sft.sh.
 
-## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (running)
+## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (done 11-23 19:40Z)
+
+**Stopped 11-23 19:40Z (user).** 22 of 32 runs had early-stopped; the other 10 (slow low-lr B1 runs, 50M B4 at 2e-5)
+were stopped by hand (supervisors STOP + tmux kill, jobs job_dc1o7tvui2bg07np0dk0, job_dc1o7tob78d0089852p0,
+job_dc1o7vfui2bg07np0dkg, job_dc1o7vob78d007kn3el0, job_dc1o820b78d0089852pg cancelled by ID; `STOPPED.json` next to
+each run; their `ckpt.pt` / `best_hf` are kept). Best validation pass@1 (%, 300 val puzzles x 16; SFT start from the
+4-sample validation):
+
+| band / model | SFT | 2e-6 | 5e-6 | 1e-5 | 2e-5 |
+|---|---|---|---|---|---|
+| B1 50M | 57.0 | 71.2 | 76.4 | 78.5 | **80.4** |
+| B1 100M | 61.8 | 75.8 | 77.9 | 80.7 | **82.1** |
+| B1 200M | 65.7 | 79.1 | 81.8 | **84.3** | 83.7 |
+| B1 410M | 72.7 | 79.8 | 82.6 | 83.0 | **83.5** |
+| B4 50M | 7.0 | 7.4 | 7.8 | 7.7 | **9.1** |
+| B4 100M | 6.4 | 8.2 | 8.4 | 8.9 | **9.7** |
+| B4 200M | 9.4 | 10.0 | 10.4 | 10.7 | **11.0** |
+| B4 410M | 11.2 | 10.4 | 10.4 | 10.9 | **11.6** |
+
+2e-5 (the top of the grid) is best or tied everywhere; 5e-5 untested. B1 saturates near 83-84% for 200M / 410M; B4
+moves at most ~3 points.
+
 
 **Resumed 11-23 ~00:10Z with 16 validation samples per puzzle (user; was 4).** All 32 runs resume from their latest
 `ckpt.pt` (B1 ~step 190-330), including the 6 early-stopped B4 runs (`COMPLETE.json` moved to `COMPLETE_val4.json`).
