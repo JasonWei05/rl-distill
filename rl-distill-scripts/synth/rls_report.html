@@ -105,7 +105,9 @@ footer { font-size: .82rem; color: var(--fg3); } code { font: .8rem "IBM Plex Mo
 
   <section>
     <div class="head"><h2>All runs against training compute</h2><span class="sub">validation pass@1 % · log scale</span></div>
-    <p>Every validation of every run, placed at the training FLOPs the run had spent by then. The black step line is the
+    <p>Every validation of every run, placed at the training FLOPs the run had spent by then: sampling for every rollout,
+      and the update only for rollouts in mixed groups. A rollout whose group is all right or all wrong has zero advantage and
+      no gradient, so its update is not counted. The black step line is the
       frontier: the best score any run in the grid has reached at or below that compute. Marked points are the validations on it
       (larger markers are larger batches), and the table lists which batch size and learning rate holds each stretch.</p>
     <div class="legend" id="plegend"></div>
@@ -156,7 +158,8 @@ document.getElementById("status").innerHTML = `<b>${count("done")} of ${runs.len
   `</b> · updated ${D.updated}${D.note ? " · " + D.note : ""}`;
 if (D.findings.length) { const f = document.getElementById("findings"); f.hidden = false; D.findings.forEach(x => f.append(el("li", {}, x))); }
 document.getElementById("foot").innerHTML = `Runs <code>runs/chess_rlb_b1full/rls/20m_1B_noinj_b&lt;P&gt;x4_n16_lr&lt;lr&gt;</code> · W&amp;B synth-chess-rls · plans <code>synth/rl_scale_plan.py</code> · ` +
-  `compute is training FLOPs (sampling + updates, validation left out), counted per rollout at its full length`;
+  `compute is training FLOPs: sampling for every rollout plus the update for rollouts of mixed groups, validation left out, the prompt counted for every rollout. ` +
+  `These runs did compute the zero-advantage updates; their share is estimated from each step's mixed groups and taken out.`;
 
 // budgets: powers of two times the validation interval, up to the largest run budget
 const BUDGETS = []; for (let b = (D.early || [D.val_rollouts])[0]; b <= Math.max(...D.batches.map(x => x.budget)); b *= 2) BUDGETS.push(b);
@@ -267,7 +270,7 @@ function pareto() {
     paths.forEach((q, i) => q.classList.toggle("on", i === best.i));
     hit.setAttribute("cx", X(best.v[2])); hit.setAttribute("cy", Y(best.v[1])); hit.setAttribute("visibility", "visible");
     tip.innerHTML = `<div class="t"><span class="sw" style="background:${COLORS[best.c.li]}"></span>${best.c.x.rollouts.toLocaleString()} rollouts per update · lr ${best.c.r.lr}</div>` +
-      `<div>${fmt(best.v[1])}% at ${flops(best.v[2])} FLOPs</div><div class="sub">${best.v[0].toLocaleString()} rollouts · step ${best.v[0] / best.c.x.per_step}` +
+      `<div>${fmt(best.v[1])}% at ${flops(best.v[2])} FLOPs${best.v[3] ? ` <span class="sub">(${flops(best.v[3])} with zero-advantage updates)</span>` : ""}</div><div class="sub">${best.v[0].toLocaleString()} rollouts · step ${best.v[0] / best.c.x.per_step}` +
       `${FRONT.some(p => p.v === best.v) ? " · on the frontier" : ""}</div>`;
     tip.hidden = false;
     const fx = X(best.v[2]) / W * b.width, fy = Y(best.v[1]) / H * b.height;
