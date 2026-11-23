@@ -12,7 +12,7 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-23 — chess pretraining: the 20M and 32M sizes (running)
+## 2026-11-23 — chess pretraining: the 20M and 32M sizes (done 04:55Z)
 
 - **Goal (user):** add the two smaller sizes of their table (20M: 6 layers x 512; 32M: 8 x 512, new `model.ARCH["32m"]`,
   31.5M parameters) to the pretraining suite: a 1B-token lr sweep (2e-3, 4e-3, 8e-3, 1.6e-2), a 5B run at the best
@@ -34,6 +34,20 @@ what was run (config + exact scripts/data), results, and status, so work is resu
   `VARIANTS=noinj sft_plan_cot410.py`, SFT lr = the pretraining lr 8e-3, chunk 16): pods chess-pts-sft-<size>-1b
   launched 01:35Z / 01:48Z; the 5B ones are launched by /tmp/synth/small_5b_sft.sh when the 5B DONE lands.
 - **Page:** `chess_pretrain_report.py` covers 20m / 32m (`3bd44f57`): no released reference checkpoint for them.
+- **Results (done 04:55Z).** Final pretraining validation loss and B1-B5 after the noinj SFT (step 1875, n 16;
+  pass@1 / pass@16 %, then B1..B5 pass@1):
+
+  | model | val loss | after SFT | B1 / B2 / B3 / B4 / B5 |
+  |---|---|---|---|
+  | 20m 1B (lr 8e-3) | 0.5461 | 10.7 / 42.8 | 26 / 15 / 9 / 3 / 1 |
+  | 20m 5B | 0.4931 | 15.4 / 49.6 | 37 / 23 / 11 / 4 / 2 |
+  | 32m 1B (lr 8e-3) | 0.5123 | 16.6 / 51.3 | 40 / 25 / 12 / 5 / 1 |
+  | 32m 5B | 0.4677 | 21.2 / 56.9 | 49 / 32 / 16 / 6 / 2 |
+  | 50m 1B (lr 4e-3, for reference) | 0.4960 | 22.8 / 57.1 | 53 / 35 / 18 / 6 / 2 |
+  | 50m 5B | 0.4509 | 28.0 / 61.0 | 60 / 44 / 24 / 9 / 3 |
+
+  All SFTs were still improving at their last step. 5x the pretraining tokens is worth about one size step (20m 5B ~
+  32m 1B; 32m 5B ~ 50m 1B). Pods all finished; the 5B SFTs were launched by /tmp/synth/small_5b_sft.sh.
 
 ## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (running)
 
