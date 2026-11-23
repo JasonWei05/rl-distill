@@ -129,6 +129,13 @@ const block = k => `<div class="size">
       budgets (hollow points). Curves continue, dashed, a decade past the data. In the ridge chart the faint dots are the runs
       at each budget, at their own B/lr², darker the more weight they have in that budget's fit (exp(−(best − score)/4));
       the solid dot is the fitted peak.</p>
+    <p>Why the faint dots form a grid: validations happen at fixed budgets (every 32,768 rollouts), so they stand in columns;
+      and with batch sizes a factor 2 apart and learning rates a factor √2 apart, a run's B/lr² can only be a power of 2 times
+      a constant (doubling the batch doubles it, a √2 step in learning rate halves it), so they sit in rows. Runs on the same
+      diagonal share a row and lie on top of each other: batch 128 at 5.66e-5, 256 at 8e-5 and 512 at 1.13e-4 all have
+      B/lr² = 4 × 10<sup>10</sup>, so a row with several good runs looks darker than one good run alone. The solid dots are not
+      runs: each is the peak of a parabola in log(B/lr²) fitted through all the runs at that budget, so it falls between the
+      rows, and the line is the power law fitted through those peaks.</p>
     <div class="legend" id="lawlegend-${k}"></div>
     <div class="charts" id="laws-${k}"></div>
     <div class="scroll"><table id="lawtable-${k}"></table></div>
