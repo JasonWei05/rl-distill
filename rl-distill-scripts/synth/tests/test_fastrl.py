@@ -26,7 +26,7 @@ def base(sudoku_data, tmp_path_factory):
 
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
-                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, collapse=None, decode_mem_gb=None,
+                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], collapse=None, decode_mem_gb=None,
                               wandb_project="x", wandb_id="t")
 
 
@@ -171,6 +171,16 @@ def test_val_rollouts_and_collapse(base, sudoku_data, tmp_path):
     assert done["reason"] == "collapse" and done["last_step"] == 15 and done["flops_total_tflops"] == flops[-1]
     with pytest.raises(AssertionError):  # not a whole number of steps
         fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path / "x", 3)), "val_rollouts": 100}))
+
+
+def test_val_at(base, sudoku_data, tmp_path):
+    """--val-at 64 128 at 64 rollouts per step adds validations at steps 1 and 2 to the --val-rollouts ones."""
+    tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 4)), "val_rollouts": 192, "val_at": [64, 128]}))
+    tr.validate = lambda: {"val/score": 0.5}
+    tr.run()
+    assert [h[0] for h in json.load(open(tmp_path / "best.json"))["history"]] == [0, 1, 2, 3, 4]
+    with pytest.raises(AssertionError):  # not a whole number of steps
+        fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path / "x", 3)), "val_at": [100]}))
 
 
 def test_rejects_other_dataset(base, maze_data, tmp_path):

@@ -20,7 +20,7 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   after each call (model.Decoder), the loss and the advantage on the sampled tokens only; --n overrides rl.n, --micro
   rl.micro, --decode-mem-gb decode.mem_gb.
 - Validation at step 0 and every rl.test_freq steps (--val-rollouts R: every R sampled rollouts instead, the same
-  compute budgets for every batch size) on the first rl.val_prompts prompts of rl.val_split (dev), every
+  compute budgets for every batch size; --val-at: at these rollout counts too) on the first rl.val_prompts prompts of rl.val_split (dev), every
   rl.val_stride-th (1), x rl.val_n samples. Writes
   best.json (with the cumulative training TFLOPs at every validation), best_hf/ (the best validation score's weights)
   and COMPLETE.json, and checkpoints at every validation (resumed in place).
@@ -131,6 +131,8 @@ class Trainer:
         if a.val_rollouts:
             assert a.val_rollouts % (a.batch * self.n) == 0, (a.val_rollouts, a.batch, self.n)
             self.r["test_freq"] = a.val_rollouts // (a.batch * self.n)
+        assert all(x % (a.batch * self.n) == 0 for x in a.val_at), (a.val_at, a.batch, self.n)
+        self.val_at = {x // (a.batch * self.n) for x in a.val_at}
         self.opt = torch.optim.AdamW(self.params.values(), lr=self.lr, betas=(0.9, 0.999), weight_decay=0.01)
         self.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
         self.decoder = Decoder(self.model, **{**self.data.cfg["decode"], **({"mem_gb": a.decode_mem_gb} if a.decode_mem_gb else {})})
@@ -334,7 +336,7 @@ class Trainer:
             self.step += 1
             t = time.perf_counter()
             metrics = self.train_step()
-            if self.step % r["test_freq"] == 0 or self.step == self.a.steps:
+            if self.step % r["test_freq"] == 0 or self.step == self.a.steps or self.step in self.val_at:
                 tv = time.perf_counter()
                 metrics.update(self.validate())
                 metrics["timing_s/testing"] = time.perf_counter() - tv
@@ -368,6 +370,8 @@ def parser():
     ap.add_argument("--micro", type=int, help="instead of rl.micro[...]: samples per update micro-batch")
     ap.add_argument("--val-rollouts", type=int, help="instead of rl.test_freq: validate every this many sampled rollouts "
                     "(a multiple of batch x n)")
+    ap.add_argument("--val-at", type=int, nargs="*", default=[], help="also validate at these sampled-rollout counts "
+                    "(multiples of batch x n)")
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "
                     "of the first validation's score")
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")

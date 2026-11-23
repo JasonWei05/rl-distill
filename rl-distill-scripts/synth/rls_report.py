@@ -1,6 +1,7 @@
 """The batch size x learning rate RL sweep's page (rl_scale_plan.py): per (prompts per update, lr) the validation pass@1
-at every 32,768 sampled rollouts with the cumulative training TFLOPs there (S3 best.json), the run's state
-(COMPLETE.json) and its training curves against rollouts (W&B: train score, group fractions, response length, entropy).
+at every 32,768 sampled rollouts with the cumulative training TFLOPs there (S3 best.json; a preliminary run's
+validations before 32,768 come from its <run>_early), the run's state (COMPLETE.json) and its training curves against
+rollouts (W&B: train score, group fractions, response length, entropy).
 
     python rls_report.py --html /tmp/synth/rls.html [--cache /tmp/synth/rls_cache] [--note "..."] [--findings FILE]
 """
@@ -13,7 +14,7 @@ import wandb
 
 from files import read_json
 from report import S3, aws
-from rl_scale_plan import DATA, LOW_LR, LRS, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, lrs, run_name
+from rl_scale_plan import DATA, EARLY, LRS, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, cells, run_name
 
 WANDB = "rl-distill/synth-chess-rls"
 KEYS = {"score": "train/score", "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one",
@@ -36,11 +37,11 @@ def run(api, root, prompts, lr):
     name, per_step = run_name(prompts, lr), MINIBATCHES * prompts * N
     d = os.path.join(root, name)
     get = lambda f: read_json(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else None
-    best, done = get("best.json"), get("COMPLETE.json")
+    best, done, early = get("best.json"), get("COMPLETE.json"), get("../" + name + "_early/best.json")
     curves = wandb_curves(api, name) if best else {}
     step_s = [v for _, v in curves.pop("step_s", [])][-20:]
-    flops = dict(map(tuple, best["tflops"])) if best else {}
-    val = [[s * per_step, 100 * v, flops[s]] for s, v in best["history"]] if best else []
+    points = lambda b: [[s * per_step, 100 * v, dict(map(tuple, b["tflops"]))[s]] for s, v in b["history"]] if b else []
+    val = sorted(points(best) + [p for p in points(early) if 0 < p[0] < VAL_ROLLOUTS] * bool(best))
     return {"lr": f"{lr:g}", "status": STATUS[done["reason"]] if done else "running" if best else
             "starting" if os.path.exists(os.path.join(d, "job.log")) else "queued",
             "val": val, "best": max(val, key=lambda x: x[1])[:2] if val else None,
@@ -54,11 +55,11 @@ def collect(cache):
     aws(["aws", "s3", "sync", "--delete", "--only-show-errors", f"{S3}/runs/{DATA}/rls", root, "--exclude", "*",
          "--include", "*/best.json", "--include", "*/COMPLETE.json", "--include", "*/job.log"])
     api = wandb.Api()
-    every = (LOW_LR, *LRS)
+    every = sorted({lr for p in PROMPTS for lr in cells(p)})
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "lrs": [f"{x:g}" for x in every],
-            "val_rollouts": VAL_ROLLOUTS, "n": N, "minibatches": MINIBATCHES,
+            "core": [f"{x:g}" for x in LRS], "val_rollouts": VAL_ROLLOUTS, "early": EARLY, "n": N, "minibatches": MINIBATCHES,
             "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": PROMPTS[p][0],
-                         "runs": [run(api, root, p, lr) if lr in lrs(p) else None for lr in every]}
+                         "runs": [run(api, root, p, lr) if lr in cells(p) else None for lr in every]}
                         for p in sorted(PROMPTS)]}
 
 
