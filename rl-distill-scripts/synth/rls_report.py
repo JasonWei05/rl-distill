@@ -15,8 +15,11 @@ One page, a block per model size (GRIDS): the 20m, then the 100m.
 """
 import argparse
 import json
+import math
 import os
 import time
+
+import numpy as np
 
 import wandb
 
@@ -111,6 +114,47 @@ def run(api, root, prompts, lr, size):
             "train": {k: [[s * per_step, 100 * v if k in PERCENT else v] for s, v in c] for k, c in curves.items()}}
 
 
+def laws(batches):
+    """The scaling-law fits of one size (None without enough budgets). Each run's scores are smoothed over three
+    neighbouring validations. At every budget from VAL_ROLLOUTS on that at least half the runs (and 8) have reached:
+    the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
+    exp(-(best - score) / 4)), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
+    100 - S* = a x^b and S* = a + b log10 x, for x the rollouts and the TFLOPs; scatter = rms residual (decades or points)."""
+    runs = {}
+    for b in batches:
+        for r in b["runs"]:
+            if r and r["val"]:
+                s = [x[1] for x in r["val"]]
+                runs[(b["rollouts"], float(r["lr"]))] = {
+                    x[0]: (sum(s[max(0, i - 1):i + 2]) / len(s[max(0, i - 1):i + 2]), x[2]) for i, x in enumerate(r["val"])}
+    need, pts = max(8, len(runs) // 2), []
+    for n in sorted({n for v in runs.values() for n in v if n >= VAL_ROLLOUTS}):
+        cells = [(B, lr, *v[n]) for (B, lr), v in runs.items() if n in v]
+        if len(cells) < need:
+            continue
+        top = max(c[2] for c in cells)
+        u = np.array([math.log2(B / lr ** 2) for B, lr, _, _ in cells])
+        z, w = np.array([c[2] for c in cells]), np.exp(-(top - np.array([c[2] for c in cells])) / 4)
+        q = np.polyfit(u, z, 2, w=np.sqrt(w))
+        best = max(cells, key=lambda c: c[2])
+        if q[0] < 0:
+            pts.append({"rollouts": n, "tflops": best[3], "score": best[2], "ridge": 2 ** (-q[1] / (2 * q[0])),
+                        "cell": [best[0], f"{best[1]:g}"]})
+    if len(pts) < 4:
+        return None
+
+    def fit(x, y, log_y):
+        x, y = np.log10(x), np.log10(y) if log_y else np.array(y)
+        k = np.polyfit(x, y, 1)
+        return {"slope": k[0], "intercept": k[1], "scatter": float(np.sqrt(np.mean((y - np.polyval(k, x)) ** 2)))}
+    out = {"points": pts}
+    for axis in ("rollouts", "tflops"):
+        x = [p[axis] for p in pts]
+        out[axis] = {"ridge": fit(x, [p["ridge"] for p in pts], True), "power": fit(x, [100 - p["score"] for p in pts], True),
+                     "loglin": fit(x, [p["score"] for p in pts], False)}
+    return out
+
+
 def collect(cache, size):
     _, budgets, core, rates, grid = GRIDS[size]
     root = os.path.join(cache, "rls")
@@ -118,12 +162,13 @@ def collect(cache, size):
          "--include", "*/best.json", "--include", "*/COMPLETE.json", "--include", "*/job.log"])
     api = wandb.Api()
     every = sorted({lr for p in budgets for lr in rates(p)})
-    return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "lrs": [f"{x:g}" for x in every],
+    out = {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "lrs": [f"{x:g}" for x in every],
             "core": [f"{x:g}" for x in core], "val_rollouts": VAL_ROLLOUTS, "early": EARLY, "n": N, "minibatches": MINIBATCHES,
             "model": size.upper(), "grid": grid, "estimated": size == "20m",
             "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": budgets[p],
                          "runs": [run(api, root, p, lr, size) if lr in rates(p) else None for lr in every]}
                         for p in sorted(budgets)]}
+    return {**out, "laws": laws(out["batches"])}
 
 
 if __name__ == "__main__":
