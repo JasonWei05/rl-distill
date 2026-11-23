@@ -150,7 +150,8 @@ def laws(batches):
         best = max(cells, key=lambda c: c[2])
         if q[0] < 0:
             pts.append({"rollouts": n, "tflops": best[3], "score": best[2], "ridge": 2 ** (-q[1] / (2 * q[0])),
-                        "cell": [best[0], f"{best[1]:g}"]})
+                        "cell": [best[0], f"{best[1]:g}"],  # every run there: its B/lr^2, its weight in the fit
+                        "cells": [[float(f"{B / lr ** 2:.4g}"), round(float(wi), 3)] for (B, lr, _, _), wi in zip(cells, w)]})
     if len(pts) < 4:
         return None
     s0 = float(np.mean([r["val"][0][1] for b in batches for r in b["runs"] if r and r["val"] and r["val"][0][0] == 0]))
