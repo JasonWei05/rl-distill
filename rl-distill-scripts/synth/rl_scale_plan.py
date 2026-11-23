@@ -17,10 +17,12 @@ FIRST: the preliminary grid (lr 1e-5 .. 1.6e-4, 2x apart; 2^20 rollouts, 2^21 at
 runs per GPU). Its 16- and 64-prompt runs at LRS continue to 2^21 (the done marker COMPLETE.json removed on S3 first);
 its 4- and 16-prompt runs at LRS are run again for their first 32,768 rollouts as <run>_early, for the EARLY validations.
 
-Four 4-GPU pods. small: 2 and 8 prompts, and the 4-prompt early runs; mid: 16 prompts, the 16-prompt early runs, the new
-4-prompt runs and two 32-prompt runs; b1024: 64 prompts and three 32-prompt runs; big: 256 prompts on 4 GPUs a run, then
-128 prompts on 2 GPUs a run (4,096 rollouts per step on each GPU, the sampler's best throughput; a 44 GB KV budget:
-at 60 a rank fills its GPU, 79 GB, and the first backward fails to allocate).
+Eight 4-GPU pods; the BORROWED ones run on borrowed capacity (preemptible; a relaunched pod resumes from S3). A run has a
+GPU to itself, except 2 and 4 prompts (four / two per GPU) and 8 prompts (two per GPU); 256 prompts run on 4 GPUs and
+128 on 2 (4,096 rollouts per step on each GPU, the sampler's best throughput; a 44 GB KV budget: at 60 a rank fills its
+GPU, 79 GB, and the first backward fails to allocate).
+(Launched 2026-11-23 16:36Z as four pods with the later jobs queued; at 17:50Z mid, b1024 and big were restarted with
+these plans and the queued jobs moved to the borrowed pods. The 16-prompt runs shared GPUs in pairs until then.)
 bench.py on an H100, s per step alone at 4 / 16 / 64 prompts per update: 5.3 / 11.4 / 38.6, a validation 39-43 s; two
 16-prompt runs on a GPU 17.7 each; four 4-prompt runs 10.3 each (2x the throughput); four 16-prompt runs do not fit
 (22 GB each at an 12 GB KV budget). The preliminary grid: about 48 / 49 / 98 / 63 rollouts per second per run at
@@ -51,9 +53,9 @@ def run_name(prompts, lr):
     return f"20m_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}"
 
 
-def job(prompts, lr, early=False):
+def job(prompts, lr, early=False, share=None):
     """A run to its budget; early: a preliminary run's first VAL_ROLLOUTS rollouts again, with the EARLY validations."""
-    budget, gpus, share, mem = PROMPTS[prompts]
+    budget, gpus, share, mem = (*PROMPTS[prompts][:2], share or PROMPTS[prompts][2], PROMPTS[prompts][3])
     name, per_step = run_name(prompts, lr) + "_early" * early, MINIBATCHES * prompts * N
     if early:
         budget, gpus = VAL_ROLLOUTS, 1
@@ -67,24 +69,28 @@ def job(prompts, lr, early=False):
         "--wandb-id", f"rls-{name}"]]}
 
 
-def new(prompts):
-    return [job(prompts, lr) for lr in LRS if lr not in FIRST.get(prompts, ())]
-
-
-def continued(prompts):
-    return [job(prompts, lr) for lr in LRS if lr in FIRST[prompts]]
+def runs(prompts, lrs=LRS, first=False, share=None):
+    """The grid's runs at these rates: the new ones, or (first) the preliminary grid's, continued."""
+    return [job(prompts, lr, share=share) for lr in lrs if (lr in FIRST.get(prompts, ())) == first]
 
 
 def early(prompts):
     return [job(prompts, lr, early=True) for lr in LRS if lr in FIRST[prompts]]
 
 
+BORROWED = ("xa", "xb", "xc", "xd")
+
+
 def plans():
     """pod -> plan; pack.py starts jobs in this order as GPUs have room."""
-    jobs = {"small": [*early(4), *new(2), *new(8)],
-            "mid": [*new(16), *continued(16), *early(16), *new(4), *new(32)[:2]],
-            "b1024": [*new(64), *new(32)[2:], *continued(64)],
-            "big": [*new(256), *new(128)]}
+    jobs = {"small": [*early(4), *runs(2), *runs(8)],
+            "mid": [*runs(16, share=1.0), *runs(4, share=0.5), *runs(32, LRS[:1]), *early(16)],
+            "b1024": [*runs(64), *runs(32, LRS[2:4])],
+            "big": [*runs(256, LRS[1:2]), *runs(128, LRS[:2])],
+            "xa": [*runs(16, first=True, share=1.0), *runs(32, LRS[1:2])],
+            "xb": [*runs(64, first=True), *runs(32, LRS[4:])],
+            "xc": [*runs(256, LRS[3:4]), *runs(128, LRS[4:])],
+            "xd": runs(128, LRS[2:4])}
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
 
