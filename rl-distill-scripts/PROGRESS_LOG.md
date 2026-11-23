@@ -21,8 +21,18 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 - **Sweep:** `plan.py pretrain --sizes 32m 20m --tokens 1e9 --lrs 2e-3 4e-3 8e-3 1.6e-2 --pods 2`; pods chess-pts-lr0
   (2e-3, 8e-3) and chess-pts-lr1 (4e-3, 1.6e-2), 4 GPUs each, borrowing false, code `65de9128`; runs
   `runs/chess_pretrain/pretrain/<size>_1B_lr<lr>_s0`.
-- **Next:** pick the rate per size by final validation loss (the lower one on a tie, as before); 5B runs (pod
-  chess-pts-5b); export the 1B / 5B finals to `chess/bases_pt/` and SFT with `VARIANTS=noinj sft_plan_cot410.py`.
+- **Sweep done 01:45Z** (final validation loss at 1B tokens; picked in bold):
+
+  | size | 2e-3 | 4e-3 | 8e-3 | 1.6e-2 |
+  |---|---|---|---|---|
+  | 20m | 0.5633 | 0.5554 | **0.5461** | 0.5546 |
+  | 32m | 0.5257 | 0.5202 | **0.5123** | 0.5201 |
+
+  Both pick 8e-3, inside the range (50m picked 4e-3 at 0.4960).
+- **5B runs** at 8e-3: pods chess-pts-5b-20m / chess-pts-5b-32m (1 GPU each, borrowing false).
+- **SFT** (`synth/launch_small_sft.sh`: export the final checkpoint to `chess/bases_pt/<run>`, then
+  `VARIANTS=noinj sft_plan_cot410.py`, SFT lr = the pretraining lr 8e-3, chunk 16): pods chess-pts-sft-<size>-1b
+  launched 01:35Z / 01:48Z; the 5B ones are launched by /tmp/synth/small_5b_sft.sh when the 5B DONE lands.
 - **Page:** `chess_pretrain_report.py` covers 20m / 32m (`3bd44f57`): no released reference checkpoint for them.
 
 ## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (running)
