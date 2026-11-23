@@ -2,7 +2,8 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
 <style>
-/* layout: one column; the budget heatmap (batch x lr at equal compute) first, then curves against rollouts, then the run table */
+/* layout: one column; the budget heatmap (batch x lr at equal compute) first, then every run against training FLOPs with the
+   frontier, then curves against rollouts, then the run table */
 :root {
   --bg: #f5f4ef; --surface: #fcfcfb; --fg: #0b0b0b; --fg2: #52514e; --fg3: #77766f; --rule: #e2e0d8; --grid: #ebe9e2;
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --chip: #ecebe4; --good: #1baf7a;
@@ -64,6 +65,14 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
   padding: 6px 9px; font-size: .78rem; line-height: 1.45; box-shadow: 0 4px 14px rgb(0 0 0 / .12); white-space: nowrap; z-index: 2; }
 .tip .t { color: var(--fg3); margin-bottom: 2px; }
 .empty { fill: var(--fg3); font: 12px "IBM Plex Sans", system-ui, sans-serif; }
+/* all-runs chart: thin run lines (color = lr), frontier markers (shape = batch size) on a step line */
+.run { fill: none; stroke-width: 1.25; opacity: .5; stroke-linejoin: round; stroke-linecap: round; }
+.run.on { stroke-width: 2.5; opacity: 1; }
+.front { fill: none; stroke: var(--fg); stroke-width: 1.5; stroke-linejoin: round; }
+.base { stroke: var(--fg3); stroke-dasharray: 3 3; }
+.lab { fill: var(--fg2); font: 500 10px "IBM Plex Sans", system-ui, sans-serif; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.legend svg { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 6px; overflow: visible; }
+.legend .shape { fill: var(--fg2); }
 .findings { margin: 4px 0 0; padding-left: 1.2em; max-width: 82ch; color: var(--fg2); display: grid; gap: 4px; font-size: .92rem; }
 footer { font-size: .82rem; color: var(--fg3); } code { font: .8rem "IBM Plex Mono", monospace; color: var(--fg2); }
 </style>
@@ -88,6 +97,16 @@ footer { font-size: .82rem; color: var(--fg3); } code { font: .8rem "IBM Plex Mo
       <div class="seg" id="budget" role="group" aria-label="Rollout budget"></div></div>
     <div class="scroll"><table class="heat" id="heat"></table></div>
     <div class="key" id="key"></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>All runs against training compute</h2><span class="sub">validation pass@1 % · log scale</span></div>
+    <p>Every validation of every run, placed at the training FLOPs the run had spent by then. The black step line is the
+      frontier: the best score any run in the grid has reached at or below that compute. Marked points are the validations on it,
+      and the table lists which batch size and learning rate holds each stretch.</p>
+    <div class="legend" id="plegend"></div>
+    <figure id="pareto"></figure>
+    <div class="scroll"><table id="ftable"></table></div>
   </section>
 
   <section>
@@ -183,6 +202,92 @@ BUDGETS.forEach(b => {
   bseg.append(btn);
 });
 heat();
+
+// all runs against training FLOPs, and the frontier: the validations no other validation beats at equal or less compute
+const SHAPES = ["circle", "square", "triangle", "diamond"];
+function mark(shape, x, y, r, attrs) {
+  if (shape === "circle") return `<circle cx="${x}" cy="${y}" r="${r}" ${attrs}/>`;
+  if (shape === "square") return `<rect x="${x - r * .89}" y="${y - r * .89}" width="${r * 1.78}" height="${r * 1.78}" rx="1" ${attrs}/>`;
+  if (shape === "triangle") return `<path d="M${x},${y - r * 1.2}L${x + r * 1.1},${y + r * .8}L${x - r * 1.1},${y + r * .8}Z" ${attrs}/>`;
+  return `<path d="M${x},${y - r * 1.25}L${x + r * 1.25},${y}L${x},${y + r * 1.25}L${x - r * 1.25},${y}Z" ${attrs}/>`;
+}
+const ALL = D.batches.flatMap((x, bi) => x.runs.map((r, li) => r && { x, r, bi, li, pts: r.val.filter(v => v[0] > 0 && v[2] > 0) }))
+  .filter(c => c && c.pts.length);
+const FRONT = (() => {
+  const out = []; let top = -Infinity;
+  for (const p of ALL.flatMap(c => c.pts.map(v => ({ c, v }))).sort((a, b) => a.v[2] - b.v[2] || b.v[1] - a.v[1])) if (p.v[1] > top) { top = p.v[1]; out.push(p); }
+  return out;
+})();
+const name = c => `${c.x.rollouts.toLocaleString()} × ${c.r.lr}`;
+document.getElementById("plegend").innerHTML =
+  D.lrs.map((l, i) => `<span><span class="sw" style="background:${COLORS[i]}"></span>lr ${l}</span>`).join("") +
+  D.batches.map((x, i) => `<span><svg viewBox="0 0 12 12">${mark(SHAPES[i], 6, 6, 4.5, 'class="shape"')}</svg>${x.rollouts.toLocaleString()} rollouts per update</span>`).join("") +
+  `<span><span class="sw" style="background:var(--fg)"></span>frontier</span>`;
+function pareto() {
+  const fig = document.getElementById("pareto"); fig.innerHTML = "";
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"); fig.append(svg);
+  const W = Math.max(300, (fig.clientWidth || 900) - 20), H = Math.round(Math.max(260, Math.min(440, W * .48))), L = 34, R = 14, T = 12, B = 38;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Validation pass@1 against training FLOPs for every run, with the frontier of best scores");
+  if (!ALL.length) { svg.innerHTML = `<text class="empty" x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text>`; return; }
+  const every = ALL.flatMap(c => c.pts), sft = runs.find(r => r.val.length).val[0][1];
+  const x0 = Math.log(Math.min(...every.map(v => v[2]))), x1 = Math.log(Math.max(...every.map(v => v[2])));
+  const ymin = 5 * Math.floor(Math.min(sft, ...every.map(v => v[1])) / 5), ymax = 5 * Math.ceil((Math.max(...every.map(v => v[1])) + .5) / 5);
+  const X = t => L + (Math.log(t) - x0) / (x1 - x0 || 1) * (W - L - R), Y = y => T + (1 - (y - ymin) / (ymax - ymin)) * (H - T - B);
+  let s = "";
+  for (let y = ymin; y <= ymax; y += 5) s += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text class="ax" x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${y}</text>`;
+  for (let k = Math.floor(x0 / Math.LN10); k <= Math.ceil(x1 / Math.LN10); k++) for (const m of [1, 2, 5]) {
+    const t = m * 10 ** k; if (Math.log(t) < x0 - 1e-9 || Math.log(t) > x1 + 1e-9) continue;
+    s += `<line class="gl" x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${X(t)}" y="${H - B + 13}" text-anchor="middle">${m}e${k + 12}</text>`;
+  }
+  s += `<text class="ax" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">training FLOPs</text>`;
+  s += `<line class="base" x1="${L}" x2="${W - R}" y1="${Y(sft)}" y2="${Y(sft)}"/><text class="lab" x="${W - R}" y="${Y(sft) - 4}" text-anchor="end">before RL ${fmt(sft)}</text>`;
+  ALL.forEach((c, i) => { s += `<path class="run" data-i="${i}" stroke="${COLORS[c.li]}" d="${c.pts.map((v, j) => (j ? "L" : "M") + X(v[2]).toFixed(1) + "," + Y(v[1]).toFixed(1)).join("")}"/>`; });
+  s += `<path class="front" d="${FRONT.map((p, j) => (j ? `H${X(p.v[2]).toFixed(1)}V` : `M${X(p.v[2]).toFixed(1)},`) + Y(p.v[1]).toFixed(1)).join("")}H${W - R}"/>`;
+  FRONT.forEach(p => { s += mark(SHAPES[p.c.bi], +X(p.v[2]).toFixed(1), +Y(p.v[1]).toFixed(1), 4.5, `fill="${COLORS[p.c.li]}" stroke="var(--surface)" stroke-width="2"`); });
+  let lastX = -Infinity;  // name a stretch of the frontier where its setting changes, when there is room
+  FRONT.forEach((p, j) => {
+    if (j && FRONT[j - 1].c === p.c) return;
+    const px = X(p.v[2]); if (px - lastX < 78 || px < L + 76) return; lastX = px;
+    s += `<text class="lab" x="${px - 6}" y="${Y(p.v[1]) - 9}" text-anchor="end">${name(p.c)}</text>`;
+  });
+  s += `<circle class="hit" r="6" fill="none" stroke="var(--fg)" stroke-width="1.5" visibility="hidden"/>`;
+  svg.innerHTML = s;
+  const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
+  const hit = svg.querySelector(".hit"), paths = [...svg.querySelectorAll(".run")];
+  const clear = () => { tip.hidden = true; hit.setAttribute("visibility", "hidden"); paths.forEach(q => q.classList.remove("on")); };
+  svg.addEventListener("pointermove", e => {
+    const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W, py = (e.clientY - b.top) / b.height * H;
+    let best = null, d = Infinity;
+    ALL.forEach((c, i) => c.pts.forEach(v => { const q = (X(v[2]) - px) ** 2 + (Y(v[1]) - py) ** 2; if (q < d) { d = q; best = { c, i, v }; } }));
+    if (!best || d > 40 ** 2) return clear();
+    paths.forEach((q, i) => q.classList.toggle("on", i === best.i));
+    hit.setAttribute("cx", X(best.v[2])); hit.setAttribute("cy", Y(best.v[1])); hit.setAttribute("visibility", "visible");
+    tip.innerHTML = `<div class="t"><span class="sw" style="background:${COLORS[best.c.li]}"></span>${best.c.x.rollouts.toLocaleString()} rollouts per update · lr ${best.c.r.lr}</div>` +
+      `<div>${fmt(best.v[1])}% at ${flops(best.v[2])} FLOPs</div><div class="sub">${best.v[0].toLocaleString()} rollouts · step ${best.v[0] / best.c.x.per_step}` +
+      `${FRONT.some(p => p.v === best.v) ? " · on the frontier" : ""}</div>`;
+    tip.hidden = false;
+    const fx = X(best.v[2]) / W * b.width, fy = Y(best.v[1]) / H * b.height;
+    tip.style.left = (svg.offsetLeft || 0) + (fx > b.width / 2 ? fx - tip.offsetWidth - 12 : fx + 12) + "px";
+    tip.style.top = (svg.offsetTop || 0) + Math.max(0, fy - 56) + "px";
+  });
+  svg.addEventListener("pointerleave", clear);
+}
+pareto();
+if (typeof ResizeObserver !== "undefined") {
+  let w = document.getElementById("pareto").clientWidth;
+  new ResizeObserver(() => { const n = document.getElementById("pareto").clientWidth; if (n !== w) { w = n; pareto(); } }).observe(document.getElementById("pareto"));
+}
+// the frontier as stretches held by one run
+const ft = document.getElementById("ftable");
+ft.innerHTML = `<thead><tr><th class="l">Training FLOPs</th><th class="l">Rollouts</th><th>Rollouts / update</th><th>lr</th><th class="l">Pass@1 % over the stretch</th><th>Frontier points</th></tr></thead>`;
+const fb = el("tbody"), span = (a, b, f) => a === b ? f(a) : `${f(a)} – ${f(b)}`;
+FRONT.reduce((g, p) => { if (g.length && g[g.length - 1][0].c === p.c) g[g.length - 1].push(p); else g.push([p]); return g; }, []).forEach(g => {
+  const a = g[0], z = g[g.length - 1];
+  fb.append(el("tr", {}, `<td class="l">${span(a.v[2], z.v[2], flops)}</td><td class="l">${span(a.v[0], z.v[0], roll)}</td><td>${a.c.x.rollouts.toLocaleString()}</td><td>${a.c.r.lr}</td>` +
+    `<td class="l">${span(a.v[1], z.v[1], v => fmt(v)).replace("–", "→")}</td><td>${g.length}</td>`));
+});
+ft.append(fb);
 
 // best setting per budget
 const ot = document.getElementById("opt");
