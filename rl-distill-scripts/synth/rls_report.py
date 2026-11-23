@@ -10,6 +10,8 @@ count is scaled by the share W&B's per-step tflops and groups/mixed give the mix
 other groups were equally long). A validation is [rollouts, pass@1 %, trained TFLOPs, TFLOPs as counted].
 
     python rls_report.py --html /tmp/synth/rls.html [--cache /tmp/synth/rls_cache] [--note "..."] [--findings FILE]
+
+One page, a block per model size (GRIDS): the 20m, then the 100m.
 """
 import argparse
 import json
@@ -20,7 +22,7 @@ import wandb
 
 from files import read_json
 from report import S3, aws
-from rl_scale_plan import DATA, EARLY, LRS, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, cells, run_name
+from rl_scale_plan import DATA, EARLY, LRS, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells, run_name
 
 WANDB = "rl-distill/synth-chess-rls"
 KEYS = {"score": "train/score", "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one",
@@ -74,9 +76,26 @@ def points(api, root, name, per_step, best, done):
     return [[s * per_step, 100 * v, trained(s), counted[s]] for s, v in best["history"]]
 
 
-def run(api, root, prompts, lr):
+COMMON = """<p>Scaling laws of RL hyperparameters, after DeepSeek LLM (arXiv 2401.02954, section 3.1): which batch size and learning
+      rate are best at each compute budget. Each model, pretrained on 1B tokens and fine-tuned on our 410M search traces, is
+      trained with GRPO + PPO clip × TIS (cap 2): group size 16, four updates per step, 20 warmup steps, then a constant learning
+      rate, on the whole B1 pool (about 24,800 puzzles). Every run validates on the same 300 held-out B1 puzzles × 16 samples
+      every 32,768 rollouts (runs of up to 512 rollouts per update also at 8,192 and 16,384), so each batch size and learning
+      rate has a score at the same compute budgets. Because the rate is constant, a run's score at a smaller budget is exactly
+      what a run planned for that budget would get.</p>"""
+# size -> (page title, prompts per update -> budget, the grid's rates, each batch size's rates, the grid's paragraph)
+GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {p: v[0] for p, v in PROMPTS.items()}, LRS, cells, """<p>The grid is eight batch sizes, 32 to 4,096 rollouts per update, by five learning rates a factor √2 apart, 4e-5 to 1.6e-4.
+      Runs train to 2M rollouts; batches 64 and 128 stop at 1M and batch 32 at 524k. The first, sparser grid also ran 1e-5 and
+      2e-5 at some batch sizes (to 1M rollouts), shown in gray. A run stops early only after three validations in a row below
+      half its starting score.</p>"""),
+         "100m": ("Chess RL Batch × LR, 100M", {p: v[0] for p, v in WIDE.items()}, WIDE_LRS, lambda p: list(WIDE_LRS), """<p>A wide first grid for this size: four batch sizes, 64 to 4,096 rollouts per update, by four learning rates a factor 2
+      apart, 2e-5 to 1.6e-4. Runs train to 1M rollouts, 2M for the largest batch. The trainer leaves groups with zero advantage
+      out of the update. A run stops early only after three validations in a row below half its starting score.</p>""")}
+
+
+def run(api, root, prompts, lr, size):
     """One run: its validations (points), its training curves as [rollouts, value]."""
-    name, per_step = run_name(prompts, lr), MINIBATCHES * prompts * N
+    name, per_step = run_name(prompts, lr, size), MINIBATCHES * prompts * N
     d = os.path.join(root, name)
     get = lambda f: read_json(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else None
     best, done, early = get("best.json"), get("COMPLETE.json"), get("../" + name + "_early/best.json")
@@ -92,17 +111,19 @@ def run(api, root, prompts, lr):
             "train": {k: [[s * per_step, 100 * v if k in PERCENT else v] for s, v in c] for k, c in curves.items()}}
 
 
-def collect(cache):
+def collect(cache, size):
+    _, budgets, core, rates, grid = GRIDS[size]
     root = os.path.join(cache, "rls")
     aws(["aws", "s3", "sync", "--delete", "--only-show-errors", f"{S3}/runs/{DATA}/rls", root, "--exclude", "*",
          "--include", "*/best.json", "--include", "*/COMPLETE.json", "--include", "*/job.log"])
     api = wandb.Api()
-    every = sorted({lr for p in PROMPTS for lr in cells(p)})
+    every = sorted({lr for p in budgets for lr in rates(p)})
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "lrs": [f"{x:g}" for x in every],
-            "core": [f"{x:g}" for x in LRS], "val_rollouts": VAL_ROLLOUTS, "early": EARLY, "n": N, "minibatches": MINIBATCHES,
-            "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": PROMPTS[p][0],
-                         "runs": [run(api, root, p, lr) if lr in cells(p) else None for lr in every]}
-                        for p in sorted(PROMPTS)]}
+            "core": [f"{x:g}" for x in core], "val_rollouts": VAL_ROLLOUTS, "early": EARLY, "n": N, "minibatches": MINIBATCHES,
+            "model": size.upper(), "grid": grid, "estimated": size == "20m",
+            "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": budgets[p],
+                         "runs": [run(api, root, p, lr, size) if lr in rates(p) else None for lr in every]}
+                        for p in sorted(budgets)]}
 
 
 if __name__ == "__main__":
@@ -112,7 +133,8 @@ if __name__ == "__main__":
     ap.add_argument("--note", default="")
     ap.add_argument("--findings")
     a = ap.parse_args()
-    data = {**collect(a.cache), "note": a.note,
+    sizes = [collect(a.cache, size) for size in GRIDS]
+    data = {"updated": sizes[0]["updated"], "intro": COMMON, "sizes": sizes, "note": a.note,
             "findings": [x for x in open(a.findings).read().splitlines() if x.strip()] if a.findings else []}
     page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rls_report.html")).read()
     with open(a.html, "w") as f:
