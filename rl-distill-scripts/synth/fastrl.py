@@ -5,7 +5,10 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
 - rl.n samples per prompt at temperature 1 from the fp16 policy (model.Decoder); the log-prob and entropy of every
   sampled token are kept (the behaviour policy for TIS).
 - Reward: the task's judge score (maze: a shortest path to the goal; sudoku: a valid completed grid).
-- GRPO advantage: (r - group mean) / (group unbiased std + 1e-6).
+- GRPO advantage: (r - group mean) / (group unbiased std + 1e-6). A group whose samples all score the same has zero
+  advantages and no gradient: it is sampled and judged but left out of the update's forward and backward passes
+  (trained), and its tokens still count in the mini-batch's token mean. The training TFLOPs count sampling for every
+  rollout and the update (with the pi_old forward) for the trained ones only; tflops/update_skipped is the rest.
 - --minibatches k optimizer steps per batch (the batch's prompts in k consecutive mini-batches, one pass). pi_old is
   the policy before the step's first update. Each token's loss is the PPO clip loss max(-A rho, -A clip(rho, 1 - 0.2,
   1 + 0.28)), rho = pi / pi_old, bounded by -10 A for A < 0 (dual clip), times the detached token TIS weight
@@ -61,6 +64,11 @@ def grpo_advantage(scores, n):
 CLIP_LOW, CLIP_HIGH, CLIP_C = 0.2, 0.28, 10.0  # the math RL recipe's PPO clip range and dual clip
 STATS = ("actor/pg_loss", "actor/pg_clipfrac", "actor/ppo_kl", "actor/pg_clipfrac_lower", "rollout_corr/tis_capped_frac",
          "rollout_corr/log_ratio_old_rollout")
+
+
+def trained(adv, n):
+    """The groups (consecutive n rows of adv, (B, R)) with a nonzero advantage, (B / n,) bool: the update runs on them."""
+    return (adv != 0).view(len(adv) // n, -1).any(1)
 
 
 def ppo_tis_loss(logp, old_logp, rollout_logp, adv, mask, tokens, cap):
@@ -143,7 +151,7 @@ class Trainer:
         self.val = val[self.rank * V:(self.rank + 1) * V].cuda()
         self.val_parsed = self.task.parse(self.val)
         self.order = PromptOrder(len(self.train), a.batch, a.seed)
-        self.step, self.flops = 0, {"gen": 0.0, "update_actor": 0.0, "total": 0.0}
+        self.step, self.flops = 0, {"gen": 0.0, "update_actor": 0.0, "update_skipped": 0.0, "total": 0.0}
         self.best = self.new_best()
         os.makedirs(a.out, exist_ok=True)
         self.ckpt = os.path.join(a.out, "ckpt.pt")
@@ -166,6 +174,8 @@ class Trainer:
                 self.best = {**self.new_best(), "previous": self.best}
         else:
             torch.manual_seed(a.seed + 1000 * self.rank)
+        # a run from before the update left zero-advantage groups out counted their TFLOPs up to here (rls_report.py)
+        self.best.setdefault("skip_from_step", self.step)
         wandb.init(project=a.wandb_project, id=a.wandb_id, name=a.wandb_id, resume="allow", dir=a.out,
                    mode=None if self.rank == 0 else "disabled",
                    config={**vars(a), "rl": self.r, "base_synth": {k: v for k, v in self.synth.items() if k != "config"}})
@@ -183,30 +193,41 @@ class Trainer:
         means = all_mean(torch.tensor(list(out.values()), device="cuda")).tolist()
         return {f"val/{k}": x for k, x in zip(out, means)}
 
-    def micro_batches(self, M, lens, Lp, R):
-        """Each mini-batch's (M rows) micro-batches: consecutive whole prompts (n rows each) while their rows, at the
-        longest response among them, hold no more context than self.micro rows of full-length responses (Lp + R tokens
-        each), the configured micro-batch's memory (train_logprobs holds every row's prompt and response)."""
+    def micro_batches(self, bounds, lens, Lp, R):
+        """Each mini-batch's (rows [start, stop) of bounds; none if empty) micro-batches: consecutive whole prompts (n
+        rows each) while their rows, at the longest response among them, hold no more context than self.micro rows of
+        full-length responses (Lp + R tokens each), the configured micro-batch's memory (train_logprobs holds every row's
+        prompt and response)."""
         n, cap, out = self.n, self.micro * (Lp + R), []
-        for j in range(0, len(lens), M):
-            mb, a, top = [], j, 0
-            for g in range(j, j + M, n):
+        for start, stop in bounds:
+            mb, a, top = [], start, 0
+            for g in range(start, stop, n):
                 top_g = max(top, *lens[g:g + n])
                 if g > a and (g + n - a) * (Lp + top_g) > cap:
                     mb.append(slice(a, g))
                     a, top_g = g, max(lens[g:g + n])
                 top = top_g
-            out.append(mb + [slice(a, j + M)])
+            out.append(mb + [slice(a, stop)] if stop > start else [])
         return out
 
     def update(self, prompts, tok, rollout_logp, adv, mask, plen=None):
         """The step's a.minibatches optimizer steps on this rank's rows (grouped n per prompt; mini-batch j = the j-th
-        1/k of them; plen: the prompts' lengths, if right-padded); returns the actor metrics, means over the mini-batches."""
+        1/k of them; plen: the prompts' lengths, if right-padded). Only the trained groups (a nonzero advantage) go
+        through the model; a mini-batch's token mean is over all its rows, and one without a trained row still takes its
+        optimizer step, on a zero gradient. Returns the actor metrics, means over the mini-batches (the loss stats: sums
+        over the trained rows' tokens over the mini-batch's token count), and the trained rows ((rows,) bool)."""
         n, k = self.n, self.a.minibatches
         M = len(tok) // k  # rows per mini-batch
         assert M % n == 0, (len(tok), k, n)
+        tokens = [all_sum(mask[j * M:(j + 1) * M].sum().float()) / self.world for j in range(k)]
+        Lp = prompts.shape[1] if plen is None else int(plen.max())
+        keep = trained(adv, n)
+        rows = keep.repeat_interleave(n)
+        stops = (n * keep.view(k, -1).sum(1).cumsum(0)).tolist()  # the mini-batches' trained rows, consecutive
+        prompts, tok, rollout_logp, adv, mask = prompts[keep], tok[rows], rollout_logp[rows], adv[rows], mask[rows]
+        plen = None if plen is None else plen[keep]
         lens = [max(x, 2) for x in (mask.shape[1] - first_true(mask.flip(1))).tolist()]  # through the last trained token
-        micro = self.micro_batches(M, lens, prompts.shape[1] if plen is None else int(plen.max()), mask.shape[1])
+        micro = self.micro_batches(list(zip([0, *stops], stops)), lens, Lp, mask.shape[1])
         g = lambda s: slice(s.start // n, s.stop // n)
         logprobs = lambda w, s: self.model.train_logprobs(  # >= 1 response query for train_logprobs
             w, prompts[g(s)], tok[s, :max(lens[s])] % ENV, n, None if plen is None else plen[g(s)])
@@ -215,16 +236,17 @@ class Trainer:
             old = {s.start: logprobs(w, s) for mb in micro[1:] for s in mb}
         stats, norms = [], []
         for j in range(k):
-            tokens = all_sum(mask[j * M:(j + 1) * M].sum().float()) / self.world
-            st = 0
+            st = torch.zeros(len(STATS), device=tok.device)
             for s in micro[j]:
                 logp = logprobs(self.weights16(), s)
                 r = logp.shape[1]
                 loss, st_s = ppo_tis_loss(logp, old[s.start] if j else logp.detach(), rollout_logp[s, :r], adv[s, :r],
-                                          mask[s, :r].float(), tokens, self.r["tis_cap"])
+                                          mask[s, :r].float(), tokens[j], self.r["tis_cap"])
                 self.scaler.scale(loss).backward()
                 st = st + st_s
             for p in self.params.values():
+                if p.grad is None:  # no trained row on this rank
+                    p.grad = torch.zeros_like(p)
                 all_mean(p.grad)
             self.scaler.unscale_(self.opt)
             norms.append(torch.nn.utils.clip_grad_norm_(self.params.values(), 1.0))
@@ -232,7 +254,7 @@ class Trainer:
             self.scaler.update()
             self.opt.zero_grad(set_to_none=True)
             stats.append(all_mean(st))
-        return {**dict(zip(STATS, torch.stack(stats).mean(0).tolist())), "actor/grad_norm": torch.stack(norms).mean().item()}
+        return {**dict(zip(STATS, torch.stack(stats).mean(0).tolist())), "actor/grad_norm": torch.stack(norms).mean().item()}, rows
 
     def train_step(self):
         n = self.n
@@ -258,15 +280,17 @@ class Trainer:
         for group in self.opt.param_groups:
             group["lr"] = lr
         plen = None if script is None else script["plen"]
-        metrics = self.update(prompts, tok, logp * mask, adv, mask, plen)
+        metrics, rows = self.update(prompts, tok, logp * mask, adv, mask, plen)
         torch.cuda.synchronize()
         t3 = time.perf_counter()
         seqlens = (prompts.shape[1] if plen is None else plen.repeat_interleave(n)) + mask.shape[1] - first_true(mask.flip(1))
-        fwd = train_tflops(self.hf, seqlens) / 3
-        old = train_tflops(self.hf, seqlens[len(seqlens) // self.a.minibatches:]) / 3  # pi_old of the later mini-batches
-        gen, upd = all_sum(torch.tensor([fwd, 3 * fwd + old], device="cuda")).tolist()
-        for key, x in (("gen", gen), ("update_actor", upd), ("total", gen + upd)):
-            self.flops[key] += x
+        later = torch.arange(len(seqlens), device="cuda") >= len(seqlens) // self.a.minibatches
+        # forward + backward, and the pi_old forward of the later mini-batches: of the trained rows, and of every row
+        cost = lambda r: train_tflops(self.hf, seqlens[r]) + train_tflops(self.hf, seqlens[r & later]) / 3
+        fwd, upd, every = train_tflops(self.hf, seqlens) / 3, cost(rows), cost(torch.ones_like(rows))
+        gen, upd, skip = all_sum(torch.tensor([fwd, upd, every - upd], device="cuda")).tolist()
+        for key, x in (("gen", gen), ("update_actor", upd), ("update_skipped", skip), ("total", gen + upd)):
+            self.flops[key] = self.flops.get(key, 0.0) + x  # a checkpoint from before update_skipped lacks it
         maskf = mask.float()
         if script is None:  # hit the response cap
             clipped = ~(tok == EOS).any(1)
@@ -282,7 +306,7 @@ class Trainer:
             **{f"train/{k}": x.item() for k, x in zip(out, stats[3:])},
             **{f"groups/{k}": x.item() for k, x in zip(("all_zero", "all_one", "mixed"), all_mean(groups))},
             "timing_s/gen": t1 - t0, "timing_s/reward": t2 - t1, "timing_s/update_actor": t3 - t2,
-            "tflops/gen": gen, "tflops/update_actor": upd, "tflops/total": gen + upd,
+            "tflops/gen": gen, "tflops/update_actor": upd, "tflops/update_skipped": skip, "tflops/total": gen + upd,
             **{f"tflops/cumulative_{k}": x for k, x in self.flops.items()},
             "training/global_step": self.step, "perf/max_memory_allocated_gb": torch.cuda.max_memory_allocated() / 2 ** 30})
         return metrics

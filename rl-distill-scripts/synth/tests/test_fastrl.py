@@ -108,10 +108,12 @@ def test_micro_batches_hold_whole_prompts_within_the_full_length_budget():
     """At full-length responses the micro-batches are rl.micro rows (2 prompts of 4); short responses fill a mini-batch
     in one; a long prompt starts a new micro-batch once the context would pass rl.micro full-length rows."""
     tr = argparse.Namespace(n=4, micro=8)
-    mb = lambda lens: [[(s.start, s.stop) for s in m] for m in fastrl.Trainer.micro_batches(tr, 16, lens, 10, 100)]
+    mb = lambda lens, bounds=((0, 16), (16, 32)): [
+        [(s.start, s.stop) for s in m] for m in fastrl.Trainer.micro_batches(tr, bounds, lens, 10, 100)]
     assert mb([100] * 32) == [[(0, 8), (8, 16)], [(16, 24), (24, 32)]]
     assert mb([2] * 32) == [[(0, 16)], [(16, 32)]]
     assert mb([2] * 12 + [100] * 4 + [2] * 16) == [[(0, 12), (12, 16)], [(16, 32)]]  # 16 rows x 110 > 8 x 110
+    assert mb([100] * 12, ((0, 4), (4, 4), (4, 12))) == [[(0, 4)], [], [(4, 12)]]  # mini-batches of trained rows only
 
 
 def test_ppo_tis_loss_matches_reference():
@@ -178,7 +180,11 @@ def test_val_at(base, sudoku_data, tmp_path):
     tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 4)), "val_rollouts": 192, "val_at": [64, 128]}))
     tr.validate = lambda: {"val/score": 0.5}
     tr.run()
-    assert [h[0] for h in json.load(open(tmp_path / "best.json"))["history"]] == [0, 1, 2, 3, 4]
+    best = json.load(open(tmp_path / "best.json"))
+    assert [h[0] for h in best["history"]] == [0, 1, 2, 3, 4] and best["skip_from_step"] == 0
+    f = tr.flops  # sampling for every rollout; the update only for the trained ones
+    assert f["total"] == f["gen"] + f["update_actor"] and f["gen"] > 0
+    assert math.isclose(f["update_actor"] + f["update_skipped"], 3 * f["gen"], rel_tol=1e-9)  # one mini-batch: no pi_old forward
     with pytest.raises(AssertionError):  # not a whole number of steps
         fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path / "x", 3)), "val_at": [100]}))
 
@@ -200,7 +206,8 @@ def dp_update(a):
     """One fastrl training step's update (a.minibatches optimizer steps, a.micro-row micro-batches) from the base on a
     fixed random batch of 8 prompts x 16 samples, this rank's share of it (the prompts of each mini-batch split over the
     ranks, as train_step does); rank 0 saves AdamW's first moment (a fixed linear combination of the steps' clipped
-    gradients) and the metrics to a.out."""
+    gradients) and the metrics to a.out. a.zero: prompts whose advantages are zero; a.train_all: they go through the
+    model all the same (fastrl before it left them out)."""
     import torch.distributed as dist
     from tasks import EOS
     tr = object.__new__(fastrl.Trainer)
@@ -224,10 +231,15 @@ def dp_update(a):
     mask = (torch.arange(R) <= lens[:, None])
     old = -3 * torch.rand(G * n, R, generator=g) * mask
     adv = torch.randn(G * n, 1, generator=g) * mask
+    for z in getattr(a, "zero", ()):
+        adv[z * n:(z + 1) * n] = 0
+    if getattr(a, "train_all", False):
+        fastrl.trained = lambda adv, n: torch.ones(len(adv) // n, dtype=torch.bool, device=adv.device)
     mine = torch.arange(G).reshape(a.minibatches, tr.world, -1)[:, tr.rank].reshape(-1)
     rows = (mine[:, None] * n + torch.arange(n)).reshape(-1)
-    m = tr.update(prompts[mine].cuda(), tok[rows].cuda(), old[rows].cuda(), adv[rows].cuda(), mask[rows].cuda())
+    m, kept = tr.update(prompts[mine].cuda(), tok[rows].cuda(), old[rows].cuda(), adv[rows].cuda(), mask[rows].cuda())
     assert tr.opt.state_dict()["state"][0]["step"] == a.minibatches
+    assert kept.tolist() == [a_.any().item() for a_ in adv[rows] != 0] or getattr(a, "train_all", False)
     if tr.rank == 0:
         torch.save({"moment": {k_: tr.opt.state[p]["exp_avg"] for k_, p in tr.params.items()}, "metrics": m}, a.out)
 
@@ -256,6 +268,26 @@ def test_update_does_not_depend_on_micro_batches_or_gpus(base, sudoku_data, tmp_
             assert abs(out[0]["metrics"][key] - o["metrics"][key]) <= tol * max(1.0, abs(out[0]["metrics"][key])), key
     if minibatches == 2:  # the second mini-batch is off-policy
         assert out[0]["metrics"]["actor/ppo_kl"] != 0
+
+
+@pytest.mark.parametrize("zero", [(1, 6), (4, 5, 6, 7), tuple(range(8))])
+def test_update_leaves_out_zero_advantage_groups(base, sudoku_data, tmp_path, zero):
+    """Groups with zero advantages do not go through the model, and the update is the one that trains them too: the same
+    gradients (AdamW's first moment after the 2 mini-batches' steps), loss and gradient norm, in fp32 up to float
+    rounding. Also when a whole mini-batch (prompts 4-7), or the whole batch, has zero advantages: its optimizer step
+    runs on a zero gradient."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    out = []
+    for train_all in (False, True):
+        a = argparse.Namespace(base=base, data=sudoku_data, out=str(tmp_path / f"all{train_all}.pt"), batch=8, gpus=1,
+                               dtype="float32", micro=32, minibatches=2, zero=zero, train_all=train_all)
+        fastrl.launch(a, dp_update)
+        out.append(torch.load(a.out))
+    flat = lambda o: torch.cat([o["moment"][k].flatten() for k in sorted(o["moment"])])
+    assert (flat(out[0]) - flat(out[1])).norm().item() <= 1e-5 * flat(out[1]).norm().item()
+    assert (flat(out[0]).norm().item() == 0) == (len(zero) == 8)
+    for key in ("actor/pg_loss", "actor/grad_norm"):
+        assert abs(out[0]["metrics"][key] - out[1]["metrics"][key]) <= 1e-5 * max(1.0, abs(out[1]["metrics"][key])), key
 
 
 def test_two_rank_train_and_resume(base, sudoku_data, tmp_path):
