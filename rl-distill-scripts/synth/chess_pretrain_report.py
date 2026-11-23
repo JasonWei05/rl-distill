@@ -17,9 +17,11 @@ from files import read_json
 from pretrain import run_name
 from report import S3, aws
 
-SIZES, LRS, TOKENS = ["50m", "100m", "200m", "410m"], [5e-4, 1e-3, 2e-3, 4e-3, 8e-3, 1.6e-2], 1e9  # the lr sweep
+SIZES, LRS, TOKENS = ["20m", "32m", "50m", "100m", "200m", "410m"], [5e-4, 1e-3, 2e-3, 4e-3, 8e-3, 1.6e-2], 1e9  # the lr sweep
 HIGHER = ("50m", "100m")  # the sizes still improving at lr 4e-3: they also ran 8e-3 and 1.6e-2
+SMALL = ("20m", "32m")  # added 11-23: sweep 2e-3 ... 1.6e-2, budgets 1B and 5B, SFT on the noinj traces only
 BUDGETS = [1e9, 5e9, 10e9]  # the token budgets a size runs at the lr it picked (the 1B run is the sweep's)
+SIZE_BUDGETS = {s: [1e9, 5e9] for s in SMALL}
 PICKED = {"50m": 4e-3, "100m": 4e-3, "200m": 2e-3, "410m": 2e-3}  # the sweep's lr per size (200m: 2e-3 and 4e-3 tied, the lower one)
 POD = {("410m", 5e9): "chess-pt6", ("410m", 10e9): "chess-pt6", ("200m", 10e9): "chess-pt6",  # the budget runs on pods
        ("100m", 10e9): "chess-pt5", ("50m", 10e9): "chess-pt5"}  # (dedicated GPUs; pt6 data parallel); the others: devbox
@@ -27,19 +29,21 @@ CHECKS = {"50m": [(2e-3, 5e9)]}  # a budget at a lower rate too: does a longer r
 STEP_TOKENS = 256_000  # configs/chess_pretrain.yaml pretrain.step_tokens
 # their released checkpoints pretrained on ~1.1B tokens (HF pavelslab-nyu/Chess-Pretrain-Models model_<size>_1.1B), on
 # our validation games packed as ours are (pretrain.nll, 2026-11-21)
-THEIRS = {"50m": 0.5275, "100m": 0.5160, "200m": 0.5270, "410m": 0.5103}
+THEIRS = {"50m": 0.5275, "100m": 0.5160, "200m": 0.5270, "410m": 0.5103}  # (none for 20m / 32m)
 POINTS = 160  # validation points kept per run (every 10 steps on disk)
 
 
 def where(size, lr, tokens):
     """Where each run ran: a ScaleTrain pod (chess-pt2: borrowed GPUs, the others dedicated) or the devbox."""
+    if size in SMALL:
+        return "chess-pts-5b" if tokens > TOKENS else "chess-pts-lr0" if lr in (2e-3, 8e-3) else "chess-pts-lr1"
     if tokens > TOKENS:
         return POD.get((size, tokens), "devbox")
     return "devbox" if lr > 4e-3 else "chess-pt1" if lr in (5e-4, 2e-3) else "chess-pt2" if size in ("200m", "410m") else "devbox"
 
 
 def lrs(size):
-    return [lr for lr in LRS if lr <= 4e-3 or size in HIGHER]
+    return [lr for lr in LRS if lr >= 2e-3] if size in SMALL else [lr for lr in LRS if lr <= 4e-3 or size in HIGHER]
 
 
 def run(root, size, lr, tokens=TOKENS):
@@ -111,11 +115,11 @@ def collect(cache):
              "--exclude", "*", "--include", "*/step*.json", "--include", "*/DONE"])
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "tokens": TOKENS, "lrs": [f"{lr:g}" for lr in LRS],
             "budgets": BUDGETS,
-            "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS[s], "runs": [run(cache, s, lr) for lr in lrs(s)],
+            "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS.get(s), "runs": [run(cache, s, lr) for lr in lrs(s)],
                        "picked": f"{PICKED[s]:g}" if s in PICKED else None,
-                       "grid": [run(cache, s, PICKED[s], t) for t in BUDGETS] if s in PICKED else [],
+                       "grid": [run(cache, s, PICKED[s], t) for t in SIZE_BUDGETS.get(s, BUDGETS)] if s in PICKED else [],
                        "checks": [run(cache, s, lr, t) for lr, t in CHECKS.get(s, [])],
-                       "post": [evals(post, s, t, PICKED[s]) for t in BUDGETS] if s in PICKED else [],
+                       "post": [evals(post, s, t, PICKED[s]) for t in BUDGETS] if s in PICKED and s not in SMALL else [],
                        "cot": [cot_evals(cot, s, t, PICKED[s]) for t in BUDGETS[:2]] if s in PICKED else []} for s in SIZES]}
 
 

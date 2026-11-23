@@ -1,13 +1,15 @@
 """sft_plan_cot410.py <out dir> <pretrain run>...: per pretrained model, one plan (pod) with SFT on the new 410m traces
 (data chess_cot410_inj and chess_cot410_noinj) at the run's pretraining lr (configs: batch 64, 1875 steps, pretraining
-schedule), bf16 compute, plus eval_curve.py (B1-B5, n 16, every 250th step and the last) next to each SFT, each on its own GPU."""
-import json, re, sys
-CHUNK = {"50m": 16, "100m": 8, "200m": 8, "410m": 4}
+schedule), bf16 compute, plus eval_curve.py (B1-B5, n 16, every 250th step and the last) next to each SFT, each on its own GPU.
+VARIANTS=noinj (env) plans only the not-injected SFT (the 20m / 32m models, 11-23)."""
+import json, os, re, sys
+CHUNK = {"20m": 16, "32m": 16, "50m": 16, "100m": 8, "200m": 8, "410m": 4}
+VARIANTS = os.environ.get("VARIANTS", "inj noinj").split()
 for run in sys.argv[2:]:
     size, lr = run.split("_")[0], float(re.search(r"_lr([\d.e-]+)_s", run).group(1))
     name, init = f"{run}_sftlr{lr:g}", f"chess/bases_pt/{run}"
     sfts, evals = [], []
-    for v in ("inj", "noinj"):
+    for v in VARIANTS:
         d = f"chess_cot410_{v}"
         sft = f"runs/{d}/sft/{name}"
         sfts.append({"run": sft, "done": "DONE", "inputs": [init], "share": 1.0, "gpus": 1, "cmds": [
@@ -15,5 +17,5 @@ for run in sys.argv[2:]:
              "--lr", f"{lr:g}", "--dtype", "bfloat16", "--wandb-project", f"synth-{d}-sft", "--wandb-id", f"{d}-sft-{name}"]]})
         evals.append({"run": f"runs/{d}/sft_eval/{name}", "done": "DONE", "inputs": [sft], "share": 1.0, "gpus": 1, "cmds": [
             ["eval_curve.py", "--run", sft, "--data", f"data/{d}", "--n", "16", "--every", "250", "--out", f"runs/{d}/sft_eval/{name}"]]})
-    json.dump({"data": ["chess_cot410_inj", "chess_cot410_noinj"], "jobs": sfts + evals}, open(f"{sys.argv[1]}/cot410-{size}-{run.split('_')[1]}.json", "w"), indent=1)
+    json.dump({"data": [f"chess_cot410_{v}" for v in VARIANTS], "jobs": sfts + evals}, open(f"{sys.argv[1]}/cot410-{size}-{run.split('_')[1]}.json", "w"), indent=1)
     print(run, "->", [j["run"] for j in sfts + evals])
