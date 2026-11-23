@@ -17,12 +17,13 @@ FIRST: the preliminary grid (lr 1e-5 .. 1.6e-4, 2x apart; 2^20 rollouts, 2^21 at
 runs per GPU). Its 16- and 64-prompt runs at LRS continue to 2^21 (the done marker COMPLETE.json removed on S3 first);
 its 4- and 16-prompt runs at LRS are run again for their first 32,768 rollouts as <run>_early, for the EARLY validations.
 
-Eight 4-GPU pods; the BORROWED ones run on borrowed capacity (preemptible; a relaunched pod resumes from S3). A run has a
+PODS: (GPUs, borrowed capacity: preemptible; a relaunched pod resumes from S3). A run has a
 GPU to itself, except 2 and 4 prompts (four / two per GPU) and 8 prompts (two per GPU); 256 prompts run on 4 GPUs and
 128 on 2 (4,096 rollouts per step on each GPU, the sampler's best throughput; a 44 GB KV budget: at 60 a rank fills its
 GPU, 79 GB, and the first backward fails to allocate).
 (Launched 2026-11-23 16:36Z as four pods with the later jobs queued; at 17:50Z mid, b1024 and big were restarted with
-these plans and the queued jobs moved to the borrowed pods. The 16-prompt runs shared GPUs in pairs until then.)
+these plans and the queued jobs moved to new pods, half of them on borrowed capacity; 4-GPU pods stayed queued, so the
+one-GPU and two-GPU jobs went to 2-GPU pods at 18:20Z. The 16-prompt runs shared GPUs in pairs until 17:50Z.)
 bench.py on an H100, s per step alone at 4 / 16 / 64 prompts per update: 5.3 / 11.4 / 38.6, a validation 39-43 s; two
 16-prompt runs on a GPU 17.7 each; four 4-prompt runs 10.3 each (2x the throughput); four 16-prompt runs do not fit
 (22 GB each at an 12 GB KV budget). The preliminary grid: about 48 / 49 / 98 / 63 rollouts per second per run at
@@ -78,7 +79,8 @@ def early(prompts):
     return [job(prompts, lr, early=True) for lr in LRS if lr in FIRST[prompts]]
 
 
-BORROWED = ("xa", "xb", "xc", "xd")
+PODS = {"small": (4, False), "mid": (4, False), "b1024": (4, False), "big": (4, False), "xc": (4, True),
+        "xa1": (2, False), "xa2": (2, True), "xb1": (2, False), "xb2": (2, True), "xd1": (2, False), "xd2": (2, True)}
 
 
 def plans():
@@ -87,10 +89,13 @@ def plans():
             "mid": [*runs(16, share=1.0), *runs(4, share=0.5), *runs(32, LRS[:1]), *early(16)],
             "b1024": [*runs(64), *runs(32, LRS[2:4])],
             "big": [*runs(256, LRS[1:2]), *runs(128, LRS[:2])],
-            "xa": [*runs(16, first=True, share=1.0), *runs(32, LRS[1:2])],
-            "xb": [*runs(64, first=True), *runs(32, LRS[4:])],
             "xc": [*runs(256, LRS[3:4]), *runs(128, LRS[4:])],
-            "xd": runs(128, LRS[2:4])}
+            "xa1": runs(16, first=True, share=1.0)[:2],
+            "xa2": [*runs(16, first=True, share=1.0)[2:], *runs(32, LRS[1:2])],
+            "xb1": runs(64, first=True)[:2],
+            "xb2": [*runs(64, first=True)[2:], *runs(32, LRS[4:])],
+            "xd1": runs(128, LRS[2:3]), "xd2": runs(128, LRS[3:4])}
+    assert set(jobs) == set(PODS)
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
 
