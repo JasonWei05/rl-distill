@@ -12,7 +12,426 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
-## 2026-11-19 — chess SFT on all 180 trace shards (2.3x data), 20M / 50M / 100M (running)
+## 2026-11-23 — chess models on the Hugging Face Hub (done)
+
+- **What (user):** the final models in one collection on HF account JWei05, **private**:
+  https://huggingface.co/collections/JWei05/chess-pretraining-from-scratch-and-sft-20m-410m-6b049e0119251bf659661ba8
+  - 13 pretrained: `chess-<size>-{1b,5b}-pretrain` for 20m ... 410m at each size's picked lr, plus
+    `chess-410m-10b-pretrain` (the cot410 trace proposal model);
+  - 12 SFT: `chess-<size>-{1b,5b}-sft`, the cot410 noinj SFT at its final step (1875).
+- **Model cards:** architecture, B1-B5 scores (SFT: with CoT, n 16, pass@1 / pass@16 per band; pretrained: no-CoT
+  greedy / pass@1 / pass@16 from pretrain_eval.py, run on 11-23 for the four 20m / 32m models, stored with the others
+  under runs/chess_big_bos/nocot_eval/), pretraining config, the size's 1B lr sweep, SFT config and trace recipe, usage
+  (`pip install transformers chess`, `trust_remote_code=True` for the released LAN tokenizer).
+- **Script:** `synth/hf_upload.py` (`stage` exports and writes the cards under /tmp/synth/hf_upload; `upload` creates the
+  repos and the collection; `--public` for public). Token: the repo `.env` HF_TOKEN (fine-grained, JWei05, repo.write +
+  collection.write). Checked: two staged repos load with plain transformers and predict sensible next moves.
+
+## 2026-11-23 — chess pretraining: the 20M and 32M sizes (done 04:55Z)
+
+- **Goal (user):** add the two smaller sizes of their table (20M: 6 layers x 512; 32M: 8 x 512, new `model.ARCH["32m"]`,
+  31.5M parameters) to the pretraining suite: a 1B-token lr sweep (2e-3, 4e-3, 8e-3, 1.6e-2), a 5B run at the best
+  rate, then SFT on the cot410 noinj traces of the 1B and 5B models at that rate (+ eval_curve n16), all on the
+  pretraining page.
+- **Sweep:** `plan.py pretrain --sizes 32m 20m --tokens 1e9 --lrs 2e-3 4e-3 8e-3 1.6e-2 --pods 2`; pods chess-pts-lr0
+  (2e-3, 8e-3) and chess-pts-lr1 (4e-3, 1.6e-2), 4 GPUs each, borrowing false, code `65de9128`; runs
+  `runs/chess_pretrain/pretrain/<size>_1B_lr<lr>_s0`.
+- **Sweep done 01:45Z** (final validation loss at 1B tokens; picked in bold):
+
+  | size | 2e-3 | 4e-3 | 8e-3 | 1.6e-2 |
+  |---|---|---|---|---|
+  | 20m | 0.5633 | 0.5554 | **0.5461** | 0.5546 |
+  | 32m | 0.5257 | 0.5202 | **0.5123** | 0.5201 |
+
+  Both pick 8e-3, inside the range (50m picked 4e-3 at 0.4960).
+- **5B runs** at 8e-3: pods chess-pts-5b-20m / chess-pts-5b-32m (1 GPU each, borrowing false).
+- **SFT** (`synth/launch_small_sft.sh`: export the final checkpoint to `chess/bases_pt/<run>`, then
+  `VARIANTS=noinj sft_plan_cot410.py`, SFT lr = the pretraining lr 8e-3, chunk 16): pods chess-pts-sft-<size>-1b
+  launched 01:35Z / 01:48Z; the 5B ones are launched by /tmp/synth/small_5b_sft.sh when the 5B DONE lands.
+- **Page:** `chess_pretrain_report.py` covers 20m / 32m (`3bd44f57`): no released reference checkpoint for them.
+- **Results (done 04:55Z).** Final pretraining validation loss and B1-B5 after the noinj SFT (step 1875, n 16;
+  pass@1 / pass@16 %, then B1..B5 pass@1):
+
+  | model | val loss | after SFT | B1 / B2 / B3 / B4 / B5 |
+  |---|---|---|---|
+  | 20m 1B (lr 8e-3) | 0.5461 | 10.7 / 42.8 | 26 / 15 / 9 / 3 / 1 |
+  | 20m 5B | 0.4931 | 15.4 / 49.6 | 37 / 23 / 11 / 4 / 2 |
+  | 32m 1B (lr 8e-3) | 0.5123 | 16.6 / 51.3 | 40 / 25 / 12 / 5 / 1 |
+  | 32m 5B | 0.4677 | 21.2 / 56.9 | 49 / 32 / 16 / 6 / 2 |
+  | 50m 1B (lr 4e-3, for reference) | 0.4960 | 22.8 / 57.1 | 53 / 35 / 18 / 6 / 2 |
+  | 50m 5B | 0.4509 | 28.0 / 61.0 | 60 / 44 / 24 / 9 / 3 |
+
+  All SFTs were still improving at their last step. 5x the pretraining tokens is worth about one size step (20m 5B ~
+  32m 1B; 32m 5B ~ 50m 1B). Pods all finished; the 5B SFTs were launched by /tmp/synth/small_5b_sft.sh.
+
+## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (done 11-23 19:40Z)
+
+**Stopped 11-23 19:40Z (user).** 22 of 32 runs had early-stopped; the other 10 (slow low-lr B1 runs, 50M B4 at 2e-5)
+were stopped by hand (supervisors STOP + tmux kill, jobs job_dc1o7tvui2bg07np0dk0, job_dc1o7tob78d0089852p0,
+job_dc1o7vfui2bg07np0dkg, job_dc1o7vob78d007kn3el0, job_dc1o820b78d0089852pg cancelled by ID; `STOPPED.json` next to
+each run; their `ckpt.pt` / `best_hf` are kept). Best validation pass@1 (%, 300 val puzzles x 16; SFT start from the
+4-sample validation):
+
+| band / model | SFT | 2e-6 | 5e-6 | 1e-5 | 2e-5 |
+|---|---|---|---|---|---|
+| B1 50M | 57.0 | 71.2 | 76.4 | 78.5 | **80.4** |
+| B1 100M | 61.8 | 75.8 | 77.9 | 80.7 | **82.1** |
+| B1 200M | 65.7 | 79.1 | 81.8 | **84.3** | 83.7 |
+| B1 410M | 72.7 | 79.8 | 82.6 | 83.0 | **83.5** |
+| B4 50M | 7.0 | 7.4 | 7.8 | 7.7 | **9.1** |
+| B4 100M | 6.4 | 8.2 | 8.4 | 8.9 | **9.7** |
+| B4 200M | 9.4 | 10.0 | 10.4 | 10.7 | **11.0** |
+| B4 410M | 11.2 | 10.4 | 10.4 | 10.9 | **11.6** |
+
+2e-5 (the top of the grid) is best or tied everywhere; 5e-5 untested. B1 saturates near 83-84% for 200M / 410M; B4
+moves at most ~3 points.
+
+
+**Resumed 11-23 ~00:10Z with 16 validation samples per puzzle (user; was 4).** All 32 runs resume from their latest
+`ckpt.pt` (B1 ~step 190-330), including the 6 early-stopped B4 runs (`COMPLETE.json` moved to `COMPLETE_val4.json`).
+fastrl `rl.restart_best_on_val_n_change`: the 4-sample best record is kept as `best.json` "previous", the best and
+patience restart with a validation at the resume step. The 4-sample best weights were copied to `best_hf_val4/` first.
+New per-step metrics `groups/{all_zero,all_one,mixed}` (fraction of puzzles whose 4 rollouts are all wrong / all right /
+mixed). Code `cecaac5f`, same pods / run dirs / W&B runs.
+
+**Restarted ~21:00Z (user):** validation every 10 steps (was 20), early stop after 15 validations in a row below the best,
+where a tie resets the count (new fastrl option `rl.tie_resets_patience`; best_hf stays the first checkpoint to reach the
+best). Warmup was already 20 steps, not 20 updates: fastrl sets the lr once per step for all 4 updates. The first launch
+(`rl/`, W&B synth-chess-rlb, ~30 steps) was stopped and its 8 jobs cancelled by ID. Restart: runs in
+`runs/chess_rlb_<band>/rl2/`, W&B synth-chess-rlb2, pods `chess-rlb2-<size>-<band>`, code `f5a4def3`.
+Page: https://claude.ai/artifact/CPSWHeuCnXeyrmnPYDzQ6s (`synth/rlb_report.py`).
+
+- **Goal:** pick an RL lr per size before the main RL runs.
+- **Bases:** the 1B-token pretrained models SFT'd on the cot410 noinj traces, final step 1875, exported to
+  `chess/bases/cot410noinj_<size>_1B@1875`.
+- **Data:** `chess_rlb_b1` / `chess_rlb_b4` (`synth/rl_band_data.py`), the band's 3,000 train puzzles from `rl_bands.py`.
+  Validation on the band's 300 val puzzles x 4 samples every 20 steps. The meta.json keeps the noinj config's frozen
+  sections, so fastrl's same_build check passes; rows match data.py's rl rows byte for byte.
+- **Recipe:** `fastrl.py`: GRPO, PPO clip x TIS (cap 2), group size 4, 4 updates per step, 20 warmup steps, 2,000 steps,
+  no early stop.
+  - Prompts per update / micro-batch: 50M 128 / 32; 100M 64 / 16; 200M 32 / 8; 410M 16 / 4.
+  - lrs: 2e-6, 5e-6, 1e-5, 2e-5 (5e-5 dropped: the earlier grid collapsed at <= 256 rollouts per update).
+- **Compute:** 8 pods `chess-rlb-<size>-<band>` (4 GPUs, borrowing false, one run per GPU), code `588ceb30`, plans
+  `synth/rl_band_plan.py`. Runs `runs/chess_rlb_<band>/rl/<size>_1B_noinj_b<P>x4_n4_lr<lr>`, W&B synth-chess-rlb.
+
+## 2026-11-22 — chess: band-balanced RL puzzle sets, B1-B4 x (3000 train + 300 val) (done)
+
+- **Goal:** equal-size RL train/val sets per rating band, disjoint from each other and from all SFT data.
+- **Script:** `synth/rl_bands.py` (seed 0). Output `/tmp/jw_chess/rl_bands/{train,val}.csv` and `stats.json`, also on S3 at
+  `s3://scale-ml/genai/rl-distill/synth/chess/rl_bands/`. Same schema as the released RL CSVs with `_source` = existing_rl, so
+  either file can be a config's `rl:` path.
+- **Pool:** the union of `rl_dataset.csv` and `rl_dataset_easy_skewed.csv` (71,567 puzzles), banded by `_bin`
+  (B1 [800,1200), B2 [1200,1600), B3 [1600,2000), B4 [2000,2400)). B5 was not used, at the user's request.
+- **Dropped:**
+  - anything sharing a PuzzleId, FEN or source game with the full SFT pool (91,619 puzzles) or the B1-B5 benchmark: 1 puzzle;
+  - 6,215 with no game text (`ctx`);
+  - 12 whose game text doesn't end at the puzzle's FEN;
+  - 84 with prompts over 512 tokens.
+- **Available after filtering:** B1 25,100; B2 19,045; B3 10,450; B4 6,007.
+- **Split:** train and val are disjoint by source game. Median train ratings: B1 1013, B2 1392, B3 1775, B4 2272
+  (B4 spans the full 2000-2399, unlike the SFT pool's B4).
+
+## 2026-11-22 — chess: new search-trace CoT from our 410m (10B tokens), answer injected vs not, SFT of the 1B / 5B models (done 11-22 ~15:50Z)
+
+**Goal (user).** Make our own SFT traces with their recipe, sampled from our 410m pretrained on 10B tokens: 40k puzzles,
+10k from each of B1-B4. Two variants: *inj* (their --inject_answer: the solution's first move is always a candidate and
+the full solution line is one of its lines) and *noinj* (the model's own candidates and rollouts only). SFT both on all
+eight 1B / 5B pretrained models at batch 64, each run's pretraining lr and the pretraining schedule (5% warmup, cosine
+to 10% of peak), 3 epochs (1875 steps); B1-B5 evals during training.
+
+**Their generator, read.** In the label-stripped `trajectory_sep` format our SFT reads, Stockfish only set the hidden
+labels and the rollouts per candidate (budget 10 x candidates split by a Stockfish uncertainty weight); the answer after
+</T> is always the puzzle's solution. Their rollout parser stops a line at the first pawn move: in the released traces
+pawn moves are 11% of candidate moves but 885 of ~520k later moves, so lines average 3.9 plies against the sampled 5.
+Lines on the correct move track the puzzle's length (corr 0.70, the injected solution line); other lines do not (0.09).
+
+**Generator.** `synth/cot_gen.py` (no Stockfish): 16 first-move samples (16 more if fewer than 8 distinct legal), the
+first 8 distinct legal ones; 10 rollouts per candidate, depth ~ Lognormal(mean 5, sigma 0.4) in [1, 20] plies, any legal
+move parsed (pawns included), a line ends at its depth, an illegal word, game over or <eos>; exact repeats dropped;
+candidates and lines shuffled; the answer copied from the released trace of the same puzzle. vLLM (bf16, T 1). Puzzles:
+`cot_gen.py select` (seed 0) from the SFT-pool puzzles with a released trace in the 178 training shards, plus the 937
+held-out val puzzles (all B1). CPU smoke test (2 puzzles): responses ~950-1140 tokens (released: 681 mean).
+Pods chess-cotgen-a / -b (4 GPUs each, borrowed, code `7ea9c884`, plans /tmp/synth/plans/chess-cotgen-{a,b}.json,
+16 shards -> s3://.../synth/chess/cot410/gen/shard-XX/gen.jsonl). Then `cot_gen.py assemble` ->
+/tmp/jw_chess/traces/cot410_{inj,noinj} (train-000.json, val-000.json; tasks.Chess reads that layout) and
+`data.py --config configs/chess_cot410_{inj,noinj}.yaml`.
+
+**Generation, done 07:36Z.** First pods (code `7ea9c884`) failed in vLLM's flash-attn backend (the image's
+flash_attn.cute does not import: cutlass ThrMma) -> Triton attention (`57737932`). That run (gen/) sampled candidates
+as distinct moves among 2 x 16 samples: only 4.3-5.2 distinct per puzzle (our 410m is sharp; their 7.2 came from
+replacing every unparsed sample with a uniformly random legal move), so it was replaced: v2 (`a80c2812`, gen2/, pods
+chess-cotgen2-{a,b}, ~11 min per 2,560-puzzle shard) takes 8 candidates without replacement from the model's
+distribution over the legal moves (Gumbel top-8 on every legal move's scored log-prob).
+
+| set | puzzles | correct move among the model's 8 | candidates | their prob. mass | lines inj / noinj | plies per line |
+|---|---|---|---|---|---|---|
+| B1 | 10,000 | 98.5% | 7.79 | 0.968 | 64.4 / 64.2 | 4.65 |
+| B2 | 10,000 | 95.2% | 7.80 | 0.957 | 65.7 / 65.4 | 4.70 |
+| B3 | 10,000 | 93.3% | 7.76 | 0.954 | 67.0 / 66.6 | 4.74 |
+| B4 | 10,000 | 92.7% | 7.74 | 0.952 | 68.0 / 67.4 | 4.76 |
+| val (B1) | 937 | 98.3% | 7.79 | 0.970 | 64.5 / 64.3 | 4.66 |
+
+Rollout ends: depth 81%, <eos> 13%, game over 5%, illegal word 0.6%. Data (`data.py`, 0 traces dropped): train 40,000,
+val 937; response tokens mean 1,164 / p99 1,520 / max 1,730 (inj), 1,157 (noinj); released set 681. ~46M CoT tokens.
+S3: data/chess_cot410_{inj,noinj}, chess/traces/cot410_{inj,noinj}, chess/traces/cot410_stats.json.
+
+**SFT.** configs chess_cot410_{inj,noinj}.yaml (batch 64, sft.min_lr_frac 0.1, warmup 94, 1875 steps, checkpoints every
+125, val every 25). One 4-GPU pod per base model (plans /tmp/synth/plans/cot410-<size>-<tokens>.json from scratchpad
+sft_plan_cot410.py; pods chess-cot410-<size>-<tokens>, code `a80c2812`, launched 07:41Z): SFT inj and noinj, eval_curve
+n 16 every 250 steps + last, each on its own GPU; runs runs/chess_cot410_{inj,noinj}/sft/<run>_sftlr<lr>, evals sft_eval/.
+Pods first failed to launch (TAG with capital B: invalid k8s name) -> lowercase tags; 6 of 8 queued as borrowed, moved
+to dedicated (borrowing false). All 8 COMPLETE, no failed jobs (~8 h, the evals dominate: traces 1.7x longer).
+
+**Results** (B1-B5 pass@1 / pass@16 %, n 16, best checkpoint; `synth/cot410_results.py`). old = released traces
+(77k, batch 256, 896 steps, pretraining lr, 13 warmup steps, cosine to 1e-5); inj / noinj = our 40k traces, batch 64, 1875 steps.
+
+| model | old | inj | noinj | inj B1 / B5 | noinj B1 / B5 |
+|---|---|---|---|---|---|
+| 50m 1B | 19.3 / 55.1 | 22.4 / 57.2 | 22.8 / 57.1 | 50 / 2 | 53 / 2 |
+| 100m 1B | 21.7 / 57.7 | 24.7 / 58.4 | 25.4 / 59.9 | 53 / 2 | 56 / 2 |
+| 200m 1B | 24.1 / 58.6 | 27.5 / 60.7 | 28.1 / 60.3 | 58 / 2 | 61 / 2 |
+| 410m 1B | 26.6 / 61.5 | 30.7 / 63.7 | 30.9 / 63.1 | 64 / 3 | 65 / 4 |
+| 50m 5B | 25.1 / 60.1 | 27.2 / 62.1 | 28.0 / 61.0 | 57 / 3 | 60 / 3 |
+| 100m 5B | 28.4 / 63.6 | 31.5 / 65.3 | 32.0 / 64.0 | 62 / 4 | 65 / 3 |
+| 200m 5B | 35.0 / 66.7 | 38.0 / 65.9 | 37.9 / 66.0 | 73 / 4 | 74 / 4 |
+| 410m 5B | 36.1 / 66.0 | 40.1 / 66.6 | 39.5 / 65.9 | 76 / 4 | 77 / 3 |
+
+New traces beat the old SFT by +2 to +4 pass@1 for every model (pass@16 -0.8 to +2.2). inj vs noinj: within 0.8
+pass@1 everywhere (noinj higher in 6 of 8). B5 unchanged (2-4%). The new-vs-old gap is confounded: proposal model,
+pawn-parse fix, 8 real candidates, 40k vs 77k traces, batch 64 x 1875 steps and the lr schedule all changed together.
+Best checkpoint = last (1875) or 1750 everywhere.
+
+---
+
+## 2026-11-20 — chess pretraining from scratch: pretrain.py on a shared trainer, games packed whole into rows (done 11-21: lr sweep, 1B / 5B / 10B runs, SFT and B1-B5 for all 12)
+
+**Goal (user).** Redo the pretraining for a suite of sizes (50M / 100M / 200M / 410M) x token budgets with one tuned
+recipe; a pretrain.py that shares its machinery with sft.py, clean, benchmarked and tested. Later the same day: every
+pretraining block must start at the beginning of a game (fixed-size packing, no variable-length rows), and <bos> / <eos>
+used the same way in pretraining, SFT, RL and evaluation.
+
+**Why redo it.** The released checkpoints (HF chess-pre-to-post, 135 pretraining repos) come from a sweep over FLOP
+budgets (tokens = alpha C / 6N: no two sizes at the same tokens), one lr for every size (Table 3: 1e-3 -> 1e-4, 524K
+tokens / step; every logged 6.5e18 / 3.3e19 run instead 2e-3 -> 1e-5 at 262K), master weights and AdamW state in bf16
+(`latest/model.safetensors` is BF16, optimizer.bin 2 x params x 2 bytes), and our 100M base (0.53B tokens) got only
+~1-2K steps. Their loader also cuts the stream of games into 1024-token blocks: 13.3% of the tokens sit in the game cut
+at a block's start, with no opening in context; their released 100M / 1.07B scores 0.78 on those and 0.51 on the rest
+(0.545 over cut blocks of our validation files; their log: 0.551 on theirs).
+
+**Code (`synth/`).** `supervised.py`: what `sft.py` and `pretrain.py` share (batches made in the background, AdamW +
+warmup-cosine lr, the resumable run: checkpoints, state, records, logging, the step loop); `sft.py` on it (317 -> 210
+lines; a refactor: chess fp32 per-step losses identical to the old code over 8 steps, sudoku bf16 equal through step 20,
+then the usual run-to-run noise). `corpus.py`: an HF repo of token files -> uint8 parts + held-out validation games
+(resumable, waits out the hub's rate limit); `games`, `packed`. `pretrain.py`: one size / token budget / lr / seed per
+run. `bench_pretrain.py`; `configs/chess_pretrain.yaml`; `plan.py pretrain`; `model.py`: the Qwen3 sizes 20m ... 410m
+(their released configs; 100m = 101,534,208 parameters, their count) and HF init for Qwen3 (Qwen2 init bit-identical to
+before); `export.py` takes pretraining runs (-> `sft.py --init`); `tasks.Chess(bos=true)`: RL / evaluation prompts start
+with <bos> as the SFT rows and the pretraining games do (off for the existing datasets: their released pipeline has none).
+
+**Data.** HF chess-pre-to-post/pretrain_v1_20b @07dd1b70 (= pavelslab-nyu/pretrain_v1_54B): Blitz / Rapid Lichess games
+of 2022, >= 10 plies, average Elo 800-3000 "sampled to balance" (no Elo in the tokens, no histogram published),
+decontaminated against the puzzle sets; 47,090 files, ~54B tokens; a game is <bos>, LAN moves, <eos> (mean 70.5 plies,
+230 tokens; 25.4% end in mate; e4 60%, d4 26%). The games are already in a shuffled order (length / mate / opening
+autocorrelation at lag 1 within noise over 1.27M games; per-file spread = chance). Corpus: files [0, 2) validation
+(2,294,009 tokens, 9,920 games), the next 9,216 files = 36 parts = 10,571,717,412 tokens, on the devbox at
+/tmp/synth/data/chess_pretrain (not on S3 yet).
+
+**Layout and recipe.** Step s trains on the games beginning in its 256,000 tokens of the fixed order (parts in order,
+each part's games in a seeded permutation: every run reads a prefix of the same batches), packed whole, first-fit
+decreasing, into 256 rows of 1024: every row starts at a game's <bos>, 251-252 rows used (97.7% of a batch is games);
+ordinary causal attention; loss on every token after its game's <bos>. One run per token budget (no slicing a longer
+run); AdamW (0.9, 0.95), weight decay 0.1 (not on the norms), clip 1.0, warmup 5% of the steps, cosine to 10% of the
+peak lr; fp32 masters, bf16 compiled forward; validation loss before the first step and every 10 steps (user; ~26% more
+time: a pass over the validation games costs ~2.6 steps), 10 checkpoints. lr per size from a sweep
+at 1B tokens (planned: 5e-4, 1e-3, 2e-3, 4e-3). Tried and dropped (user: no variable length): one game per row with
+variable shapes (100M 242K tokens/s: the static compile is lost), a per-game attention mask (249K).
+
+**Speed (devbox H100, game tokens / s, a run alone).** 20m 1.84M (64 rows per forward, 8 GB), 50m 690K (64, 20 GB),
+100m 394K (32, 16 GB), 200m 202K (32, 31 GB), 410m 113K (16, 28 GB): 1B tokens in 9 min / 24 min / 42 min / 83 min /
+2.5 h; 3-7% below the cut-stream layout (the padding). torch.compile 1.57x; SDPA's own GQA, bf16 norms, max-autotune:
+no gain; optimizer + clip + batch ~4 ms of a ~600 ms step; the loader packs a step in ~10 ms. Runs sharing a GPU lose
+throughput (2 x 50m -11%, 4 x -20%, 2 x 100m -19%; no MPS): one run per GPU.
+
+**Checks.** Tests: test_pretrain.py (11) and the rest of the suite, 61 single-GPU + 14 two-GPU (fastrl) passed on the
+final code. Reproduction of their logged run (100M, 1.0679B tokens, lr 2e-3 -> 1e-5, 5% warmup) on the cut-stream
+layout, before the layout change: validation 0.5356 against their checkpoint's 0.5451 on the same blocks, ahead at every
+point of the curve (0.749 vs their logged 0.768 at 10%), 421K tokens/s, 42 min
+(/tmp/synth/runs/chess_pretrain_theirs, W&B synth-chess_pretrain / repro-100m-1.07B-lr2e-3). The same run on the packed
+layout (W&B repro-packed-100m-1.07B-lr2e-3): **0.4908** over the whole validation games against their checkpoint's
+0.5099 on the same rows (375K tokens/s with the other GPUs busy, 48 min). On real batches (170 steps, 187,619 games):
+every row starts at a game's <bos>, all batches are 256 x 1024, 251-252 rows hold games, and the only games not whole
+are the two over 1024 tokens (their ends are dropped). A run whose logged loss is not finite stops (DONE "diverged").
+
+**Launched (2026-11-21 00:00Z; user: "let's begin all the sweeps ... scale-train either borrowing false or true is
+fine ... make sure the runs complete and keep checking").** lr sweep: 50m / 100m / 200m / 410m x lr {5e-4, 1e-3, 2e-3,
+4e-3} at 1B tokens (3,906 steps), seed 0, one GPU each, code `fd5ddd8c`; corpus on S3 under data/chess_pretrain (38
+objects, 10.57 GB). Pods (4 H100 each, supervised, `launch_synth_st.sh`): chess-pt1 (borrowing false,
+job_dc0du0dc6hng07igrarg): lr 5e-4 and 2e-3; chess-pt2 (borrowing true, job_dc0du0bg81n007me05i0): lr 1e-3 and 4e-3.
+Plans /tmp/synth/plans/chess-pt-lr-{0,1}.json (`plan.py pretrain ... --pods 2`); runs
+s3://.../synth/runs/chess_pretrain/pretrain/<size>_1B_lr<lr>_s0; W&B rl-distill/synth-chess_pretrain
+(chess_pretrain-<run>). About 3.5 h per pod (410m: ~3.2 h a run with the validation every 10 steps).
+
+**00:13-00:23Z, chess-pt2 preempted twice (borrowed GPUs).** Its first pod ran 10 minutes, the second 2; the runs
+had no state past step 0 (a checkpoint every 391 steps: ~20 min for 410m), so each preemption sent them back to the
+start. Fix (`35301836`): `pretrain.py --state-minutes 10` (plan.py passes it) saves the resumable state alone between
+checkpoints, so a preempted run loses at most ~15 min (10 + the 5-minute S3 sync). chess-pt2 stopped (supervisor STOP,
+job_dc0du0bg81n007me05i0 CANCELED) and relaunched on `35301836` with plan /tmp/synth/plans/chess-pt2.json (the same 8
+runs; they resume from S3). chess-pt1 (dedicated GPUs) was not touched: its runs stay on `fd5ddd8c`.
+
+**02:37Z, queued runs moved to the devbox (user: "for the ones that are queued, just use local").** chess-pt2
+(job_dc0e94bg81n0088bqg40 CANCELED after its 200m runs finished) relaunched with its two 410m runs only (2 GPUs, code
+`61baf5ca`, plan /tmp/synth/plans/chess-pt2b.json); the four runs waiting behind them (100m and 50m at lr 1e-3 and 4e-3)
+run on devbox GPUs 1-4 through `pack.py --gpu-ids` (tmux pt-local, scratchpad run_pt_local.sh, plan
+/tmp/synth/plans/pt-local-a.json; same run dirs on S3). chess-pt1 keeps its plan: its two 50m runs start there when its
+100m runs end (~02:57Z); pulling them out would have needed a restart of its 410m runs.
+
+**03:22Z, higher rates for the 50m and 100m (user: "should we try a higher learning rate for 50M and 100M").** Both were
+still improving at the top rate of the sweep (50m: 1e-3 0.5162, 4e-3 0.4960 done; 100m: 5e-4 0.5198, 2e-3 0.4935 done,
+4e-3 already 0.4936 at 835M tokens), so lr 8e-3 and 1.6e-2 run for both at 1B tokens on devbox GPUs 3, 4, 6, 7 (tmux
+pt-local2, plan /tmp/synth/plans/pt-local-hi.json; a run that diverges stops itself). 410m: lr 2e-3 done at 0.4708
+(5e-4 0.4901); 1e-3 and 4e-3 still training on chess-pt2 (preempted again 01:49, 03:10; resumed from the saved states).
+
+**03:30Z, chess-pt1 done (COMPLETE receipt, no failed runs); 03:34Z, token budgets started for the 200m and 410m.**
+Sweep results so far (final validation loss, 1B tokens): 50m 5e-4 0.5403, 1e-3 0.5162, 2e-3 0.5053, 4e-3 0.4960; 100m
+5e-4 0.5198, 1e-3 0.5005, 2e-3 0.4935, 4e-3 0.4858; 200m as below; 410m 5e-4 0.4901, 2e-3 0.4708 (1e-3 / 4e-3 at step
+3,080: 0.4851 / 0.4843 against 0.4809 for 2e-3 there). Picks: **410m lr 2e-3** (ahead of both neighbours at every
+matched step); **200m lr 2e-3** (2e-3 and 4e-3 tied, never more than 0.001 apart: the lower one). 2B and 5B runs at
+those rates (`plan.py pretrain --sizes 410m 200m --tokens 2e9 5e9 --lrs 2e-3`, /tmp/synth/plans/pt-grid-big.json):
+pod chess-pt3 (borrowing false, 2 GPUs, job_dc0h2f3g81n008ec1big, code `d77c33eb`, plan /tmp/synth/plans/chess-pt3.json):
+410m 5B, 200m 5B, then 410m 2B (~16 h: the validation every 10 steps is ~25-30% of a run's time); 200m 2B on devbox
+GPU 1 (tmux pt-local3, plan /tmp/synth/plans/pt-local-200m-2B.json). The 50m / 100m budgets wait for their 8e-3 and
+1.6e-2 runs (both trail 4e-3 at equal steps so far; the 50m at 1.6e-2 spikes: validation loss 4.4 at step 1,660).
+
+**03:49-03:57Z, 50m / 100m picks and their budgets; a rate check at 5B (user: "for more tokens, do we want a slightly
+lower learning rate").** 50m at 8e-3 / 1.6e-2 finished at 0.5109 / 0.5111 (4e-3: 0.4960); 100m at 8e-3 trails 4e-3 by
+0.02 at equal steps (and is behind 2e-3): **50m and 100m lr 4e-3**. 410m sweep complete 04:11Z (chess-pt2 COMPLETE):
+5e-4 0.4901, 1e-3 0.4754, 2e-3 0.4708, 4e-3 0.4733. Devbox runs (`pack.py --gpu-ids`, scratchpad run_pt_local.sh):
+100m 5B at 4e-3 (GPU 2, tmux pt-local4, 03:49Z); 50m 5B at 4e-3 **and at 2e-3** (GPUs 6, 7, tmux pt-local5, 03:57Z):
+Bjorck et al. 2024 (arXiv 2409.19913) fit the optimal lr ~ tokens^-0.32 (steeper for 50M / 125M models), i.e. ~0.8x at
+2B, 0.6x at 5B, 0.48x at 10B of the 1B rate; the pair measures it here. 100m 2B and 50m 2B at 4e-3 start on GPUs 3, 4
+when the 100m higher-rate runs end (scratchpad start_when_free.sh, tmux pt-local6). If 2e-3 wins at 5B: rerun the
+larger sizes' 5B at half their 1B rate and use half or less for any 10B run (none launched).
+
+**04:22Z, lr sweep complete (20 runs, 1B tokens, final validation loss; picked rate in bold).**
+
+| size | 5e-4 | 1e-3 | 2e-3 | 4e-3 | 8e-3 | 1.6e-2 | their ~1.1B ckpt |
+|---|---|---|---|---|---|---|---|
+| 50m | 0.5403 | 0.5162 | 0.5053 | **0.4960** | 0.5109 | 0.5111 | 0.5275 |
+| 100m | 0.5198 | 0.5005 | 0.4935 | **0.4858** | 0.4955 | 0.5202 | 0.5160 |
+| 200m | 0.4964 | 0.4851 | **0.4785** | 0.4780 | - | - | 0.5270 |
+| 410m | 0.4901 | 0.4754 | **0.4708** | 0.4733 | - | - | 0.5103 |
+
+100m 2B and 50m 2B at 4e-3 started 04:22Z (devbox GPUs 3, 4, tmux pt-local6). Budget runs now training: chess-pt3
+(410m 5B, 200m 5B; 410m 2B queued; ~19 h at the 410m's ~17 steps / min with the validation every 10 steps), devbox
+(200m 2B, 100m 5B, 100m 2B, 50m 5B at 4e-3 and 2e-3, 50m 2B).
+
+**05:11Z, the budgets are 1B, 5B and 10B, all at the 1B rate (user: "let's just try 1B, 5B, and 10B all at the optimal
+1B learning rate").** No lower-rate twins; the queued 50m 5B at 1e-3 was dropped before it started; the 2B runs already
+going finish (they cost no extra pod time) and the 50m 5B at 2e-3 finishes as the one measurement of what the simpler
+rule costs (it leads the 4e-3 run by 0.005 at 1.9B tokens, having passed it at 0.8B). 10B runs (39,062 steps; the
+corpus holds 10.57B tokens): pod chess-pt4 (borrowing false, 2 GPUs, job_dc0ig4e4lfmg08birpl0, code `7338e42a`,
+DEADLINE_HOURS 72, plan /tmp/synth/plans/chess-pt4.json): 410m 10B and 200m 10B at 2e-3; devbox: 100m 10B at 4e-3
+(GPU 4 after the 50m 2B, tmux pt-local7) and 50m 10B at 4e-3 (GPU 3 after the 100m 2B, tmux pt-local8). Measured
+steps / min with the validation every 10 steps: 50m 113, 100m 66, 200m 34, 410m 19, so the 10B runs take about 5.8,
+9.8, 19 and 35 h (the 410m 10B ends ~16:00Z on 11-22). Raw HF downloads (/tmp/synth/hf/chess_pretrain, 40 GB) deleted.
+
+**05:25-06:00Z, all budget runs on pods; 2B dropped; SFT + evals of the pretrained models (user goal: 1B / 5B / 10B at
+the 1B rates, rerun a run at half its lr on a loss spike or rising validation loss; then SFT on the larger set at the
+size's pretraining lr and B1-B5 for every model; user: "we dont care about 2B"; "some kind of eval after pretraining ...
+no cot").** chess-pt5 (dedicated, 2 GPUs, job_dc0imsacpo5008912q30): 100m 10B and 50m 10B at 4e-3. 2B runs killed
+(100m, 200m; 50m had finished); chess-pt3's S3 plan drops the 410m 2B (its running pack may still start it ~13:10Z:
+ignore). Watcher (scratchpad pt_progress.py) flags SPIKE (a validation point 0.03 over the best before it, after 10%
+of the steps) and RISING (the last three points over the best before them). SFT data `data/chess_big_bos`
+(configs/chess_big_bos.yaml: chess_big with task.bos true; train / val byte-identical to chess_big, test / dev / rl
+prompts gain the leading <bos>). `sft.py --lr` / `plan.py sft --lr`. Pod chess-sft1b (dedicated, 4 GPUs,
+job_dc0itm2cpo5008912q50, code ca3b1061): SFT of the four 1B models (chess/bases_pt/<run>) at 4e-3 / 2e-3 (chunks 16 /
+8 / 8 / 4) + eval_curve n16 (runs/chess_big_bos/sft/<run>_sftlr<lr>, sft_eval/). The 5B / 10B models: scratchpad
+sft_when_ready.sh exports each final checkpoint as its DONE lands and launches pod chess-sft-<size>-<tokens> (2 GPUs:
+SFT, eval_curve, no-CoT eval; code a3586f3b). No-CoT eval: `pretrain_eval.py` (data/chess_nocot/puzzles.json, 1,484
+puzzles, 4,284 solver turns): greedy over legal moves, exact pass@k for free T=1 sampling. 1B models (B1-B5 greedy /
+pass@1 / pass@16, %): 50m 16.4 / 8.4 / 37.1, 100m 17.4 / 9.7 / 39.9, 200m 19.1 / 10.3 / 42.0, 410m 19.8 / 11.2 / 43.4
+(runs/chess_big_bos/nocot_eval/<run>/EVAL.json).
+
+**06:15-07:35Z, faster pretraining and SFT (user: "let's try to finish these pretrains quickly ... use the current big SFT
+dataset ... Don't make a new one").** `pretrain.py` data parallel (`3ced4231`; supervised.py: one process per visible GPU,
+gradient sum before the clip; checked on pod chess-ddptest: 50m on 2 GPUs tracks 1 GPU step for step, 2.0x; 410m on 4
+GPUs 3.7x). chess-pt3 (job_dc0h2f3g81n008ec1big) and chess-pt4 (job_dc0ig4e4lfmg08birpl0) CANCELED 06:39Z; their runs
+resumed from their 06:29Z states: pod chess-pt6 (dedicated, 8 GPUs, job_dc0jpcqcpo5008912q9g): 410m 10B on 4 GPUs (1.78
+steps/s), 200m 10B on 2 (1.59), 410m 5B on 2 (0.86); 200m 5B on devbox GPUs 6, 7 (tmux pt-local9). All pretraining
+expected done ~15:30Z. 50m 5B rate check final: lr 4e-3 0.4509, 2e-3 0.4508 (a tie: the 1B rate costs nothing at 5B).
+SFT in fp32 compute (chess_big's sft.dtype) ran the 410m at 0.031 steps/s; bf16 compute (fp32 weights) 0.21 (7x):
+`sft.py --dtype` (`58b6a390`); every new SFT uses bf16, under runs/chess_big_bos/sft16 / sft16_eval (the fp32 1B and
+50m-5B SFT pods were canceled at ~step 100-450 and rerun). chess-sft1b relaunched on borrowed GPUs (job
+job_dc0khqqcpo5007hv0lj0: the dedicated queue was full); sft_when_ready.sh launches its pods on borrowed GPUs too.
+
+**15:00Z, all pretraining done** (12 runs at max_steps; no SPIKE / RISING flag, no half-lr rerun needed). Final
+validation loss:
+
+| size (lr) | 1B | 5B | 10B |
+|---|---|---|---|
+| 50m (4e-3) | 0.4960 | 0.4509 | 0.4409 |
+| 100m (4e-3) | 0.4858 | 0.4388 | 0.4304 |
+| 200m (2e-3) | 0.4785 | 0.4284 | 0.4170 |
+| 410m (2e-3) | 0.4708 | 0.4229 | 0.4121 |
+
+B1-B5 (%, pass@1 / pass@16; no CoT = pretrain_eval.py, SFT = best checkpoint, n16, all best at step 896):
+50m 1B 8.4/37.1 -> SFT 19.3/55.1; 50m 5B 14.9/50.8 -> 25.1/60.1; 50m 10B 17.4/54.5 -> 24.9/60.6; 100m 1B 9.7/39.9 ->
+21.7/57.7; 100m 5B 17.9/56.1 -> 28.4/63.7; 200m 1B 10.3/42.0 -> 24.1/58.6; 200m 5B 20.1/59.0 -> 35.0/66.7; 410m 1B
+11.2/43.4 -> 26.6/61.5. Remaining SFT pods (borrowed): 410m 5B, 410m 10B, 100m 10B, 200m 10B. Evals cut to every 128th
+SFT step + the last (`eval_curve.py --every`, `271e4f4f`; 29 checkpoints at 20-30 min each for the 410m were ~14 h).
+
+**17:40Z, all 12 models pretrained, fine-tuned and evaluated (DONE).** B1-B5, %: no CoT (pretrain_eval.py) and after SFT
+(chess_big_bos, size's pretraining lr, bf16, 896 steps; best checkpoint, n16; per-band SFT pass@1 B1/B2/B3/B4/B5):
+
+| model | no CoT pass@1 / pass@16 | SFT pass@1 / pass@16 (step) | SFT pass@1 by band |
+|---|---|---|---|
+| 50m 1B | 8.4 / 37.1 | 19.3 / 55.1 (896) | 43 30 16 5 2 |
+| 50m 5B | 14.9 / 50.8 | 25.1 / 60.1 (864) | 55 38 22 7 2 |
+| 50m 10B | 17.4 / 54.5 | 24.9 / 60.6 (896) | 54 38 22 8 3 |
+| 100m 1B | 9.7 / 39.9 | 21.7 / 57.7 (896) | 48 34 17 6 3 |
+| 100m 5B | 17.9 / 56.1 | 28.4 / 63.6 (896) | 60 44 26 9 3 |
+| 100m 10B | 19.6 / 57.6 | 28.0 / 62.7 (896) | 59 44 25 9 3 |
+| 200m 1B | 10.3 / 42.0 | 24.1 / 58.6 (896) | 53 37 21 7 2 |
+| 200m 5B | 20.1 / 59.0 | 35.0 / 66.7 (896) | 69 56 33 13 5 |
+| 200m 10B | 22.9 / 62.1 | 36.7 / 68.2 (896) | 71 57 36 15 5 |
+| 410m 1B | 11.2 / 43.4 | 26.6 / 61.5 (896) | 58 41 22 8 3 |
+| 410m 5B | 20.9 / 60.0 | 36.1 / 66.0 (896) | 70 57 36 13 4 |
+| 410m 10B | 23.9 / 64.0 | 37.0 / 69.4 (896) | 70 56 39 16 4 |
+
+5B -> 10B helps 200m / 410m after SFT, not 50m / 100m (saturated). All pods finished (COMPLETE receipts, no failed
+jobs). Open next steps (not started): our own CoT generation (their generator is sft/cot_generation in chess/pre2post-chess,
+model mode; needs a Stockfish binary and a loader for our checkpoints), longer SFT, RL, band-specific RL data (RL pool:
+~27k B1, ~4.9k B5 but all rated 2401-2499; benchmark B5 runs to 3110).
+
+**Page.** https://claude.ai/artifact/FAQCw5BwC3RVDxCjZLWaNY (`chess_pretrain_report.py` + `.html`: loss by learning
+rate per size, one chart per size, every run; their released ~1.1B-token checkpoints on our validation games as the
+reference: 50m 0.5275, 100m 0.5160, 200m 0.5270, 410m 0.5103). 200m, all four done: lr 5e-4 0.4964, 1e-3 0.4851,
+2e-3 0.4785, 4e-3 0.4780.
+
+**Next.** Pick each size's lr from the sweep (final validation loss), then the token grid at that lr ({2, 5}B, as the
+user first asked; 0.5B and 10B proposed, not confirmed; the 1B cell is the sweep's best run). SFT / RL on the new
+models needs a puzzle dataset rebuilt with `bos: true` (a new config).
+
+---
+
+## 2026-11-19 — chess SFT on all 180 trace shards (2.3x data), 20M / 50M / 100M (done)
+
+**Results (all done 2026-11-20 04:25Z).** B1-B5 (1,480 puzzles) pass@1 / pass@16, %; n 16 at every checkpoint, then
+n 64 on the best-20M step (832) and the final step (896) (plan.py eval on chess-sft2c,
+runs/chess_big/eval/test_n64/model_<m>@<step>; HF exports in chess/bases_big/):
+
+| model | best n16 (step) | n64 @832 | n64 @896 | min val loss | old-set SFT @384, n64 |
+|---|---|---|---|---|---|
+| 20M (16B tok) | 11.28 / 45.47 (832) | **11.05 / 44.23** | 11.02 / 43.42 | 0.530 | 6.13 / 32.73 |
+| 50M (1.1B tok) | 10.99 / 44.80 (832) | **10.96 / 45.75** | 10.90 / 45.54 | 0.533 | 5.48 / 33.68 |
+| 100M (0.53B tok) | 8.40 / 38.31 (832) | 7.94 / 37.07 | 7.98 / 37.36 | 0.562 | 5.46 / 30.73 |
+
+The 2.3x data nearly doubles pass@1 for 20M and 50M, which now match at step 832. The 100M plateaus at ~8% (val loss
+flat from step ~830): its pretraining is 0.53B tokens (~5 per parameter vs ~800 for the 20M), so matching it would need
+a longer-pretrained 100M (released 1.1B ... 40B checkpoints). Each n64 eval took ~13 min (20M / 50M) and ~35 min
+(100M) on half a GPU, but waited ~4 h for the borrowing-true pod; the n16 per-checkpoint evals ran 2.5-6 min each.
+Tokens seen: 896 x 256 = 229,376 sequences (~3 epochs) ~= 200M tokens, ~156M of them trained response tokens
+(old set: 384 steps ~= 86M / 67M).
 
 **Goal (user).** New SFT for 20M, 50M and 100M on the extra released traces, at their lr 3e-4; the validation loss
 every 10 steps and B1-B5 pass@1 / pass@16 at every checkpoint, on the page; report each model's checkpoint equal to the
@@ -34,7 +453,30 @@ chess-big-model_*. Their pretraining also used one lr for all sizes (1e-3, cosin
 
 ---
 
-## 2026-11-19 — chess RL grid rerun at lr 2.5e-5 (all 12 configs) (running)
+## 2026-11-19 — chess RL grid rerun at lr 2.5e-5 (all 12 configs) (stopped 2026-11-20)
+
+**Stopped (user, 2026-11-20 23:07Z: "let's stop all the RL stuff").** Supervisors rl-chess-rl1 / rl-chess-rl2 stopped
+(STOP + tmux kill), jobs job_dbvjghhd2aag08e4k8ug and job_dbvjgj1d2aag07mh99lg cancelled by ID, pods gone; the six
+unfinished runs carry STOPPED.json ("all RL stopped by the user", their last step). Final best validation pass@1 (%)
+at its step, 494 puzzles x 4 samples; all runs start from the original-set SFT bases (6.1 / 5.5 / 5.5):
+
+| model, prompts x group per update | lr 5e-5 | lr 2.5e-5 | lr 1e-5 |
+|---|---|---|---|
+| 20M 16 x 4 | 6.5 @0 (early stop) | 21.1 @4700 | |
+| 20M 16 x 16 | 21.6 @4900 | 23.6 @4960 | |
+| 20M 64 x 16 | 26.5 @4480 | **28.1** @4560 | |
+| 20M 256 x 16 | 26.5 @1180 (stopped at 1340) | 24.4 @400 (stopped at 1360) | |
+| 50M 8 x 4 | 6.6 @20 (early stop) | 19.7 @4900 | |
+| 50M 8 x 16 | 19.9 @4100 | 23.6 @4200 | |
+| 50M 32 x 16 | 27.1 @4860 | 26.3 @4240 | |
+| 50M 128 x 16 | **27.7** @1580 (stopped at 1580) | 25.0 @1500 (stopped at 1740) | |
+| 100M 4 x 4 | 6.3 @0 (early stop) | 6.3 @0 (early stop) | 6.0 @0 (early stop) |
+| 100M 4 x 16 | collapsed (stopped at 580) | sliding (stopped at 1740) | 8.6 @4340 |
+| 100M 16 x 16 | collapsed (stopped at 420) | not run | 11.8 @3260 (stopped at 3800) |
+| 100M 64 x 16 | stopped at 100 | not run | 14.8 @800 (stopped at 820) |
+
+Runs without a note reached the 5,000-step cap, still improving slowly. Page (last version 198):
+https://claude.ai/artifact/GXm3oQxJ9sumK8UBTugjyE.
 
 **17:56, user: stop 100M, try 1e-5.** The 100M runs at 5e-5 / 2.5e-5 that were left (P64 n16 5e-5 at step 100, P4 n16
 2.5e-5 at step 1620 sliding to ~2%, P16 / P64 n16 2.5e-5 not started) got STOPPED.json ("replaced by 1e-5"); the four
@@ -73,7 +515,7 @@ chess-rl2 job_dbvhfb7jvrf007nh7j8g (borrowing true).
 
 ---
 
-## 2026-11-19 — chess RL grid: 20M / 50M / 100M from matched SFT bases, 4 configs each (running)
+## 2026-11-19 — chess RL grid: 20M / 50M / 100M from matched SFT bases, 4 configs each (stopped 2026-11-20: see the entry above)
 
 **Goal (user).** Take 20M, 50M and 100M with SFT bases near the 20M's benchmark score, then run the synth RL recipe
 (GRPO + PPO clip x TIS, lr 5e-5, 4 updates per step; max 5k steps with the early-stop rule), one seed per config.
