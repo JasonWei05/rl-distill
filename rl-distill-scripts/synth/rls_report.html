@@ -119,11 +119,14 @@ const block = k => `<div class="size">
   </section>
 
   <section>
-    <div class="head"><h2>Scaling laws</h2><span class="sub">fits over budgets from 32,768 rollouts · scores smoothed over 3 validations · one seed</span></div>
+    <div class="head"><h2>Scaling laws</h2><span class="sub">ridge fit from 32,768 rollouts, score fits from 131,072 · scores smoothed over 3 validations · one seed</span></div>
     <p>Where the good learning rates sit and how the best score grows with compute. Doubling the batch and multiplying the
       learning rate by √2 leaves the score about the same, so the good settings lie on a diagonal; B*/lr*² (B in rollouts per
       update) says where that diagonal is at each budget. The best score is the best cell's at each budget (equal rollouts),
-      placed at the rollouts and at the training FLOPs that cell had spent.</p>
+      placed at the rollouts and at the training FLOPs that cell had spent. Pass@1 is bounded, so besides a power law of the
+      failure rate and a log-linear line it gets ScaleRL's sigmoid, S = S₀ + (A − S₀) / (1 + (X<sub>mid</sub>/X)<sup>b</sup>),
+      with S₀ the score before RL and A the asymptote it would approach. As in ScaleRL, the score fits leave out the early
+      budgets (hollow points). Curves continue, dashed, a decade past the data.</p>
     <div class="legend" id="lawlegend-${k}"></div>
     <div class="charts" id="laws-${k}"></div>
     <div class="scroll"><table id="lawtable-${k}"></table></div>
@@ -323,17 +326,19 @@ function render(D) {
     $("lawlegend").innerHTML = `<span><svg viewBox="0 0 12 12" style="width:12px;height:12px;margin-right:6px;vertical-align:-1px"><circle cx="6" cy="6" r="4" fill="var(--fg2)"/></svg>best cell at a budget</span>` +
       `<span><span class="sw" style="background:var(--s1)"></span>power law of the failure rate (100 − pass@1)</span>` +
       `<span><span class="sw" style="background:var(--s2)"></span>log-linear</span>` +
+      `<span><span class="sw" style="background:var(--s4)"></span>sigmoid (ScaleRL)</span>` +
       `<span><span class="sw" style="background:var(--s3)"></span>ridge fit</span>`;
-    function lawChart(title, sub, axis, yOf, logY, curves, ylab) {
+    function lawChart(title, sub, axis, yOf, logY, curves, ylab, extend = 0, from = 0) {
       const W = 320, H = 210, Lm = 44, R = 12, T = 8, B = 30, P = L.points;
       const xs = P.map(AX[axis].x), ys = P.map(yOf);
       const fig = el("figure"); fig.append(el("figcaption", {}, `<b>${title}</b><span>${sub}</span>`));
       const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${title} against ${AX[axis].name}`);
       fig.append(svg);
-      const lx0 = Math.log10(Math.min(...xs)) - 0.05, lx1 = Math.log10(Math.max(...xs)) + 0.05;
+      const xmax = Math.max(...xs), lx0 = Math.log10(Math.min(...xs)) - 0.05, lx1 = Math.log10(xmax) + 0.05 + extend;
       const ty = v => logY ? Math.log10(v) : v;
-      let y0 = Math.min(...ys.map(ty)), y1 = Math.max(...ys.map(ty)); const pad = (y1 - y0) * 0.1 || 1; y0 -= pad; y1 += pad;
+      const cv = curves.flatMap(c => [0, .25, .5, .75, 1].map(t => c.f(10 ** (lx0 + (lx1 - lx0) * t)))).filter(Number.isFinite);
+      let y0 = Math.min(...ys.map(ty), ...cv.map(ty)), y1 = Math.max(...ys.map(ty), ...cv.map(ty)); const pad = (y1 - y0) * 0.1 || 1; y0 -= pad; y1 += pad;
       const X = x => Lm + (Math.log10(x) - lx0) / (lx1 - lx0) * (W - Lm - R), Y = v => T + (1 - (ty(v) - y0) / (y1 - y0)) * (H - T - B);
       let s = "";
       for (let i = 0; i <= 4; i++) { const t = y0 + (y1 - y0) * i / 4, v = logY ? 10 ** t : t;
@@ -342,10 +347,12 @@ function render(D) {
         if (Math.log10(x) < lx0 || Math.log10(x) > lx1) continue;
         s += `<line class="gl" x1="${X(x)}" x2="${X(x)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${X(x)}" y="${H - B + 12}" text-anchor="middle">${AX[axis].fmt(x)}</text>`; }
       s += `<text class="ax" x="${(Lm + W - R) / 2}" y="${H - 4}" text-anchor="middle">${AX[axis].name} (log)</text>`;
-      for (const c of curves) { let d = "";
-        for (let i = 0; i <= 60; i++) { const x = 10 ** (lx0 + (lx1 - lx0) * i / 60), v = c.f(x); d += (i ? "L" : "M") + X(x).toFixed(1) + "," + Y(v).toFixed(1); }
-        s += `<path class="line" stroke="${c.color}" d="${d}"/>`; }
-      P.forEach((p, i) => { s += `<circle cx="${X(xs[i]).toFixed(1)}" cy="${Y(ys[i]).toFixed(1)}" r="3.5" fill="var(--fg2)" stroke="var(--surface)" stroke-width="1.5"/>`; });
+      for (const c of curves) { let d = "", e = "";  // solid over the data, dashed past it
+        for (let i = 0; i <= 80; i++) { const x = 10 ** (lx0 + (lx1 - lx0) * i / 80), v = c.f(x), pt = X(x).toFixed(1) + "," + Y(v).toFixed(1);
+          if (x <= xmax) d += (d ? "L" : "M") + pt; else e += (e ? "L" : "M" + (d.split(/[ML]/).pop() || pt) + "L") + pt; }
+        s += `<path class="line" stroke="${c.color}" d="${d}"/>` + (e ? `<path class="line" stroke="${c.color}" stroke-dasharray="4 3" d="${e}"/>` : ""); }
+      P.forEach((p, i) => { const out = p.rollouts < from;
+        s += `<circle cx="${X(xs[i]).toFixed(1)}" cy="${Y(ys[i]).toFixed(1)}" r="3.5" fill="${out ? "var(--surface)" : "var(--fg2)"}" stroke="${out ? "var(--fg3)" : "var(--surface)"}" stroke-width="1.5"/>`; });
       svg.innerHTML = s;
       const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
       svg.addEventListener("pointermove", e => {
@@ -353,22 +360,27 @@ function render(D) {
         let j = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[j]) - px)) j = i; });
         const p = P[j];
         tip.innerHTML = `<div class="t">${p.rollouts.toLocaleString()} rollouts · ${flops(p.tflops)} FLOPs</div><div>${ylab}: ${logY ? ys[j].toPrecision(3) : fmt(ys[j])}</div>` +
-          `<div class="sub">best cell ${p.cell[0].toLocaleString()} rollouts per update × lr ${p.cell[1]}, pass@1 ${fmt(p.score)}</div>` +
+          `<div class="sub">best cell ${p.cell[0].toLocaleString()} rollouts per update × lr ${p.cell[1]}, pass@1 ${fmt(p.score)}${p.rollouts < from ? " · left out of the fits" : ""}</div>` +
           curves.map(c => `<div><span class="sw" style="background:${c.color}"></span>${c.label}: ${logY ? c.f(xs[j]).toPrecision(3) : fmt(c.f(xs[j]))}</div>`).join("");
         tip.hidden = false; const fx = X(xs[j]) / W * b.width; tip.style.left = (fx > b.width / 2 ? fx - tip.offsetWidth - 12 : fx + 14) + "px"; tip.style.top = "36px";
       });
       svg.addEventListener("pointerleave", () => { tip.hidden = true; });
       return fig;
     }
-    const perf = axis => lawChart(`Best pass@1 vs ${AX[axis].name}`, "both fits", axis, p => p.score, false, [
+    const sig = (g, axis, x) => g.s0 + (g.top - g.s0) / (1 + 10 ** (g.b * (g.mid - Math.log10(x / AX[axis].unit))));
+    const perf = axis => lawChart(`Best pass@1 vs ${AX[axis].name}`, "three fits", axis, p => p.score, false, [
       { f: x => 100 - ev(L[axis].power, axis, x, true), color: "var(--s1)", label: "power law" },
-      { f: x => ev(L[axis].loglin, axis, x, false), color: "var(--s2)", label: "log-linear" }], "best pass@1 %");
+      { f: x => ev(L[axis].loglin, axis, x, false), color: "var(--s2)", label: "log-linear" },
+      ...(L[axis].sigmoid ? [{ f: x => sig(L[axis].sigmoid, axis, x), color: "var(--s4)", label: "sigmoid" }] : [])], "best pass@1 %", 1, L.fit_from);
     const c = $("laws"); c.innerHTML = "";
     c.append(lawChart("Ridge position B*/lr*²", "log–log", "rollouts", p => p.ridge, true,
       [{ f: x => ev(L.rollouts.ridge, "rollouts", x, true), color: "var(--s3)", label: "fit" }], "B*/lr*²"), perf("rollouts"), perf("tflops"));
     const rows = [["Ridge position", "B*/lr*²", "ridge", law, f => `${(10 ** f.scatter).toFixed(2)}× (${f.scatter.toFixed(2)} decades)`],
                   ["Failure-rate power law", "100 − pass@1*", "power", law, f => `${(10 ** f.scatter).toFixed(3)}× (${f.scatter.toFixed(3)} decades)`],
-                  ["Log-linear", "pass@1*", "loglin", loglin, f => `${f.scatter.toFixed(2)} points`]];
+                  ["Log-linear", "pass@1*", "loglin", loglin, f => `${f.scatter.toFixed(2)} points`],
+                  ["Sigmoid (ScaleRL)", "pass@1*", "sigmoid", (g, axis) => g ? `${fmt(g.s0)} + (A − ${fmt(g.s0)}) / (1 + (${AX[axis].sym}<sub>mid</sub>/${AX[axis].sym})<sup>${g.b.toFixed(2)}</sup>), ` +
+                    `A = ${fmt(g.top)} ± ${Number.isFinite(g.top_se) ? fmt(g.top_se) : "?"}, ${AX[axis].sym}<sub>mid</sub> = ${AX[axis].fmt(10 ** g.mid * AX[axis].unit)}` : "did not converge",
+                    g => g ? `${g.scatter.toFixed(2)} points` : "–"]];
     $("lawtable").innerHTML = `<thead><tr><th class="l">Law</th><th class="l">Against rollouts N</th><th>rms scatter</th><th class="l">Against training FLOPs C</th><th>rms scatter</th></tr></thead>` +
       `<tbody>${rows.map(([name, y, key, form, sc]) => `<tr><td class="l">${name}</td><td class="l">${y} = ${form(L.rollouts[key], "rollouts")}</td><td>${sc(L.rollouts[key])}</td>` +
         `<td class="l">${y} = ${form(L.tflops[key], "tflops")}</td><td>${sc(L.tflops[key])}</td></tr>`).join("")}</tbody>`;

@@ -20,6 +20,7 @@ import os
 import time
 
 import numpy as np
+from scipy.optimize import curve_fit
 
 import wandb
 
@@ -114,12 +115,22 @@ def run(api, root, prompts, lr, size):
             "train": {k: [[s * per_step, 100 * v if k in PERCENT else v] for s, v in c] for k, c in curves.items()}}
 
 
+FIT_FROM = 2 ** 17  # the performance fits leave out the budgets below this many rollouts (warmup, early transients)
+
+
+def sigmoid(x, s0, top, b, mid):
+    """ScaleRL's compute-performance curve (Khatri et al. 2025): s0 + (top - s0) / (1 + (mid / x)^b), in log10 x and mid."""
+    return s0 + (top - s0) / (1 + 10 ** (b * (mid - x)))
+
+
 def laws(batches):
     """The scaling-law fits of one size (None without enough budgets). Each run's scores are smoothed over three
     neighbouring validations. At every budget from VAL_ROLLOUTS on that at least half the runs (and 8) have reached:
     the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
     exp(-(best - score) / 4)), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
-    100 - S* = a x^b and S* = a + b log10 x, for x the rollouts and the TFLOPs; scatter = rms residual (decades or points)."""
+    100 - S* = a x^b, S* = a + b log10 x and the sigmoid (S0, the score before RL, fixed; the asymptote at most 100), for x
+    the rollouts and the TFLOPs; the score fits use the budgets from FIT_FROM on. Scatter = rms residual (decades or
+    points); the sigmoid's asymptote also has its standard error."""
     runs = {}
     for b in batches:
         for r in b["runs"]:
@@ -142,16 +153,30 @@ def laws(batches):
                         "cell": [best[0], f"{best[1]:g}"]})
     if len(pts) < 4:
         return None
+    s0 = float(np.mean([r["val"][0][1] for b in batches for r in b["runs"] if r and r["val"] and r["val"][0][0] == 0]))
+    late = [p for p in pts if p["rollouts"] >= FIT_FROM]
+    late = late if len(late) >= 4 else pts
+
+    def fit_sigmoid(x, y):
+        x, y = np.log10(x), np.array(y)
+        try:
+            k, cov = curve_fit(lambda x, top, b, mid: sigmoid(x, s0, top, b, mid), x, y, p0=[min(99.0, y.max() + 20), 0.5, x.max() + 0.5],
+                               bounds=([y.max(), 0.01, x.min() - 4], [100.0, 5.0, x.max() + 8]), maxfev=20000)
+        except RuntimeError:
+            return None
+        se = np.sqrt(np.diag(cov)) if np.all(np.isfinite(cov)) else [float("nan")] * 3
+        res = y - sigmoid(x, s0, *k)
+        return {"s0": s0, "top": k[0], "b": k[1], "mid": k[2], "top_se": float(se[0]), "scatter": float(np.sqrt(np.mean(res ** 2)))}
 
     def fit(x, y, log_y):
         x, y = np.log10(x), np.log10(y) if log_y else np.array(y)
         k = np.polyfit(x, y, 1)
         return {"slope": k[0], "intercept": k[1], "scatter": float(np.sqrt(np.mean((y - np.polyval(k, x)) ** 2)))}
-    out = {"points": pts}
+    out = {"points": pts, "fit_from": FIT_FROM if late is not pts else 0, "s0": s0}
     for axis in ("rollouts", "tflops"):
-        x = [p[axis] for p in pts]
-        out[axis] = {"ridge": fit(x, [p["ridge"] for p in pts], True), "power": fit(x, [100 - p["score"] for p in pts], True),
-                     "loglin": fit(x, [p["score"] for p in pts], False)}
+        x, xl = [p[axis] for p in pts], [p[axis] for p in late]
+        out[axis] = {"ridge": fit(x, [p["ridge"] for p in pts], True), "power": fit(xl, [100 - p["score"] for p in late], True),
+                     "loglin": fit(xl, [p["score"] for p in late], False), "sigmoid": fit_sigmoid(xl, [p["score"] for p in late])}
     return out
 
 
