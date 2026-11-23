@@ -37,6 +37,18 @@ what was run (config + exact scripts/data), results, and status, so work is resu
   5.66e-5 on 4 GPUs: half done when its pod was restarted, its checkpoint resumes on 4 GPUs only), and ten borrowed 2-GPU
   pods chess-rls2-x{a1,a2,b1,b2,c,d1,d2,e1,e2,e3} (continuations, two batch-512 runs, batch 2,048 on 2 GPUs a run, the
   batch-4,096 run at 1.13e-4 on 2 GPUs). Queued pods start as capacity frees.
+- **FLOPs standard (user, 19:00Z):** a rollout whose group scores all the same has zero advantage and no gradient, so
+  its update is not compute the algorithm needs: training FLOPs = sampling for every rollout + the update (with the
+  pi_old forward) for rollouts of mixed groups only. The rule: count a FLOP if leaving the computation out would change
+  the parameter updates (it would flip with an entropy bonus, a KL penalty or a value head). `fastrl.py` (`80ba29b7`, for
+  future runs; this sweep's pods stay on their code): `trained()` groups go through the update, each mini-batch's loss
+  still divides by all its tokens, a mini-batch with none takes its optimizer step on a zero gradient (same updates as
+  before; new test against training every group), `tflops/update_skipped`, best.json `skip_from_step`. This sweep's runs
+  computed those updates and counted them: `rls_report.py` takes their share out per validation, from W&B's per-step
+  tflops and groups/mixed (as if a step's mixed and other groups were equally long). Trained / counted: 0.90 early
+  (87% of groups mixed) down to 0.62-0.72 late in the fastest-learning runs; 2M rollouts at batch 4,096: 6.0-7.1e17
+  trained against 7.8-8.2e17 counted. The prompt is still counted for every rollout (the sampler and the update run it
+  once per group: about 13% over).
 - **Multi-GPU memory:** the first 4-GPU run filled its GPUs (79 GB) at a 60 GB sampler KV budget and failed at its first
   backward (CUBLAS_STATUS_ALLOC_FAILED; the retries then found the devices busy under MPS). Job cancelled, KV budget 44 GB
   for the multi-GPU runs, pod relaunched 16:40Z: 60-64 GB per GPU, about 50 s per 16,384-rollout step (the one-GPU runs:
