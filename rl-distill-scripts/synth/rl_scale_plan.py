@@ -18,9 +18,9 @@ runs per GPU). Its 16- and 64-prompt runs at LRS continue to 2^21 (the done mark
 its 4- and 16-prompt runs at LRS are run again for their first 32,768 rollouts as <run>_early, for the EARLY validations.
 
 PODS: (GPUs, borrowed capacity: preemptible; a relaunched pod resumes from S3). A run has a
-GPU to itself, except 2 and 4 prompts (four / two per GPU) and 8 prompts (two per GPU); 256 prompts run on 4 GPUs and
-128 on 2 (4,096 rollouts per step on each GPU, the sampler's best throughput; a 44 GB KV budget: at 60 a rank fills its
-GPU, 79 GB, and the first backward fails to allocate).
+GPU to itself, except 2 and 4 prompts (four / two per GPU) and 8 prompts (two per GPU). No run takes more than one GPU
+(user, 19:40Z), but the two that had started on more: 256 prompts at 5.66e-5 on 4 and 128 prompts at 1.13e-4 on 2
+(a 44 GB KV budget: at 60 a rank fills its GPU, 79 GB, and the first backward fails to allocate).
 (Launched 2026-11-23 16:36Z as four pods with the later jobs queued; at 17:50Z mid, b1024 and big were restarted with
 these plans and the queued jobs moved to new pods, half of them on borrowed capacity; 4-GPU pods stayed queued, so the
 one-GPU and two-GPU jobs went to 2-GPU pods at 18:20Z: the borrowed ones started within minutes, the others stayed
@@ -35,8 +35,8 @@ The 100m (WIDE: chess/bases/cot410noinj_100m_1B@1875, the same data and recipe),
 preliminary one: 4 batch sizes 4x apart x 4 rates 2x apart, 2^20 rollouts (2^21 at 256 prompts), validations at 8,192
 and 16,384 too up to 16 prompts. fastrl from 80ba29b7: zero-advantage groups stay out of the update and of the TFLOPs.
 Its KV cache is twice the 20m's per token and its activations about three times: a 30 GB KV budget, 24-row
-micro-batches; 4 prompts two runs per GPU, 16 prompts a GPU each, 64 and 256 prompts on 2 GPUs a run. Eleven borrowed
-2-GPU pods (w...); w64 first runs the fastrl tests of the update.
+micro-batches; 4 prompts two runs per GPU (a 12 GB KV budget), the others a GPU each (40 GB). Seven borrowed 2-GPU
+pods (w...); w64 first runs the fastrl tests of the update.
 
     python rl_scale_plan.py /tmp/synth/plans   # -> rls2-<pod>.json, rls100m-<pod>.json
 """
@@ -45,12 +45,12 @@ import sys
 
 BASE, DATA = "chess/bases/cot410noinj_20m_1B@1875", "chess_rlb_b1full"
 WIDE_BASE, WIDE_LRS, WIDE_MICRO = "chess/bases/cot410noinj_100m_1B@1875", (2e-5, 4e-5, 8e-5, 1.6e-4), 24
-WIDE = {4: (2 ** 20, 1, 0.5, 30), 16: (2 ** 20, 1, 1.0, 30), 64: (2 ** 20, 2, 1.0, 30), 256: (2 ** 21, 2, 1.0, 30)}
+WIDE = {4: (2 ** 20, 1, 0.5, 12), 16: (2 ** 20, 1, 1.0, 40), 64: (2 ** 20, 1, 1.0, 40), 256: (2 ** 21, 1, 1.0, 40)}
 MINIBATCHES, N, MICRO, VAL_ROLLOUTS, EARLY = 4, 16, 64, 32768, (8192, 16384)
 LRS = (4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4)
 # prompts per update: (rollout budget, GPUs, share of each, sampler KV budget in GB)
 PROMPTS = {2: (2 ** 19, 1, 0.25, 12), 4: (2 ** 20, 1, 0.25, 12), 8: (2 ** 20, 1, 0.5, 24), 16: (2 ** 21, 1, 0.5, 24),
-           32: (2 ** 21, 1, 1.0, 60), 64: (2 ** 21, 1, 1.0, 60), 128: (2 ** 21, 2, 1.0, 44), 256: (2 ** 21, 4, 1.0, 44)}
+           32: (2 ** 21, 1, 1.0, 60), 64: (2 ** 21, 1, 1.0, 60), 128: (2 ** 21, 1, 1.0, 60), 256: (2 ** 21, 1, 1.0, 60)}
 FIRST = {4: (1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4), 16: (1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4), 64: (2e-5, 4e-5, 8e-5, 1.6e-4),
          256: (2e-5, 4e-5, 8e-5, 1.6e-4)}
 CONTINUED, EARLY_AGAIN, EARLY_MAX = (16, 64), (4, 16), 32
@@ -65,9 +65,9 @@ def run_name(prompts, lr, size="20m"):
     return f"{size}_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}"
 
 
-def job(prompts, lr, early=False, share=None, gpus=None):
+def job(prompts, lr, early=False, share=None, gpus=None, mem=None):
     """A run to its budget; early: a preliminary run's first VAL_ROLLOUTS rollouts again, with the EARLY validations."""
-    budget, mem = PROMPTS[prompts][0], PROMPTS[prompts][3]
+    budget, mem = PROMPTS[prompts][0], mem or PROMPTS[prompts][3]
     gpus, share = gpus or PROMPTS[prompts][1], share or PROMPTS[prompts][2]
     name, per_step = run_name(prompts, lr) + "_early" * early, MINIBATCHES * prompts * N
     if early:
@@ -82,9 +82,9 @@ def job(prompts, lr, early=False, share=None, gpus=None):
         "--wandb-id", f"rls-{name}"]]}
 
 
-def runs(prompts, lrs=LRS, first=False, share=None, gpus=None):
+def runs(prompts, lrs=LRS, first=False, share=None, gpus=None, mem=None):
     """The grid's runs at these rates: the new ones, or (first) the preliminary grid's, continued."""
-    return [job(prompts, lr, share=share, gpus=gpus) for lr in lrs if (lr in FIRST.get(prompts, ())) == first]
+    return [job(prompts, lr, share=share, gpus=gpus, mem=mem) for lr in lrs if (lr in FIRST.get(prompts, ())) == first]
 
 
 def early(prompts):
@@ -92,7 +92,7 @@ def early(prompts):
 
 
 PODS = {"small": (4, False), "mid": (4, False), "b1024": (4, False), "big": (4, False),
-        **{pod: (2, True) for pod in ("xa1", "xa2", "xb1", "xb2", "xc", "xd1", "xd2", "xe1", "xe2", "xe3")}}
+        **{pod: (2, True) for pod in ("xa1", "xa2", "xb1", "xb2", "xc", "xd2", "xe1")}, "xe3": (1, True)}
 
 
 def plans():
@@ -100,14 +100,14 @@ def plans():
     jobs = {"small": [*early(4), *runs(2), *runs(8)],
             "mid": [*runs(16, share=1.0), *runs(4, share=0.5), *runs(32, LRS[:1]), *early(16)],
             "b1024": [*runs(64), *runs(32, LRS[2:4])],
-            "big": runs(256, LRS[1:2]),
+            "big": runs(256, LRS[1:2], gpus=4, mem=44),
             "xa1": runs(16, first=True, share=1.0)[:2],
             "xa2": [*runs(16, first=True, share=1.0)[2:], *runs(32, LRS[1:2])],
             "xb1": runs(64, first=True)[:2],
             "xb2": [*runs(64, first=True)[2:], *runs(32, LRS[4:])],
-            "xc": runs(256, LRS[3:4], gpus=2),
-            "xd1": runs(128, LRS[2:3]), "xd2": runs(128, LRS[3:4]),
-            "xe1": runs(128, LRS[:1]), "xe2": runs(128, LRS[1:2]), "xe3": runs(128, LRS[4:])}
+            "xc": [*runs(256, LRS[3:4]), *runs(128, LRS[2:3])],
+            "xd2": runs(128, LRS[3:4], gpus=2, mem=44),
+            "xe1": runs(128, LRS[:2]), "xe3": runs(128, LRS[4:])}
     assert set(jobs) == set(PODS)
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
@@ -130,8 +130,8 @@ def wide_plans():
     tests = {"run": "runs/test_fastrl/80ba29b7", "done": "DONE", "inputs": [], "share": 1.0, "gpus": 2, "cmds": [[
         "tests/run.py", "-q", "-o", "faulthandler_timeout=900", "test_fastrl.py"]]}
     jobs = {"w64": [tests, *(wide_job(4, lr) for lr in WIDE_LRS)],
-            "w256a": [wide_job(16, lr) for lr in WIDE_LRS[:2]], "w256b": [wide_job(16, lr) for lr in WIDE_LRS[2:]],
-            **{f"w{prompts * N}{'abcd'[i]}": [wide_job(prompts, lr)] for prompts in (64, 256) for i, lr in enumerate(WIDE_LRS)}}
+            **{f"w{prompts * N}{half}": [wide_job(prompts, lr) for lr in lrs]
+               for prompts in (16, 64, 256) for half, lrs in (("a", WIDE_LRS[:2]), ("b", WIDE_LRS[2:]))}}
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
 
