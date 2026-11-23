@@ -131,7 +131,7 @@ def wide_plans():
         "tests/run.py", "-q", "-o", "faulthandler_timeout=900", "test_fastrl.py"]]}
     jobs = {"w64": [tests, *(wide_job(4, lr) for lr in WIDE_LRS)],
             "w256a": [wide_job(16, lr) for lr in WIDE_LRS[:2]], "w256b": [wide_job(16, lr) for lr in WIDE_LRS[2:]],
-            **{f"w{prompts * N}-{lr:g}": [wide_job(prompts, lr)] for prompts in (64, 256) for lr in WIDE_LRS}}
+            **{f"w{prompts * N}{'abcd'[i]}": [wide_job(prompts, lr)] for prompts in (64, 256) for i, lr in enumerate(WIDE_LRS)}}
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
 
