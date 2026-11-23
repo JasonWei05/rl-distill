@@ -135,7 +135,7 @@ class Trainer:
         self.val_parsed = self.task.parse(self.val)
         self.order = PromptOrder(len(self.train), a.batch, a.seed)
         self.step, self.flops = 0, {"gen": 0.0, "update_actor": 0.0, "total": 0.0}
-        self.best = {"metric": ES_METRIC, "best_value": None, "best_step": None, "since_best": 0, "history": []}
+        self.best = self.new_best()
         os.makedirs(a.out, exist_ok=True)
         self.ckpt = os.path.join(a.out, "ckpt.pt")
         if os.path.exists(self.ckpt):
@@ -151,11 +151,19 @@ class Trainer:
                 "resume with the same --minibatches / --lr / --n"
             torch.cuda.set_rng_state(s["rng"][self.rank])
             self.step, self.flops, self.best = s["step"], s["flops"], s["best"]
+            if self.r.get("restart_best_on_val_n_change") and self.best.get("val_n") != self.r["val_n"]:
+                # a new validation estimator: the best so far (val_n samples per puzzle) is not comparable; keep it as
+                # "previous" and track the best (and patience) afresh, validating at once (run())
+                self.best = {**self.new_best(), "previous": self.best}
         else:
             torch.manual_seed(a.seed + 1000 * self.rank)
         wandb.init(project=a.wandb_project, id=a.wandb_id, name=a.wandb_id, resume="allow", dir=a.out,
                    mode=None if self.rank == 0 else "disabled",
                    config={**vars(a), "rl": self.r, "base_synth": {k: v for k, v in self.synth.items() if k != "config"}})
+
+    def new_best(self):
+        return {"metric": ES_METRIC, "best_value": None, "best_step": None, "since_best": 0, "history": [],
+                "val_n": self.r["val_n"]}
 
     def weights16(self):
         """The fp16 compute copy of the fp32 master weights; differentiable, so gradients reach the masters in fp32."""
@@ -231,6 +239,10 @@ class Trainer:
         t1 = time.perf_counter()
         out = self.task.judge(tok, parsed, torch.arange(len(prompts), device="cuda").repeat_interleave(n))
         adv = grpo_advantage(out["score"], n)[:, None] * mask
+        g = out["score"].view(-1, n)
+        groups = torch.stack([(g.min(1).values == g.max(1).values) & (g.max(1).values <= 0),
+                              (g.min(1).values == g.max(1).values) & (g.min(1).values >= 1),
+                              g.min(1).values != g.max(1).values]).float().mean(1)  # all zero, all one, mixed
         torch.cuda.synchronize()
         t2 = time.perf_counter()
         lr = self.lr * (min(1.0, (self.step - 1) / self.r["warmup"]) if self.r["warmup"] else 1.0)
@@ -259,6 +271,7 @@ class Trainer:
             "response_length/mean": (stats[1] / len(tok)).item(),
             "response_length/clip_ratio": stats[2].item(),
             **{f"train/{k}": x.item() for k, x in zip(out, stats[3:])},
+            **{f"groups/{k}": x.item() for k, x in zip(("all_zero", "all_one", "mixed"), all_mean(groups))},
             "timing_s/gen": t1 - t0, "timing_s/reward": t2 - t1, "timing_s/update_actor": t3 - t2,
             "tflops/gen": gen, "tflops/update_actor": upd, "tflops/total": gen + upd,
             **{f"tflops/cumulative_{k}": x for k, x in self.flops.items()},
@@ -267,12 +280,15 @@ class Trainer:
 
     def checkpoint(self, val_metrics):
         """Track the best validation (strictly greater = new best, saved to best_hf), save the training state; returns
-        True when rl.patience (or --patience) validations in a row brought no new best."""
+        True when rl.patience (or --patience) validations in a row brought no new best (with rl.tie_resets_patience, a
+        validation tying the best also resets the count; best_hf stays the first one to reach it)."""
         value, b = val_metrics[ES_METRIC], self.best  # every rank keeps the same record
         b["history"].append([self.step, value])
         improved = b["best_value"] is None or value > b["best_value"]
         if improved:
             b.update(best_value=value, best_step=self.step, since_best=0)
+        elif self.r.get("tie_resets_patience") and value == b["best_value"]:
+            b["since_best"] = 0
         else:
             b["since_best"] += 1
         rng = [None] * self.world
@@ -295,7 +311,7 @@ class Trainer:
             metrics = self.validate()
             metrics["timing_s/testing"] = time.perf_counter() - t
             self.checkpoint(metrics)
-            wandb.log(metrics, step=0)
+            wandb.log(metrics, step=self.step)
         stop = self.best["since_best"] >= r["patience"]
         while self.step < self.a.steps and not stop:
             self.step += 1
