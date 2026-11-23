@@ -14,6 +14,13 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (running)
 
+**Resumed 11-23 ~00:10Z with 16 validation samples per puzzle (user; was 4).** All 32 runs resume from their latest
+`ckpt.pt` (B1 ~step 190-330), including the 6 early-stopped B4 runs (`COMPLETE.json` moved to `COMPLETE_val4.json`).
+fastrl `rl.restart_best_on_val_n_change`: the 4-sample best record is kept as `best.json` "previous", the best and
+patience restart with a validation at the resume step. The 4-sample best weights were copied to `best_hf_val4/` first.
+New per-step metrics `groups/{all_zero,all_one,mixed}` (fraction of puzzles whose 4 rollouts are all wrong / all right /
+mixed). Code `cecaac5f`, same pods / run dirs / W&B runs.
+
 **Restarted ~21:00Z (user):** validation every 10 steps (was 20), early stop after 15 validations in a row below the best,
 where a tie resets the count (new fastrl option `rl.tie_resets_patience`; best_hf stays the first checkpoint to reach the
 best). Warmup was already 20 steps, not 20 updates: fastrl sets the lr once per step for all 4 updates. The first launch
