@@ -12,6 +12,19 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-23 — chess pretraining: the 20M and 32M sizes (running)
+
+- **Goal (user):** add the two smaller sizes of their table (20M: 6 layers x 512; 32M: 8 x 512, new `model.ARCH["32m"]`,
+  31.5M parameters) to the pretraining suite: a 1B-token lr sweep (2e-3, 4e-3, 8e-3, 1.6e-2), a 5B run at the best
+  rate, then SFT on the cot410 noinj traces of the 1B and 5B models at that rate (+ eval_curve n16), all on the
+  pretraining page.
+- **Sweep:** `plan.py pretrain --sizes 32m 20m --tokens 1e9 --lrs 2e-3 4e-3 8e-3 1.6e-2 --pods 2`; pods chess-pts-lr0
+  (2e-3, 8e-3) and chess-pts-lr1 (4e-3, 1.6e-2), 4 GPUs each, borrowing false, code `65de9128`; runs
+  `runs/chess_pretrain/pretrain/<size>_1B_lr<lr>_s0`.
+- **Next:** pick the rate per size by final validation loss (the lower one on a tie, as before); 5B runs (pod
+  chess-pts-5b); export the 1B / 5B finals to `chess/bases_pt/` and SFT with `VARIANTS=noinj sft_plan_cot410.py`.
+- **Page:** `chess_pretrain_report.py` covers 20m / 32m (`3bd44f57`): no released reference checkpoint for them.
+
 ## 2026-11-22 — chess: RL lr sweep on B1 / B4 from the 1B noinj SFT models (running)
 
 **Resumed 11-23 ~00:10Z with 16 validation samples per puzzle (user; was 4).** All 32 runs resume from their latest
