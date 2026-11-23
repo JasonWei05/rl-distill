@@ -15,15 +15,22 @@ from report import S3, aws
 from rl_band_plan import BANDS, LRS, MINIBATCHES, N, PROMPTS, STEPS, run_name
 
 WANDB = "rl-distill/synth-chess-rlb2"
-KEYS = {"score": "train/score", "length": "response_length/mean", "entropy": "actor/entropy", "step_s": "timing_s/step"}
+KEYS = {"score": "train/score", "length": "response_length/mean", "entropy": "actor/entropy", "step_s": "timing_s/step",
+        "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one"}
+PERCENT = ("score", "mixed", "all_zero", "all_one")
 
 
 def wandb_curves(api, band, name):
+    """Two history calls (W&B drops rows missing any requested key, and the group fractions start at the 11-23 resume)."""
     try:
-        h = api.run(f"{WANDB}/rlb2-{band}-{name}").history(keys=list(KEYS.values()), samples=500, pandas=False)
+        r = api.run(f"{WANDB}/rlb2-{band}-{name}")
     except (wandb.errors.CommError, ValueError):
         return {}
-    return {k: [[x["_step"], x[v]] for x in h if x.get(v) is not None] for k, v in KEYS.items()}
+    out = {}
+    for group in (("score", "length", "entropy", "step_s"), ("mixed", "all_zero", "all_one")):
+        h = r.history(keys=[KEYS[k] for k in group], samples=500, pandas=False)
+        out.update({k: [[x["_step"], x[KEYS[k]]] for x in h if x.get(KEYS[k]) is not None] for k in group})
+    return out
 
 
 def run(api, root, band, size, lr):
@@ -37,9 +44,11 @@ def run(api, root, band, size, lr):
     last = curves.get("score", [[0]])[-1][0] if curves.get("score") else (best["history"][-1][0] if best else 0)
     return {"lr": f"{lr:g}", "status": ("early stop" if done["reason"] == "early_stop" else "done") if done else "running" if best else "starting" if started else "queued",
             "val": [[s, 100 * v] for s, v in best["history"]] if best else [],
+            "val4": [[s, 100 * v] for s, v in best.get("previous", {}).get("history", [])] if best else [],
+            "best4": [best["previous"]["best_step"], 100 * best["previous"]["best_value"]] if best and "previous" in best else None,
             "best": [best["best_step"], 100 * best["best_value"]] if best else None, "step": last,
             "step_s": sum(v for _, v in step_s[-20:]) / len(step_s[-20:]) if step_s else None,
-            "train": {k: ([[s, 100 * v] for s, v in c] if k == "score" else c) for k, c in curves.items() if k != "step_s"}}
+            "train": {k: ([[s, 100 * v] for s, v in c] if k in PERCENT else c) for k, c in curves.items() if k != "step_s"}}
 
 
 def collect(cache):

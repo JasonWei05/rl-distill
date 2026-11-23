@@ -56,13 +56,16 @@ footer { font-size: .82rem; color: var(--fg3); } code { font: .8rem "IBM Plex Mo
     <p>Four sizes of the 1B-token pretrained model, each fine-tuned on our own 410M search traces (no answer injection, final step),
       then trained with GRPO + PPO clip × TIS (cap 2) on 3,000 puzzles from one rating band. Group size 4, four updates per step,
       prompts per update inversely proportional to size, 20 warmup steps, at most 2,000 steps. Validation: the band's 300 held-out
-      puzzles × 4 samples every 10 steps (pass@1); a run stops after 15 validations in a row below its best (a tie resets the count).</p>
+      puzzles every 10 steps (pass@1); a run stops after 15 validations in a row below its best (a tie resets the count). Until
+      ~step 150–330 validation used 4 samples per puzzle (dashed); all runs were then resumed from their latest checkpoint with 16 samples
+      per puzzle (solid), the best and the patience count starting afresh. Group fractions (all 4 rollouts of a puzzle wrong / right / mixed:
+      only mixed groups give a gradient) are logged from the resume on.</p>
     <div class="status" id="status"></div>
     <ul class="findings" id="findings" hidden></ul>
   </header>
 
   <section>
-    <div class="head"><h2>Validation pass@1 by learning rate</h2><span class="sub">% on the band's 300 val puzzles; step 0 is the SFT model</span></div>
+    <div class="head"><h2>Validation pass@1 by learning rate</h2><span class="sub">% on the band's 300 val puzzles, 16 samples each (4-sample best in grey); step 0 is the SFT model</span></div>
     <div class="scroll"><table id="table"></table></div>
   </section>
 
@@ -77,7 +80,8 @@ footer { font-size: .82rem; color: var(--fg3); } code { font: .8rem "IBM Plex Mo
 <script>
 const D = JSON.parse(document.getElementById("data").textContent);
 const COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"];
-const METRICS = [["val", "Val pass@1 %"], ["score", "Train score %"], ["length", "Response tokens"], ["entropy", "Entropy"]];
+const METRICS = [["val", "Val pass@1 %"], ["score", "Train score %"], ["mixed", "Groups mixed %"], ["all_zero", "Groups all 0 %"],
+  ["all_one", "Groups all 1 %"], ["length", "Response tokens"], ["entropy", "Entropy"]];
 let metric = "val";
 const fmt = (v, d = 1) => v == null ? "–" : v.toFixed(d);
 const el = (t, a = {}, h = "") => { const e = document.createElement(t); Object.assign(e, a); if (h) e.innerHTML = h; return e; };
@@ -94,15 +98,17 @@ t.innerHTML = `<thead><tr><th class="l">Band</th><th class="l">Model</th><th>Rol
 const tb = el("tbody");
 let prevBand = null;
 for (const p of D.panels) {
-  const v0 = p.runs.map(r => r.val[0]?.[1]).find(v => v != null);
+  const v0 = p.runs.map(r => (r.val4.length ? r.val4 : r.val)[0]?.[1]).find(v => v != null);
   const bests = p.runs.map(r => r.best?.[1] ?? -1), top = Math.max(...bests);
   const tr = el("tr", { className: prevBand && prevBand !== p.band ? "group" : "" });
   prevBand = p.band;
   tr.innerHTML = `<td class="l">${p.band}</td><td class="l">${p.size}</td><td>${p.rollouts}</td><td>${fmt(v0)}</td>` + p.runs.map((r, i) => {
+    const b4 = r.best4 ? `<br><span class="sub">4-sample best ${fmt(r.best4[1])} @${r.best4[0]}</span>` : "";
     if (!r.best) return `<td class="dim">${r.status}</td>`;
     const last = r.val[r.val.length - 1];
     const cls = top > 0 && bests[i] === top && r.best[0] > 0 ? "up" : "";
-    return `<td><span class="${cls}">${fmt(r.best[1])}</span> <span class="sub">@${r.best[0]}</span> · ${fmt(last[1])} <span class="sub">@${last[0]}</span></td>`;
+    const st = r.status === "early stop" ? ` <span class="sub">(stopped)</span>` : "";
+    return `<td><span class="${cls}">${fmt(r.best[1])}</span> <span class="sub">@${r.best[0]}</span> · ${fmt(last[1])} <span class="sub">@${last[0]}</span>${st}${b4}</td>`;
   }).join("") + `<td>${fmt(p.runs.map(r => r.step_s).find(v => v != null), 0)}</td>`;
   tb.append(tr);
 }
@@ -119,6 +125,7 @@ METRICS.forEach(([k, label]) => {
 document.getElementById("legend").innerHTML = D.lrs.map((l, i) => `<span><span class="sw" style="background:${COLORS[i]}"></span>lr ${l}</span>`).join("");
 
 function series(r) { return metric === "val" ? r.val : (r.train[metric] || []); }
+function series4(r) { return metric === "val" ? r.val4 : []; }
 function smooth(pts) {  // training curves are noisy per step: a 10-step trailing mean
   if (metric === "val" || pts.length < 12) return pts;
   return pts.map((p, i) => { const w = pts.slice(Math.max(0, i - 9), i + 1); return [p[0], w.reduce((a, q) => a + q[1], 0) / w.length]; });
@@ -127,7 +134,8 @@ function smooth(pts) {  // training curves are noisy per step: a 10-step trailin
 function chart(p) {
   const W = 320, H = 200, L = 38, R = 10, T = 8, B = 24;
   const lines = p.runs.map(r => smooth(series(r)));
-  const pts = lines.flat();
+  const dashed = p.runs.map(r => series4(r));
+  const pts = lines.flat().concat(dashed.flat());
   const fig = el("figure");
   fig.append(el("figcaption", {}, `<b>${p.size} · ${p.band}</b><span>${p.prompts} prompts × 4 per update</span>`));
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
@@ -142,7 +150,9 @@ function chart(p) {
   let s = "";
   for (let i = 0; i <= 4; i++) { const y = ymin + (ymax - ymin) * i / 4; s += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text class="ax" x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${metric === "entropy" ? y.toFixed(2) : y.toFixed(y > 100 ? 0 : 1)}</text>`; }
   for (let i = 0; i <= 4; i++) { const x = xmax * i / 4; s += `<text class="ax" x="${X(x)}" y="${H - 6}" text-anchor="middle">${Math.round(x)}</text>`; }
-  lines.forEach((ln, i) => { if (ln.length) s += `<path class="line" stroke="${COLORS[i]}" d="${ln.map((q, j) => (j ? "L" : "M") + X(q[0]).toFixed(1) + "," + Y(q[1]).toFixed(1)).join("")}"/>`; });
+  const path = ln => ln.map((q, j) => (j ? "L" : "M") + X(q[0]).toFixed(1) + "," + Y(q[1]).toFixed(1)).join("");
+  dashed.forEach((ln, i) => { if (ln.length) s += `<path class="line" stroke="${COLORS[i]}" stroke-width="1.5" stroke-dasharray="3 3" opacity=".7" d="${path(ln)}"/>`; });
+  lines.forEach((ln, i) => { if (ln.length) s += `<path class="line" stroke="${COLORS[i]}" d="${path(ln)}"/>`; });
   s += `<line class="rule" id="cross" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
   svg.innerHTML = s;
   const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
@@ -150,7 +160,7 @@ function chart(p) {
   svg.addEventListener("pointermove", e => {
     const b = svg.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * W;
     const step = Math.max(0, Math.min(xmax, (x - L) / (W - L - R) * xmax));
-    const near = lines.map(ln => ln.length ? ln.reduce((a, q) => Math.abs(q[0] - step) < Math.abs(a[0] - step) ? q : a) : null);
+    const near = lines.map((ln, i) => { const all = dashed[i].concat(ln); return all.length ? all.reduce((a, q) => Math.abs(q[0] - step) < Math.abs(a[0] - step) ? q : a) : null; });
     const ref = near.find(Boolean); if (!ref) return;
     cross.setAttribute("x1", X(ref[0])); cross.setAttribute("x2", X(ref[0])); cross.setAttribute("visibility", "visible");
     tip.innerHTML = `<div class="t">step ${ref[0]}</div>` + near.map((q, i) => q ? `<div><span class="sw" style="background:${COLORS[i]}"></span>lr ${D.lrs[i]}: ${metric === "entropy" ? q[1].toFixed(3) : q[1].toFixed(1)}</div>` : "").join("");
