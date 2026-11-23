@@ -26,7 +26,7 @@ import wandb
 
 from files import read_json
 from report import S3, aws
-from rl_scale_plan import DATA, EARLY, LRS, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells, run_name
+from rl_scale_plan import DATA, EARLY, LRS, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells, run_name, wandb_id
 
 WANDB = "rl-distill/synth-chess-rls"
 KEYS = {"score": "train/score", "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one",
@@ -37,7 +37,7 @@ STATUS = {"max_steps": "done", "collapse": "collapsed", "early_stop": "early sto
 
 def wandb_curves(api, name):
     try:
-        r = api.run(f"{WANDB}/rls-{name}")
+        r = api.run(f"{WANDB}/{wandb_id(name)}")
     except (wandb.errors.CommError, ValueError):
         return {}
     h = r.history(keys=list(KEYS.values()), samples=500, pandas=False)
@@ -54,7 +54,7 @@ def untrained_share(api, root, name, best, done):
         rows = read_json(cache)
     else:
         try:
-            h = api.run(f"{WANDB}/rls-{name}").history(keys=["tflops/gen", "tflops/update_actor", "groups/mixed"], samples=20000, pandas=False)
+            h = api.run(f"{WANDB}/{wandb_id(name)}").history(keys=["tflops/gen", "tflops/update_actor", "groups/mixed"], samples=20000, pandas=False)
         except (wandb.errors.CommError, ValueError):
             h = []
         rows = sorted([x["_step"], x["tflops/gen"], x["tflops/update_actor"], x["groups/mixed"]] for x in h)

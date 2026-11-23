@@ -65,6 +65,14 @@ def run_name(prompts, lr, size="20m"):
     return f"{size}_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}"
 
 
+# runs whose first W&B run was deleted (started on 2 GPUs, restarted on one): W&B refuses a deleted run's id
+RENAMED = {"100m_1B_noinj_b64x4_n16_lr4e-05", "100m_1B_noinj_b64x4_n16_lr8e-05"}
+
+
+def wandb_id(name):
+    return f"rls-{name}" + "-r2" * (name in RENAMED)
+
+
 def job(prompts, lr, early=False, share=None, gpus=None, mem=None):
     """A run to its budget; early: a preliminary run's first VAL_ROLLOUTS rollouts again, with the EARLY validations."""
     budget, mem = PROMPTS[prompts][0], mem or PROMPTS[prompts][3]
@@ -122,7 +130,7 @@ def wide_job(prompts, lr):
         "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(WIDE_MICRO), "--lr", f"{lr:g}", "--seed", "0",
         "--gpus", str(gpus), "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS),
         *(["--val-at", *map(str, EARLY)] if prompts <= 16 else []), "--patience", "1000000", "--collapse", "0.5",
-        "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", f"rls-{name}"]]}
+        "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
 
 
 def wide_plans():
@@ -132,6 +140,9 @@ def wide_plans():
     jobs = {"w64": [tests, *(wide_job(4, lr) for lr in WIDE_LRS)],
             **{f"w{prompts * N}{half}": [wide_job(prompts, lr) for lr in lrs]
                for prompts in (16, 64, 256) for half, lrs in (("a", WIDE_LRS[:2]), ("b", WIDE_LRS[2:]))}}
+    # the two batch-1,024 runs renamed in W&B run on their own pod (their first start failed on the deleted ids)
+    moved = [j for pod in ("w1024a", "w1024b") for j in jobs[pod] if j["run"].split("/")[-1] in RENAMED]
+    jobs = {pod: [j for j in js if j not in moved] for pod, js in jobs.items()} | {"w1024c": moved}
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
 
