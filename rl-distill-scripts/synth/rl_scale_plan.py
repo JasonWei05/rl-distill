@@ -133,7 +133,8 @@ def cells(prompts):
 
 
 def run_name(prompts, lr, size="20m"):
-    return f"{size}_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}"
+    # the 50m restarted with the 10-update warmup (2026-11-24 ~04:30Z); its 20-step-warmup runs keep the plain names
+    return f"{size}_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}" + "_wu10" * (size == "50m")
 
 
 # runs whose first W&B run was deleted (started on 2 GPUs, restarted on one): W&B refuses a deleted run's id
@@ -209,13 +210,13 @@ def mid_job(prompts, lr):
     budget, share, mem = MID[prompts]
     name, per_step = run_name(prompts, lr, "50m"), MINIBATCHES * prompts * N
     run = f"runs/{DATA}/rls/{name}"
-    return {"run": run, "done": "COMPLETE.json", "inputs": [MID_BASE], "share": share, "gpus": 1, "cmds": [GATE, [
+    return {"run": run, "done": "COMPLETE.json", "inputs": [MID_BASE], "share": share, "gpus": 1, "cmds": [GATE_WU, [
         "fastrl.py", "--base", MID_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
         "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MID_MICRO if share == 1.0 else MID_MICRO // 2),
         "--lr", f"{lr:g}", "--seed", "0",
         "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), "--val-n", str(MID_VAL_N), "--save-val-ckpts",
-        *(["--val-at", *map(str, EARLY)] if prompts <= 32 else []), "--patience", "1000000", "--collapse", "0.5",
-        "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
+        *(["--val-at", *map(str, EARLY)] if prompts <= 32 else []), "--warmup-updates", str(WU), "--patience", "1000000",
+        "--collapse", "0.5", "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
 
 
 def mid_plans():
