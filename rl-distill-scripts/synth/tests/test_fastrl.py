@@ -281,7 +281,7 @@ def test_update_does_not_depend_on_micro_batches_or_gpus(base, sudoku_data, tmp_
     out = []
     for gpus, micro in ((1, 32), (1, 64), (2, 32)):
         a = argparse.Namespace(base=base, data=sudoku_data, out=str(tmp_path / f"w{gpus}_{micro}.pt"), batch=8, gpus=gpus,
-                               dtype=dtype, micro=micro, minibatches=minibatches)
+                               dtype=dtype, micro=micro, minibatches=minibatches, warmup_updates=None)
         fastrl.launch(a, dp_update)
         out.append(torch.load(a.out))
     flat = lambda o: torch.cat([o["moment"][k].flatten() for k in sorted(o["moment"])])
@@ -305,7 +305,7 @@ def test_update_leaves_out_zero_advantage_groups(base, sudoku_data, tmp_path, ze
     out = []
     for train_all in (False, True):
         a = argparse.Namespace(base=base, data=sudoku_data, out=str(tmp_path / f"all{train_all}.pt"), batch=8, gpus=1,
-                               dtype="float32", micro=32, minibatches=2, zero=zero, train_all=train_all)
+                               dtype="float32", micro=32, minibatches=2, zero=zero, train_all=train_all, warmup_updates=None)
         fastrl.launch(a, dp_update)
         out.append(torch.load(a.out))
     flat = lambda o: torch.cat([o["moment"][k].flatten() for k in sorted(o["moment"])])
