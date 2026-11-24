@@ -124,11 +124,14 @@ def run(api, root, prompts, lr, size):
     if lr not in LRS:  # the first grid's other rates were not redone
         return out
     redo = one_run(api, root, prompts, lr, name + "_wu10")
-    if redo["val"]:
-        cut = redo_budget(prompts)
+    if redo["val"]:  # the redo as far as it has reached (continued to the full budget: cont_plans), the original after
+        cut = max(redo_budget(prompts), redo["val"][-1][0] + 1)
         out["val"] = sorted([p for p in redo["val"] if p[0] < cut] + [p for p in out["val"] if p[0] >= cut or p[0] == 0])
         out["best"] = max(out["val"], key=lambda x: x[1])[:2]
-    out["redo"] = {"status": redo["status"], "to": redo_budget(prompts), "at": redo["val"][-1][0] if redo["val"] else 0}
+        if redo["val"][-1][0] >= max(p[0] for p in out["val"]):  # the redo now covers the whole cell
+            out.update({k: redo[k] for k in ("status", "rollouts", "step_s", "train")})
+    out["redo"] = {"status": redo["status"], "to": PROMPTS[prompts][0],
+                   "at": redo["val"][-1][0] if redo["val"] else 0}
     return out
 
 

@@ -26,7 +26,7 @@ def base(sudoku_data, tmp_path_factory):
 
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
-                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, collapse=None, decode_mem_gb=None,
+                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, collapse=None, decode_mem_gb=None, refill_rows=None,
                               wandb_project="x", wandb_id="t")
 
 

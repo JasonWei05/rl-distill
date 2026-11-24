@@ -22,7 +22,7 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   --warmup-updates W instead lr * min(1, u / W) for the u-th optimizer update of the run (u = 1, 2, ...).
 - Chess (a scripted multi-turn task, tasks.Chess): prompts from rl.split, rollouts with the environment's replies fed
   after each call (model.Decoder), the loss and the advantage on the sampled tokens only; --n overrides rl.n, --micro
-  rl.micro, --decode-mem-gb decode.mem_gb.
+  rl.micro, --decode-mem-gb decode.mem_gb, --refill-rows: the sampler's continuous refill.
 - Validation at step 0 and every rl.test_freq steps (--val-rollouts R: every R sampled rollouts instead, the same
   compute budgets for every batch size; --val-at: at these rollout counts too; --val-n: samples per puzzle instead of
   rl.val_n; --save-val-ckpts: the weights at every validation after step 0 in ckpts/r<rollouts>/) on the first rl.val_prompts prompts of rl.val_split (dev), every
@@ -147,7 +147,8 @@ class Trainer:
         self.val_at = {x // (a.batch * self.n) for x in a.val_at}
         self.opt = torch.optim.AdamW(self.params.values(), lr=self.lr, betas=(0.9, 0.999), weight_decay=0.01)
         self.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
-        self.decoder = Decoder(self.model, **{**self.data.cfg["decode"], **({"mem_gb": a.decode_mem_gb} if a.decode_mem_gb else {})})
+        self.decoder = Decoder(self.model, **{**self.data.cfg["decode"], **({"mem_gb": a.decode_mem_gb} if a.decode_mem_gb else {}),
+                                              **({"refill": True, "refill_rows": a.refill_rows} if a.refill_rows else {})})
         self.train = self.data.split(self.r.get("split", "train"))[:, :self.data.prompt_len]
         V = self.r["val_prompts"] // self.world
         val = self.data.prompts(self.r.get("val_split", "dev"))[::self.r.get("val_stride", 1)][:self.r["val_prompts"]]
@@ -415,6 +416,8 @@ def parser():
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "
                     "of the first validation's score")
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")
+    ap.add_argument("--refill-rows", type=int, help="sample with continuous refill (model.Decoder refill), this many rows per "
+                    "group (a divisor of --n): the same distribution as the chunked layout, more rows resident")
     ap.add_argument("--wandb-project", required=True)
     ap.add_argument("--wandb-id", required=True)
     return ap

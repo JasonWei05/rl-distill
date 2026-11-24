@@ -113,6 +113,26 @@ def redo_plans():
     return {f"r{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
 
 
+def cont_plans(extra=()):
+    """pod -> plan: every grid cell's 10-update-warmup run continued from its redo checkpoint (ckpt.pt; the redo's
+    COMPLETE.json moved aside to COMPLETE_redo.json on S3 first) to the cell's full budget, packed onto 2-GPU pods,
+    longest first. extra: more fastrl flags (the sampler's)."""
+    jobs = [redo_job(p, lr, PROMPTS[p][0]) for p in sorted(PROMPTS) for lr in LRS]
+    for j in jobs:
+        j["cmds"][1] += list(extra)
+    left = lambda j: (PROMPTS[int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) // MINIBATCHES][0]
+                      - redo_budget(int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) // MINIBATCHES))
+    pods, room = [], []
+    for j in sorted(jobs, key=lambda j: (-j["share"], -left(j))):
+        i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
+        if i is None:
+            pods.append([]), room.append(2.0)
+            i = len(pods) - 1
+        pods[i].append(j)
+        room[i] -= j["share"]
+    return {f"c{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+
+
 
 def mid_lrs(prompts):
     """The 50m's rates: four sqrt 2 apart, one rung higher from 32 prompts (512 rollouts) per update."""
