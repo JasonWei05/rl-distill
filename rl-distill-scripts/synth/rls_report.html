@@ -143,6 +143,19 @@ const block = k => `<div class="size">
   </section>
 
   <section>
+    <div class="head"><h2>Batch size and learning rate against compute</h2><span class="sub">DeepSeek LLM, section 3.1 · near-optimal: within 1.5 points of the budget's best · one seed</span></div>
+    <p>DeepSeek LLM's recipe (arXiv 2401.02954, figure 3): at each compute budget, take every setting whose score is close to
+      the best (they used generalization error within 0.25% of the minimum; here smoothed pass@1 within 1.5 points, about two
+      noise standard errors), and fit power laws B<sub>opt</sub> = a · C<sup>β</sup> and lr<sub>opt</sub> = a · C<sup>α</sup>
+      through all of those (budget, setting) pairs. Faint dots are the near-optimal settings, the solid dot the best cell, the
+      line the fit. C is training FLOPs (table also against rollouts). Two caveats: the near-optimal band runs along the
+      diagonal, so B and lr each scatter widely and the fits read where the band's middle sits; and where the best settings
+      touch the grid's edge (largest batch, highest or lowest lr) the fit is pulled toward the edge.</p>
+    <div class="charts" id="dslaws-${k}"></div>
+    <div class="scroll"><table id="dstable-${k}"></table></div>
+  </section>
+
+  <section>
     <div class="head"><h2>Best setting at each budget</h2><span class="sub">near-optimal: within 1.5 points of the best cell; validation noise is about 0.7 points</span></div>
     <div class="scroll"><table id="opt-${k}"></table></div>
   </section>
@@ -347,7 +360,8 @@ function render(D) {
       const xmax = Math.max(...xs), lx0 = Math.log10(Math.min(...xs)) - 0.05, lx1 = Math.log10(xmax) + 0.05 + extend;
       const ty = v => logY ? Math.log10(v) : v;
       const cv = curves.flatMap(c => [0, .25, .5, .75, 1].map(t => c.f(10 ** (lx0 + (lx1 - lx0) * t)))).filter(Number.isFinite);
-      const cy = cloud ? P.flatMap(p => p.cells.filter(c => c[1] >= 0.2).map(c => c[0])) : [];  // the visible part of the cloud sets the range
+      const dots = cloud === true ? p => p.cells : cloud || (() => []);  // [value, weight] per budget
+      const cy = P.flatMap(p => dots(p).filter(c => c[1] >= 0.2).map(c => c[0]));  // the visible part of the cloud sets the range
       let y0 = Math.min(...ys.map(ty), ...cv.map(ty), ...cy.map(ty)), y1 = Math.max(...ys.map(ty), ...cv.map(ty), ...cy.map(ty)); const pad = (y1 - y0) * 0.1 || 1; y0 -= pad; y1 += pad;
       const X = x => Lm + (Math.log10(x) - lx0) / (lx1 - lx0) * (W - Lm - R), Y = v => T + (1 - (ty(v) - y0) / (y1 - y0)) * (H - T - B);
       let s = "";
@@ -357,7 +371,7 @@ function render(D) {
         if (Math.log10(x) < lx0 || Math.log10(x) > lx1) continue;
         s += `<line class="gl" x1="${X(x)}" x2="${X(x)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${X(x)}" y="${H - B + 12}" text-anchor="middle">${AX[axis].fmt(x)}</text>`; }
       s += `<text class="ax" x="${(Lm + W - R) / 2}" y="${H - 4}" text-anchor="middle">${AX[axis].name} (log)</text>`;
-      if (cloud) P.forEach((p, i) => p.cells.forEach(([v, wt]) => { if (ty(v) < y0 || ty(v) > y1) return;
+      P.forEach((p, i) => dots(p).forEach(([v, wt]) => { if (ty(v) < y0 || ty(v) > y1) return;
         s += `<circle cx="${X(xs[i]).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.4" fill="var(--fg2)" fill-opacity="${(0.04 + 0.6 * wt).toFixed(2)}"/>`; }));
       for (const c of curves) { let d = "", e = "";  // solid over the data, dashed past it
         for (let i = 0; i <= 80; i++) { const x = 10 ** (lx0 + (lx1 - lx0) * i / 80), v = c.f(x), pt = X(x).toFixed(1) + "," + Y(v).toFixed(1);
@@ -386,6 +400,18 @@ function render(D) {
     const c = $("laws"); c.innerHTML = "";
     c.append(lawChart("Ridge position B*/lr*²", "log–log", "rollouts", p => p.ridge, true,
       [{ f: x => ev(L.rollouts.ridge, "rollouts", x, true), color: "var(--s3)", label: "fit" }], "B*/lr*²", 0, 0, true), perf("rollouts"), perf("tflops"));
+    // DeepSeek LLM's laws: every near-optimal setting at each budget (faint), the best cell (solid), the power law through the faint dots
+    const ds = $("dslaws"); ds.innerHTML = "";
+    ds.append(lawChart("Batch size B<sub>opt</sub>", "rollouts per update, log–log", "tflops", p => p.cell[0], true,
+      [{ f: x => ev(L.tflops.batch, "tflops", x, true), color: "var(--s1)", label: "fit" }], "best cell's batch", 0, 0, p => p.near.map(([B]) => [B, 0.6])),
+      lawChart("Learning rate lr<sub>opt</sub>", "log–log", "tflops", p => Number(p.cell[1]), true,
+      [{ f: x => ev(L.tflops.lr, "tflops", x, true), color: "var(--s5)", label: "fit" }], "best cell's lr", 0, 0, p => p.near.map(([, lr]) => [lr, 0.6])));
+    const dsRows = [["Batch size", "B<sub>opt</sub>", "batch"], ["Learning rate", "lr<sub>opt</sub>", "lr"]];
+    const nNear = L.points.reduce((a, p) => a + p.near.length, 0);
+    $("dstable").innerHTML = `<thead><tr><th class="l">Law</th><th class="l">Against training FLOPs C</th><th>rms scatter</th><th class="l">Against rollouts N</th><th>rms scatter</th></tr></thead>` +
+      `<tbody>${dsRows.map(([name, y, key]) => `<tr><td class="l">${name}</td><td class="l">${y} = ${law(L.tflops[key], "tflops")}</td><td>${(10 ** L.tflops[key].scatter).toFixed(2)}×</td>` +
+        `<td class="l">${y} = ${law(L.rollouts[key], "rollouts")}</td><td>${(10 ** L.rollouts[key].scatter).toFixed(2)}×</td></tr>`).join("")}` +
+      `<tr><td class="l sub">DeepSeek LLM (pretraining)</td><td class="l sub">B<sub>opt</sub> = 0.292 · C<sup>0.327</sup> tokens, lr<sub>opt</sub> = 0.312 · C<sup>−0.125</sup></td><td></td><td class="l sub">${nNear} near-optimal settings over ${L.points.length} budgets</td><td></td></tr></tbody>`;
     const rows = [["Ridge position", "B*/lr*²", "ridge", law, f => `${(10 ** f.scatter).toFixed(2)}× (${f.scatter.toFixed(2)} decades)`],
                   ["Log-linear", "pass@1*", "loglin", loglin, f => `${f.scatter.toFixed(2)} points`],
                   ["Sigmoid (ScaleRL)", "pass@1*", "sigmoid", (g, axis) => g ? `${fmt(g.s0)} + (A − ${fmt(g.s0)}) / (1 + (${AX[axis].sym}<sub>mid</sub>/${AX[axis].sym})<sup>${g.b.toFixed(2)}</sup>), ` +

@@ -151,6 +151,7 @@ def one_run(api, root, prompts, lr, name):
 
 
 FIT_FROM = 2 ** 17  # the performance fits leave out the budgets below this many rollouts (warmup, early transients)
+NEAR = 1.5  # near-optimal (DeepSeek LLM's fits): within this many points of the budget's best smoothed score (noise ~0.7)
 
 
 def sigmoid(x, s0, top, b, mid):
@@ -164,7 +165,9 @@ def laws(batches):
     the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
     exp(-(best - score) / 4)), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
     S* = a + b log10 x and the sigmoid (S0, the score before RL, fixed; the asymptote at most 100), for x
-    the rollouts and the TFLOPs; the score fits use the budgets from FIT_FROM on. Scatter = rms residual (decades or
+    the rollouts and the TFLOPs; the score fits use the budgets from FIT_FROM on. DeepSeek LLM's (arXiv 2401.02954 section
+    3.1) batch and lr laws: B_opt = a x^b and lr_opt = a x^b through every near-optimal (budget, cell): smoothed score within
+    NEAR points of the budget's best. Scatter = rms residual (decades or
     points); the sigmoid's asymptote also has its standard error."""
     runs = {}
     for b in batches:
@@ -186,7 +189,8 @@ def laws(batches):
         if q[0] < 0:
             pts.append({"rollouts": n, "tflops": best[3], "score": best[2], "ridge": 2 ** (-q[1] / (2 * q[0])),
                         "cell": [best[0], f"{best[1]:g}"],  # every run there: its B/lr^2, its weight in the fit
-                        "cells": [[float(f"{B / lr ** 2:.4g}"), round(float(wi), 3)] for (B, lr, _, _), wi in zip(cells, w)]})
+                        "cells": [[float(f"{B / lr ** 2:.4g}"), round(float(wi), 3)] for (B, lr, _, _), wi in zip(cells, w)],
+                        "near": [[B, lr] for B, lr, s, _ in cells if top - s <= NEAR]})  # DeepSeek's near-optimal set
     if len(pts) < 4:
         return None
     s0 = float(np.mean([r["val"][0][1] for b in batches for r in b["runs"] if r and r["val"] and r["val"][0][0] == 0]))
@@ -208,11 +212,14 @@ def laws(batches):
         x, y = np.log10(x), np.log10(y) if log_y else np.array(y)
         k = np.polyfit(x, y, 1)
         return {"slope": k[0], "intercept": k[1], "scatter": float(np.sqrt(np.mean((y - np.polyval(k, x)) ** 2)))}
-    out = {"points": pts, "fit_from": FIT_FROM if late is not pts else 0, "s0": s0}
+    out = {"points": pts, "fit_from": FIT_FROM if late is not pts else 0, "s0": s0, "near": NEAR}
     for axis in ("rollouts", "tflops"):
         x, xl = [p[axis] for p in pts], [p[axis] for p in late]
+        xn = [p[axis] for p in pts for _ in p["near"]]  # DeepSeek: a power law through every near-optimal (budget, setting)
         out[axis] = {"ridge": fit(x, [p["ridge"] for p in pts], True), "loglin": fit(xl, [p["score"] for p in late], False),
-                     "sigmoid": fit_sigmoid(xl, [p["score"] for p in late])}
+                     "sigmoid": fit_sigmoid(xl, [p["score"] for p in late]),
+                     "batch": fit(xn, [B for p in pts for B, _ in p["near"]], True),
+                     "lr": fit(xn, [lr for p in pts for _, lr in p["near"]], True)}
     return out
 
 
