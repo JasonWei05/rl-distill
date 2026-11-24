@@ -119,7 +119,12 @@ def cont_plans(extra=()):
     longest first. extra: more fastrl flags (the sampler's)."""
     jobs = [redo_job(p, lr, PROMPTS[p][0]) for p in sorted(PROMPTS) for lr in LRS]
     for j in jobs:
-        j["cmds"][1] += list(extra)
+        # late in training the longer responses leave no room for the update at the redo's budgets: a full GPU gets the
+        # original grid's 44 GB, and no GPU holds more than two runs (24 GB each); neither changes the update
+        j["share"] = max(j["share"], 0.5)
+        c = j["cmds"][1]
+        c[c.index("--decode-mem-gb") + 1] = "44" if j["share"] == 1.0 else "24"
+        c += list(extra)
     left = lambda j: (PROMPTS[int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) // MINIBATCHES][0]
                       - redo_budget(int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) // MINIBATCHES))
     pods, room = [], []
