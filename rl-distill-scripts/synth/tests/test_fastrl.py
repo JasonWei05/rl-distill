@@ -184,7 +184,7 @@ def test_val_at(base, sudoku_data, tmp_path):
     assert [h[0] for h in best["history"]] == [0, 1, 2, 3, 4] and best["skip_from_step"] == 0
     f = tr.flops  # sampling for every rollout; the update only for the trained ones
     assert f["total"] == f["gen"] + f["update_actor"] and f["gen"] > 0
-    assert math.isclose(f["update_actor"] + f["update_skipped"], 3 * f["gen"], rel_tol=1e-9)  # one mini-batch: no pi_old forward
+    assert math.isclose(f["update_actor"] + f["update_skipped"], 3 * f["gen"], rel_tol=1e-6)  # one mini-batch: no pi_old forward; float32 sums
     with pytest.raises(AssertionError):  # not a whole number of steps
         fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path / "x", 3)), "val_at": [100]}))
 
