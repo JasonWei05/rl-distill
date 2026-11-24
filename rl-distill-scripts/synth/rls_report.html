@@ -166,7 +166,7 @@ function render(D) {
   const CORE = D.core || D.lrs, PALETTE = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)"], GRAYS = ["var(--g2)", "var(--g1)"];
   const OTHER = D.lrs.filter(l => !CORE.includes(l));
   const COLORS = D.lrs.map(l => CORE.includes(l) ? PALETTE[CORE.indexOf(l)] : GRAYS[OTHER.indexOf(l) % GRAYS.length]);
-  const lrName = (l, i) => `lr ${l}${CORE.includes(l) ? "" : " (first grid)"}`;
+  const lrName = (l, i) => `lr ${l}${D.notes && D.notes[l] ? ` (${D.notes[l]})` : ""}`;
   const METRICS = [["val", "Val pass@1 %"], ["score", "Train score %"], ["mixed", "Groups mixed %"], ["all_zero", "Groups all 0 %"],
     ["all_one", "Groups all 1 %"], ["length", "Response tokens"], ["entropy", "Entropy"]];
   const NEAR = 1.5;
@@ -479,7 +479,8 @@ function render(D) {
       if (!r) return `<td class="dim">not run</td>`;
       if (!r.best) return `<td class="dim">${r.status}</td>`;
       const last = r.val[r.val.length - 1];
-      const st = r.status === "collapsed" ? ` <span class="bad">collapsed</span>` : r.status === "done" ? ` <span class="sub">done</span>` : "";
+      const st = (r.status === "collapsed" ? ` <span class="bad">collapsed</span>` : r.status === "done" ? ` <span class="sub">done</span>` : "") +
+        (r.redo ? ` <span class="sub">· warmup rerun ${r.redo.at ? roll(r.redo.at) : r.redo.status} of ${roll(r.redo.to)}</span>` : "");
       return `<td><span class="${r.best[1] === top && r.best[0] > 0 ? "up" : ""}">${fmt(r.best[1])}</span> <span class="sub">@${roll(r.best[0])}</span> · ${fmt(last[1])} <span class="sub">@${roll(last[0])}</span>${st}</td>`;
     }).join("") + `<td>${fmt(live.map(r => r.step_s).find(v => v != null), 0)}</td>`));
   }

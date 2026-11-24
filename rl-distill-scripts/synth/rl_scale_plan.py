@@ -100,7 +100,7 @@ def redo_job(prompts, lr, budget):
 def redo_plans():
     """pod -> plan: the redo cells and the corner cells packed onto 2-GPU pods, longest runs first."""
     jobs = [redo_job(p, lr, redo_budget(p)) for p in sorted(PROMPTS) for lr in LRS]
-    jobs += [redo_job(1, lr, 2 ** 17) for lr in LRS[1:]] + [redo_job(p, CORNER_LR, 2 ** 17) for p in (2, 4)]
+    jobs += [redo_job(p, lr, 2 ** 17) for p, lrs in CORNER.items() for lr in lrs]
     cost = lambda j: int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]) * int(j["cmds"][1][j["cmds"][1].index("--batch") + 1])
     pods, room = [], []
     for j in sorted(jobs, key=lambda j: (-j["share"], -cost(j))):
@@ -119,6 +119,7 @@ def mid_lrs(prompts):
     return LRS[:4] if prompts <= 16 else LRS[1:]
 MINIBATCHES, N, MICRO, VAL_ROLLOUTS, EARLY = 4, 16, 64, 32768, (8192, 16384)
 LRS = (4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4)
+CORNER = {1: LRS[1:], 2: (CORNER_LR,), 4: (CORNER_LR,)}  # the small-batch corner cells (10-update warmup, to 2^17)
 # prompts per update: (rollout budget, GPUs, share of each, sampler KV budget in GB)
 PROMPTS = {2: (2 ** 19, 1, 0.25, 12), 4: (2 ** 20, 1, 0.25, 12), 8: (2 ** 20, 1, 0.5, 24), 16: (2 ** 21, 1, 0.5, 24),
            32: (2 ** 21, 1, 1.0, 60), 64: (2 ** 21, 1, 1.0, 60), 128: (2 ** 21, 1, 1.0, 60), 256: (2 ** 21, 1, 1.0, 60)}
@@ -128,8 +129,8 @@ CONTINUED, EARLY_AGAIN, EARLY_MAX = (16, 64), (4, 16), 32
 
 
 def cells(prompts):
-    """The learning rates run at this batch size: the grid's and the preliminary grid's."""
-    return sorted({*LRS, *FIRST.get(prompts, ())})
+    """The learning rates run at this batch size: the grid's and the preliminary grid's (and the corner's, CORNER)."""
+    return sorted({*LRS, *FIRST.get(prompts, ())} | set(CORNER.get(prompts, ())))
 
 
 def run_name(prompts, lr, size="20m"):

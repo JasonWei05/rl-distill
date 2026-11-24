@@ -26,8 +26,8 @@ import wandb
 
 from files import read_json
 from report import S3, aws
-from rl_scale_plan import (DATA, EARLY, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells, mid_lrs,
-                           run_name, wandb_id)
+from rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells,
+                           mid_lrs, redo_budget, run_name, wandb_id)
 
 WANDB = "rl-distill/synth-chess-rls"
 KEYS = {"score": "train/score", "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one",
@@ -89,10 +89,16 @@ COMMON = """<p>Scaling laws of RL hyperparameters, after DeepSeek LLM (arXiv 240
       rate has a score at the same compute budgets. Because the rate is constant, a run's score at a smaller budget is exactly
       what a run planned for that budget would get.</p>"""
 # size -> (page title, prompts per update -> budget, the grid's rates, each batch size's rates, the grid's paragraph)
-GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {p: v[0] for p, v in PROMPTS.items()}, LRS, cells, """<p>The grid is eight batch sizes, 32 to 4,096 rollouts per update, by five learning rates a factor √2 apart, 4e-5 to 1.6e-4.
+GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS.items()}, 1: 2 ** 17}, LRS, cells, """<p>The grid is eight batch sizes, 32 to 4,096 rollouts per update, by five learning rates a factor √2 apart, 4e-5 to 1.6e-4.
       Runs train to 2M rollouts; batches 64 and 128 stop at 1M and batch 32 at 524k. The first, sparser grid also ran 1e-5 and
       2e-5 at some batch sizes (to 1M rollouts), shown in gray. A run stops early only after three validations in a row below
-      half its starting score.</p>"""),
+      half its starting score.</p>
+      <p>Warmup correction: the original runs ramp the learning rate over 20 steps (80 updates), which costs a run about 40
+      × (rollouts per update) of effective rollouts and handicaps large batches at small budgets. Every cell was rerun with
+      a 10-update warmup up to the first budget where the old warmup costs at most 10% (400 × rollouts per update: 16k
+      rollouts at batch 32 up to 1.64M at batch 4,096); below that budget a cell shows the rerun, from it on the original
+      run. The small-batch corner (batch 16, and lr 2.26e-4 at batch 32 and 64, to 131k rollouts) uses the 10-update
+      warmup only.</p>"""),
          "50m": ("", {p: v[0] for p, v in MID.items()}, LRS, mid_lrs, """<p>The detailed grid straight away: eight batch sizes, 32
       to 4,096 rollouts per update, by four learning rates √2 apart, the band shifted one rung up from 512 rollouts per update
       along the 20M's diagonal (4e-5 to 1.13e-4 below, 5.66e-5 to 1.6e-4 from there). Runs train to 2M rollouts from batch
@@ -108,8 +114,27 @@ SHOWN = ("20m", "50m")  # the 100m was stopped after a few hours (user, 2026-11-
 
 
 def run(api, root, prompts, lr, size):
-    """One run: its validations (points), its training curves as [rollouts, value]."""
-    name, per_step = run_name(prompts, lr, size), MINIBATCHES * prompts * N
+    """One cell: its validations (points), its training curves as [rollouts, value]. A 20m cell with a warmup redo
+    (<run>_wu10, rl_scale_plan.REDO) takes the redo's validations below the redo's budget and the original run's from
+    there on; a corner cell (CORNER) is its redo run alone."""
+    name = run_name(prompts, lr, size)
+    if size != "20m" or prompts in CORNER and lr in CORNER[prompts]:
+        return one_run(api, root, prompts, lr, name if size != "20m" else name + "_wu10")
+    out = one_run(api, root, prompts, lr, name)
+    if lr not in LRS:  # the first grid's other rates were not redone
+        return out
+    redo = one_run(api, root, prompts, lr, name + "_wu10")
+    if redo["val"]:
+        cut = redo_budget(prompts)
+        out["val"] = sorted([p for p in redo["val"] if p[0] < cut] + [p for p in out["val"] if p[0] >= cut or p[0] == 0])
+        out["best"] = max(out["val"], key=lambda x: x[1])[:2]
+    out["redo"] = {"status": redo["status"], "to": redo_budget(prompts), "at": redo["val"][-1][0] if redo["val"] else 0}
+    return out
+
+
+def one_run(api, root, prompts, lr, name):
+    """One run dir: its validations (points), its training curves as [rollouts, value]."""
+    per_step = MINIBATCHES * prompts * N
     d = os.path.join(root, name)
     get = lambda f: read_json(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else None
     best, done, early = get("best.json"), get("COMPLETE.json"), get("../" + name + "_early/best.json")
@@ -201,6 +226,8 @@ def collect(cache, size):
     out = {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "lrs": [f"{x:g}" for x in every],
             "core": [f"{x:g}" for x in core], "val_rollouts": VAL_ROLLOUTS, "early": EARLY, "n": N, "minibatches": MINIBATCHES,
             "model": size.upper(), "grid": grid, "estimated": size == "20m",
+            "notes": {f"{lr:g}": "first grid" for p in FIRST for lr in FIRST[p] if lr not in LRS} | (
+                {f"{lr:g}": "corner" for lrs in CORNER.values() for lr in lrs if lr not in LRS} if size == "20m" else {}),
             "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": budgets[p],
                          "runs": [run(api, root, p, lr, size) if lr in rates(p) else None for lr in every]}
                         for p in sorted(budgets)]}
