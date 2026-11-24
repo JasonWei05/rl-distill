@@ -18,7 +18,8 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   does not depend on the micro-batch size or the number of GPUs. With one mini-batch the ratio is 1 and the
   gradient is -A min(pi / pi_rollout, cap) grad log pi. Master weights are fp32; the forward and
   backward run in fp16 under a dynamic loss scale (2^16, growth every 400 steps). Grad-norm clip 1.0, AdamW (0.9, 0.999),
-  weight decay 0.01, lr (rl.lr, or --lr) * min(1, (step - 1) / rl.warmup) for every update of a step.
+  weight decay 0.01, lr (rl.lr, or --lr) * min(1, (step - 1) / rl.warmup) for every update of a step; with
+  --warmup-updates W instead lr * min(1, u / W) for the u-th optimizer update of the run (u = 1, 2, ...).
 - Chess (a scripted multi-turn task, tasks.Chess): prompts from rl.split, rollouts with the environment's replies fed
   after each call (model.Decoder), the loss and the advantage on the sampled tokens only; --n overrides rl.n, --micro
   rl.micro, --decode-mem-gb decode.mem_gb.
@@ -255,6 +256,10 @@ class Trainer:
                 all_mean(p.grad)
             self.scaler.unscale_(self.opt)
             norms.append(torch.nn.utils.clip_grad_norm_(self.params.values(), 1.0))
+            if self.a.warmup_updates:  # the ramp per optimizer update, not per step
+                u = (self.step - 1) * k + j + 1
+                for group in self.opt.param_groups:
+                    group["lr"] = self.lr * min(1.0, u / self.a.warmup_updates)
             self.scaler.step(self.opt)
             self.scaler.update()
             self.opt.zero_grad(set_to_none=True)
@@ -281,7 +286,7 @@ class Trainer:
                               g.min(1).values != g.max(1).values]).float().mean(1)  # all zero, all one, mixed
         torch.cuda.synchronize()
         t2 = time.perf_counter()
-        lr = self.lr * (min(1.0, (self.step - 1) / self.r["warmup"]) if self.r["warmup"] else 1.0)
+        lr = self.lr * (min(1.0, (self.step - 1) / self.r["warmup"]) if self.r["warmup"] and not self.a.warmup_updates else 1.0)
         for group in self.opt.param_groups:
             group["lr"] = lr
         plen = None if script is None else script["plen"]
@@ -403,6 +408,8 @@ def parser():
                     "(a multiple of batch x n)")
     ap.add_argument("--val-at", type=int, nargs="*", default=[], help="also validate at these sampled-rollout counts "
                     "(multiples of batch x n)")
+    ap.add_argument("--warmup-updates", type=int, help="instead of rl.warmup steps: ramp the lr linearly over this many "
+                    "optimizer updates")
     ap.add_argument("--val-n", type=int, help="instead of rl.val_n: samples per validation puzzle")
     ap.add_argument("--save-val-ckpts", action="store_true", help="keep the weights of every validation in ckpts/r<rollouts>/")
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "

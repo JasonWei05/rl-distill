@@ -48,7 +48,15 @@ The 50m (MID: chess/bases/cot410noinj_50m_1B@1875, the same data and recipe), th
 groups out of the update. Every run first runs the one-GPU fastrl tests of these options (the run starts only if they
 pass). A run per GPU; 32 and 64 rollouts per update two per GPU. Borrowed 2-GPU pods m<rollouts per update>[a|b].
 
-    python rl_scale_plan.py /tmp/synth/plans   # -> rls2-<pod>.json, rls100m-<pod>.json, rls50m-<pod>.json
+The 20m redo (REDO, 2026-11-24): the 20-step warmup costs a run about 40 x (rollouts per update) of effective rollouts,
+which biased the small budgets against large batches. Every 20m grid cell (the 5 rates x 8 batch sizes) again with a
+10-update warmup (--warmup-updates 10: ~5 x batch rollouts lost), as <run>_wu10, only up to the first validation budget
+where the old warmup costs at most 10% (400 x rollouts per update); the page uses the redo below that budget and the
+original run from it on. With them, the small-batch corner: batch 16 (one prompt) at 5.66e-5 .. 1.6e-4 and 2.26e-4 at
+batch 32 and 64, to 131,072 rollouts. Same recipe otherwise (16 validation samples); every run first runs the one-GPU
+fastrl tests. Borrowed 2-GPU pods r<i>.
+
+    python rl_scale_plan.py /tmp/synth/plans   # -> rls2-, rls100m-, rls50m-, rls20r-<pod>.json
 """
 import json
 import sys
@@ -64,6 +72,46 @@ MID = {2: (2 ** 19, 0.5, 16), 4: (2 ** 20, 0.5, 16), 8: (2 ** 20, 1.0, 60), 16: 
        64: (2 ** 21, 1.0, 60), 128: (2 ** 21, 1.0, 60), 256: (2 ** 21, 1.0, 60)}
 GATE = ["tests/run.py", "-q", "-x", "test_fastrl.py", "-k",
         "val_n_and_val_ckpts or val_at or val_rollouts_and_collapse or leaves_out or (train_and_resume and not two_rank)"]
+GATE_WU = GATE[:-1] + [GATE[-1] + " or warmup_updates"]
+WU, CORNER_LR = 10, 2.26e-4
+REDO_SHARE = {1: (0.25, 12), 2: (0.25, 12), 4: (0.25, 12), 8: (0.5, 24), 16: (0.5, 24)}  # prompts: (share, KV GB); else (1, 60)
+
+
+def redo_budget(prompts):
+    """The first validation budget at which the 20-step warmup costs at most 10%: 400 x rollouts per update."""
+    need = 400 * prompts * N
+    return max(EARLY[-1], -(-need // VAL_ROLLOUTS) * VAL_ROLLOUTS) if need > EARLY[-1] else EARLY[-1]
+
+
+def redo_job(prompts, lr, budget):
+    """A 20m run with the 10-update warmup to `budget` rollouts, after the one-GPU tests."""
+    share, mem = REDO_SHARE.get(prompts, (1.0, 60))
+    name, per_step = run_name(prompts, lr) + "_wu10", MINIBATCHES * prompts * N
+    run = f"runs/{DATA}/rls/{name}"
+    val_at = [x for x in EARLY if x % per_step == 0 and x < budget]
+    return {"run": run, "done": "COMPLETE.json", "inputs": [BASE], "share": share, "gpus": 1, "cmds": [GATE_WU, [
+        "fastrl.py", "--base", BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MICRO), "--lr", f"{lr:g}", "--seed", "0",
+        "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), *(["--val-at", *map(str, val_at)] if val_at else []),
+        "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--decode-mem-gb", str(mem),
+        "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
+
+
+def redo_plans():
+    """pod -> plan: the redo cells and the corner cells packed onto 2-GPU pods, longest runs first."""
+    jobs = [redo_job(p, lr, redo_budget(p)) for p in sorted(PROMPTS) for lr in LRS]
+    jobs += [redo_job(1, lr, 2 ** 17) for lr in LRS[1:]] + [redo_job(p, CORNER_LR, 2 ** 17) for p in (2, 4)]
+    cost = lambda j: int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]) * int(j["cmds"][1][j["cmds"][1].index("--batch") + 1])
+    pods, room = [], []
+    for j in sorted(jobs, key=lambda j: (-j["share"], -cost(j))):
+        i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
+        if i is None:
+            pods.append([]), room.append(2.0)
+            i = len(pods) - 1
+        pods[i].append(j)
+        room[i] -= j["share"]
+    return {f"r{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+
 
 
 def mid_lrs(prompts):
@@ -192,6 +240,8 @@ def wide_plans():
 
 
 if __name__ == "__main__":
+    for pod, plan in redo_plans().items():
+        json.dump(plan, open(f"{sys.argv[1]}/rls20r-{pod}.json", "w"), indent=1)
     for pod, plan in mid_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/rls50m-{pod}.json", "w"), indent=1)
     for pod, plan in wide_plans().items():
