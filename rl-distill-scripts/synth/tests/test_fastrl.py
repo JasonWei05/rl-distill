@@ -206,7 +206,7 @@ def test_warmup_updates(base, sudoku_data, tmp_path):
     """--warmup-updates 6 with 4 mini-batches per step: the optimizer updates use lr x 1/6 .. 4/6 in step 1, 5/6 and then
     the full lr in step 2, and the full lr from then on."""
     tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 3, minibatches=4)), "lr": 1e-3,
-                                              "warmup_updates": 6, "patience": 1000}))
+                                              "warmup_updates": 6, "patience": 1000, "micro": 16}))
     tr.validate = lambda: {"val/score": 0.5}
     seen, step = [], tr.scaler.step
     tr.scaler.step = lambda opt: (seen.append(opt.param_groups[0]["lr"]), step(opt))[1]
