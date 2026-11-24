@@ -130,6 +130,8 @@ CONTINUED, EARLY_AGAIN, EARLY_MAX = (16, 64), (4, 16), 32
 
 def cells(prompts):
     """The learning rates run at this batch size: the grid's and the preliminary grid's (and the corner's, CORNER)."""
+    if prompts not in PROMPTS:  # a corner-only batch size
+        return sorted(CORNER[prompts])
     return sorted({*LRS, *FIRST.get(prompts, ())} | set(CORNER.get(prompts, ())))
 
 
