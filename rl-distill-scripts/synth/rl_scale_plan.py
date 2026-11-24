@@ -38,7 +38,17 @@ Its KV cache is twice the 20m's per token and its activations about three times:
 micro-batches; 4 prompts two runs per GPU (a 12 GB KV budget), the others a GPU each (40 GB). Seven borrowed 2-GPU
 pods (w...); w64 first runs the fastrl tests of the update.
 
-    python rl_scale_plan.py /tmp/synth/plans   # -> rls2-<pod>.json, rls100m-<pod>.json
+The 100m was stopped on 2026-11-24 ~01:20Z (user: the 50m first); its partial runs stay on S3.
+
+The 50m (MID: chess/bases/cot410noinj_50m_1B@1875, the same data and recipe), the detailed grid at once: 8 batch sizes
+(32 .. 4,096 rollouts per update) x 4 rates sqrt 2 apart, the band shifted with the batch along the 20m's ridge (4e-5 ..
+1.13e-4 up to 256 rollouts per update, 5.66e-5 .. 1.6e-4 from 512). Budgets 2^19 at 32, 2^20 at 64 - 256, 2^21 from
+512. 32 samples per validation puzzle (half the sampling variance of 16), the weights of every validation kept
+(--save-val-ckpts), validations at 8,192 and 16,384 too up to 512 rollouts per update; fastrl with zero-advantage
+groups out of the update. Every run first runs the one-GPU fastrl tests of these options (the run starts only if they
+pass). A run per GPU; 32 and 64 rollouts per update two per GPU. Borrowed 2-GPU pods m<rollouts per update>[a|b].
+
+    python rl_scale_plan.py /tmp/synth/plans   # -> rls2-<pod>.json, rls100m-<pod>.json, rls50m-<pod>.json
 """
 import json
 import sys
@@ -46,6 +56,17 @@ import sys
 BASE, DATA = "chess/bases/cot410noinj_20m_1B@1875", "chess_rlb_b1full"
 WIDE_BASE, WIDE_LRS, WIDE_MICRO = "chess/bases/cot410noinj_100m_1B@1875", (2e-5, 4e-5, 8e-5, 1.6e-4), 24
 WIDE = {4: (2 ** 20, 1, 0.5, 12), 16: (2 ** 20, 1, 1.0, 40), 64: (2 ** 20, 1, 1.0, 40), 256: (2 ** 21, 1, 1.0, 40)}
+MID_BASE, MID_MICRO, MID_VAL_N = "chess/bases/cot410noinj_50m_1B@1875", 32, 32
+# prompts per update: (rollout budget, GPU share, sampler KV budget in GB)
+MID = {2: (2 ** 19, 0.5, 24), 4: (2 ** 20, 0.5, 24), 8: (2 ** 20, 1.0, 60), 16: (2 ** 20, 1.0, 60), 32: (2 ** 21, 1.0, 60),
+       64: (2 ** 21, 1.0, 60), 128: (2 ** 21, 1.0, 60), 256: (2 ** 21, 1.0, 60)}
+GATE = ["tests/run.py", "-q", "-x", "test_fastrl.py", "-k",
+        "val_n_and_val_ckpts or val_at or val_rollouts_and_collapse or leaves_out or (train_and_resume and not two_rank)"]
+
+
+def mid_lrs(prompts):
+    """The 50m's rates: four sqrt 2 apart, one rung higher from 32 prompts (512 rollouts) per update."""
+    return LRS[:4] if prompts <= 16 else LRS[1:]
 MINIBATCHES, N, MICRO, VAL_ROLLOUTS, EARLY = 4, 16, 64, 32768, (8192, 16384)
 LRS = (4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4)
 # prompts per update: (rollout budget, GPUs, share of each, sampler KV budget in GB)
@@ -133,6 +154,27 @@ def wide_job(prompts, lr):
         "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
 
 
+def mid_job(prompts, lr):
+    """A 50m run of the detailed grid, after the one-GPU tests of the options it uses."""
+    budget, share, mem = MID[prompts]
+    name, per_step = run_name(prompts, lr, "50m"), MINIBATCHES * prompts * N
+    run = f"runs/{DATA}/rls/{name}"
+    return {"run": run, "done": "COMPLETE.json", "inputs": [MID_BASE], "share": share, "gpus": 1, "cmds": [GATE, [
+        "fastrl.py", "--base", MID_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MID_MICRO), "--lr", f"{lr:g}", "--seed", "0",
+        "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), "--val-n", str(MID_VAL_N), "--save-val-ckpts",
+        *(["--val-at", *map(str, EARLY)] if prompts <= 32 else []), "--patience", "1000000", "--collapse", "0.5",
+        "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
+
+
+def mid_plans():
+    """pod -> plan for the 50m: borrowed 2-GPU pods; 2 and 4 prompts four runs a pod, the others two."""
+    jobs = {"m32": [mid_job(2, lr) for lr in mid_lrs(2)], "m64": [mid_job(4, lr) for lr in mid_lrs(4)],
+            **{f"m{p * N}{h}": [mid_job(p, lr) for lr in lrs] for p in (8, 16, 32, 64, 128, 256)
+               for h, lrs in (("a", mid_lrs(p)[:2]), ("b", mid_lrs(p)[2:]))}}
+    return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
+
+
 def wide_plans():
     """pod -> plan for the 100m's wide grid: every pod 2 GPUs, borrowed."""
     tests = {"run": "runs/test_fastrl/80ba29b7", "done": "DONE", "inputs": [], "share": 1.0, "gpus": 2, "cmds": [[
@@ -147,6 +189,8 @@ def wide_plans():
 
 
 if __name__ == "__main__":
+    for pod, plan in mid_plans().items():
+        json.dump(plan, open(f"{sys.argv[1]}/rls50m-{pod}.json", "w"), indent=1)
     for pod, plan in wide_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/rls100m-{pod}.json", "w"), indent=1)
     for pod, plan in plans().items():

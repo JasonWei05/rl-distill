@@ -23,7 +23,8 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   after each call (model.Decoder), the loss and the advantage on the sampled tokens only; --n overrides rl.n, --micro
   rl.micro, --decode-mem-gb decode.mem_gb.
 - Validation at step 0 and every rl.test_freq steps (--val-rollouts R: every R sampled rollouts instead, the same
-  compute budgets for every batch size; --val-at: at these rollout counts too) on the first rl.val_prompts prompts of rl.val_split (dev), every
+  compute budgets for every batch size; --val-at: at these rollout counts too; --val-n: samples per puzzle instead of
+  rl.val_n; --save-val-ckpts: the weights at every validation after step 0 in ckpts/r<rollouts>/) on the first rl.val_prompts prompts of rl.val_split (dev), every
   rl.val_stride-th (1), x rl.val_n samples. Writes
   best.json (with the cumulative training TFLOPs at every validation), best_hf/ (the best validation score's weights)
   and COMPLETE.json, and checkpoints at every validation (resumed in place).
@@ -136,6 +137,8 @@ class Trainer:
         self.model = Qwen2(self.hf)
         self.params = {k: v.requires_grad_() for k, v in weights.items()}
         self.lr = a.lr or self.r["lr"]
+        if a.val_n:
+            self.r["val_n"] = a.val_n
         if a.val_rollouts:
             assert a.val_rollouts % (a.batch * self.n) == 0, (a.val_rollouts, a.batch, self.n)
             self.r["test_freq"] = a.val_rollouts // (a.batch * self.n)
@@ -339,9 +342,11 @@ class Trainer:
         rng = [None] * self.world
         dist.all_gather_object(rng, torch.cuda.get_rng_state())
         if self.rank == 0:
+            meta = {**self.synth, "rl": {"base": self.a.base, "step": self.step, "metric": ES_METRIC, "value": value}}
             if improved:
-                save_model(os.path.join(self.a.out, "best_hf"), self.params, self.hf,
-                           {**self.synth, "rl": {"base": self.a.base, "step": self.step, "metric": ES_METRIC, "value": value}})
+                save_model(os.path.join(self.a.out, "best_hf"), self.params, self.hf, meta)
+            if self.a.save_val_ckpts and self.step:  # every validation's weights, named by sampled rollouts
+                save_model(os.path.join(self.a.out, "ckpts", f"r{self.step * self.a.batch * self.n:08d}"), self.params, self.hf, meta)
             write_json(os.path.join(self.a.out, "best.json"), b)
             atomic(self.ckpt, lambda tmp: torch.save({
                 "params": {k: p.detach() for k, p in self.params.items()}, "opt": self.opt.state_dict(),
@@ -398,6 +403,8 @@ def parser():
                     "(a multiple of batch x n)")
     ap.add_argument("--val-at", type=int, nargs="*", default=[], help="also validate at these sampled-rollout counts "
                     "(multiples of batch x n)")
+    ap.add_argument("--val-n", type=int, help="instead of rl.val_n: samples per validation puzzle")
+    ap.add_argument("--save-val-ckpts", action="store_true", help="keep the weights of every validation in ckpts/r<rollouts>/")
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "
                     "of the first validation's score")
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")

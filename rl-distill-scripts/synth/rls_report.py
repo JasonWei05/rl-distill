@@ -26,7 +26,8 @@ import wandb
 
 from files import read_json
 from report import S3, aws
-from rl_scale_plan import DATA, EARLY, LRS, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells, run_name, wandb_id
+from rl_scale_plan import (DATA, EARLY, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells, mid_lrs,
+                           run_name, wandb_id)
 
 WANDB = "rl-distill/synth-chess-rls"
 KEYS = {"score": "train/score", "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one",
@@ -92,9 +93,18 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {p: v[0] for p, v in PROMPTS.it
       Runs train to 2M rollouts; batches 64 and 128 stop at 1M and batch 32 at 524k. The first, sparser grid also ran 1e-5 and
       2e-5 at some batch sizes (to 1M rollouts), shown in gray. A run stops early only after three validations in a row below
       half its starting score.</p>"""),
+         "50m": ("", {p: v[0] for p, v in MID.items()}, LRS, mid_lrs, """<p>The detailed grid straight away: eight batch sizes, 32
+      to 4,096 rollouts per update, by four learning rates √2 apart, the band shifted one rung up from 512 rollouts per update
+      along the 20M's diagonal (4e-5 to 1.13e-4 below, 5.66e-5 to 1.6e-4 from there). Runs train to 2M rollouts from batch
+      512, 1M at 64-256, 524k at 32. Validation uses 32 samples per puzzle (half the sampling variance of the 20M's 16) and
+      every validation's weights are kept. The trainer leaves groups with zero advantage out of the update. The 50M starts at
+      53% on B1 (the 20M at 26%).</p>"""),
          "100m": ("Chess RL Batch × LR, 100M", {p: v[0] for p, v in WIDE.items()}, WIDE_LRS, lambda p: list(WIDE_LRS), """<p>A wide first grid for this size: four batch sizes, 64 to 4,096 rollouts per update, by four learning rates a factor 2
       apart, 2e-5 to 1.6e-4. Runs train to 1M rollouts, 2M for the largest batch. The trainer leaves groups with zero advantage
       out of the update. A run stops early only after three validations in a row below half its starting score.</p>""")}
+
+
+SHOWN = ("20m", "50m")  # the 100m was stopped after a few hours (user, 2026-11-24)
 
 
 def run(api, root, prompts, lr, size):
@@ -204,7 +214,7 @@ if __name__ == "__main__":
     ap.add_argument("--note", default="")
     ap.add_argument("--findings")
     a = ap.parse_args()
-    sizes = [collect(a.cache, size) for size in GRIDS]
+    sizes = [collect(a.cache, size) for size in SHOWN]
     data = {"updated": sizes[0]["updated"], "intro": COMMON, "sizes": sizes, "note": a.note,
             "findings": [x for x in open(a.findings).read().splitlines() if x.strip()] if a.findings else []}
     page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rls_report.html")).read()

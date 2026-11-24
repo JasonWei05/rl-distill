@@ -26,7 +26,7 @@ def base(sudoku_data, tmp_path_factory):
 
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
-                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], collapse=None, decode_mem_gb=None,
+                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, collapse=None, decode_mem_gb=None,
                               wandb_project="x", wandb_id="t")
 
 
@@ -187,6 +187,19 @@ def test_val_at(base, sudoku_data, tmp_path):
     assert math.isclose(f["update_actor"] + f["update_skipped"], 3 * f["gen"], rel_tol=1e-9)  # one mini-batch: no pi_old forward
     with pytest.raises(AssertionError):  # not a whole number of steps
         fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path / "x", 3)), "val_at": [100]}))
+
+
+def test_val_n_and_val_ckpts(base, sudoku_data, tmp_path):
+    """--val-n sets the samples per validation puzzle (best.json records it); --save-val-ckpts keeps every validation's
+    weights after step 0, named by sampled rollouts (64 per step here), the last ones equal to the final checkpoint's."""
+    tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 4)), "val_rollouts": 128, "val_n": 3,
+                                              "save_val_ckpts": True}))
+    tr.run()
+    assert tr.r["val_n"] == 3 and json.load(open(tmp_path / "best.json"))["val_n"] == 3
+    assert sorted(os.listdir(tmp_path / "ckpts")) == ["r00000128", "r00000256"]
+    saved, _, w = load_model(str(tmp_path / "ckpts" / "r00000256"))
+    final = torch.load(tmp_path / "ckpt.pt")["params"]
+    assert all(torch.equal(w[k].float().cpu(), final[k].float().cpu()) for k in final)
 
 
 def test_rejects_other_dataset(base, maze_data, tmp_path):
