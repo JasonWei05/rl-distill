@@ -58,7 +58,9 @@ WIDE_BASE, WIDE_LRS, WIDE_MICRO = "chess/bases/cot410noinj_100m_1B@1875", (2e-5,
 WIDE = {4: (2 ** 20, 1, 0.5, 12), 16: (2 ** 20, 1, 1.0, 40), 64: (2 ** 20, 1, 1.0, 40), 256: (2 ** 21, 1, 1.0, 40)}
 MID_BASE, MID_MICRO, MID_VAL_N = "chess/bases/cot410noinj_50m_1B@1875", 32, 32
 # prompts per update: (rollout budget, GPU share, sampler KV budget in GB)
-MID = {2: (2 ** 19, 0.5, 24), 4: (2 ** 20, 0.5, 24), 8: (2 ** 20, 1.0, 60), 16: (2 ** 20, 1.0, 60), 32: (2 ** 21, 1.0, 60),
+# two runs per GPU: a 16 GB KV budget and 16-row micro-batches (24 GB and 32 rows ran out of memory on the shared GPU;
+# neither changes the update)
+MID = {2: (2 ** 19, 0.5, 16), 4: (2 ** 20, 0.5, 16), 8: (2 ** 20, 1.0, 60), 16: (2 ** 20, 1.0, 60), 32: (2 ** 21, 1.0, 60),
        64: (2 ** 21, 1.0, 60), 128: (2 ** 21, 1.0, 60), 256: (2 ** 21, 1.0, 60)}
 GATE = ["tests/run.py", "-q", "-x", "test_fastrl.py", "-k",
         "val_n_and_val_ckpts or val_at or val_rollouts_and_collapse or leaves_out or (train_and_resume and not two_rank)"]
@@ -161,7 +163,8 @@ def mid_job(prompts, lr):
     run = f"runs/{DATA}/rls/{name}"
     return {"run": run, "done": "COMPLETE.json", "inputs": [MID_BASE], "share": share, "gpus": 1, "cmds": [GATE, [
         "fastrl.py", "--base", MID_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
-        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MID_MICRO), "--lr", f"{lr:g}", "--seed", "0",
+        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MID_MICRO if share == 1.0 else MID_MICRO // 2),
+        "--lr", f"{lr:g}", "--seed", "0",
         "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), "--val-n", str(MID_VAL_N), "--save-val-ckpts",
         *(["--val-at", *map(str, EARLY)] if prompts <= 32 else []), "--patience", "1000000", "--collapse", "0.5",
         "--decode-mem-gb", str(mem), "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
