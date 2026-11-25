@@ -12,6 +12,91 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 
 ---
 
+## 2026-11-25 — chess RL speed: `fastrl.py --fast`, 2-3x per step at the same numerics (done)
+
+- **Goal (user):** the RL sweeps spend most of their time sampling; try every speed-up that leaves the numerics as they
+  are, find the best combination for the 50m / 100m / 200m at large batches, benchmark on ScaleTrain, and tell the sweep
+  session (tmux `rl-distill-scaling`) how to use it.
+- **Where the time went (H100, 50m, 16,384 rollouts per step, the current code):** sampling 70%, validation 21%, the
+  update 8% (W&B means of the 50m grid). In the sampler: 38% moving caches to host memory and back (it admitted every
+  prompt that fits at the first 256 cache slots, 569 groups, when 61 fit at full length), 44% of the cache slots read
+  were of finished rows, 7% graph captures; the reads themselves ran at 2.5-2.7 TB/s of an H100's 3.35.
+- **What changed (branch `fastrl-opt`, worktree `/mnt/efs/jasonwei/rl-distill-fastrl`; defaults unchanged, all behind
+  `fastrl.py --fast` = `--decode-rows --decode-kernel --sort-rows --fast-ops`):**
+  - `model.Decoder(rows=True)`: one cache per row; finished rows leave at the next compaction (before every cache
+    growth, and once half the rows are done); a chunk admits the prompts that fit at the slots per row the last chunk
+    held (`_peak`; kept across calls and in the checkpoint), so nothing moves to host memory (still the fallback).
+  - `model.Decoder(kernel=True)` + `attn.py`: the cache read as one Triton kernel per layer for the prompts and one for
+    the rows, each to its own length (finished rows: nothing), float32 sums; 3.0-3.1 TB/s. The step's CUDA graph is
+    captured only when the layout changes.
+  - `fastrl.py --sort-rows`: micro-batches of rows sorted by context length, each row with its own prompt
+    (`Qwen2.train_logprobs` takes a row -> prompt index and the rows' lengths).
+  - `fastrl.py --fast-ops` + `ops.py`: the training forward's RMS norms, rotations and MLP gates as one-pass Triton
+    kernels with their backward (the compiled `rms` / `rotate` were 35-40% of the update's GPU time). float32: equal
+    to 3e-6; float16: the rotation is bit-identical, the norm differs by rare 1-ulp roundings.
+  - `torch.cuda.empty_cache()` between sampling and the update (the sampler's budget can stay at 60 GB).
+- **Same numerics:** the sampler's distribution is unchanged (sampled log-probs against `train_logprobs`: mean |diff|
+  5e-4, as before; scores and lengths the same); the update is the same up to float16 rounding (gradient of one step:
+  within the tolerance of the micro-batch-split test). End to end, 64 steps of 1,024 rollouts from the same seed, old
+  against new settings, validation pass@1 % at 0 / 16k / 32k / 49k / 65k rollouts (300 puzzles x 16; noise about 0.7):
+  20m seed 0: 28.4 34.0 36.6 38.9 42.9 old, 26.8 34.1 37.9 39.4 40.6 new; seed 1: 27.3 34.1 38.5 38.1 40.5 old, 27.6
+  35.2 38.3 39.5 40.6 new; 50m seed 0: 55.5 65.0 67.6 69.9 72.1 old, 55.5 65.6 69.6 71.3 72.5 new.
+- **Gradient check on chess rollouts** (the same weights and rollouts, the old update against `--sort-rows --fast-ops`):
+  one optimizer step: relative difference 3e-3, cosine 0.999995 (50m, 200m); the four updates of a step: cosine 0.99997
+  (50m), 0.9997 (200m), as with sorting alone (float16 rounding carried through the updates).
+- **Results (one H100, the first steps from the SFT base, 4 updates per step, group 16; means of steps 2-3):**
+
+  | Model | Rollouts per step | Before: step (sampling + update) | `--fast`: step (sampling + update) | Step | Sampling | Update | Sampled tokens/s |
+  |---|---|---|---|---|---|---|---|
+  | 20m | 256 | 6.8 s (5.8 + 0.9) | 3.1 s (2.5 + 0.5) | **2.2x** | 2.3x | 1.9x | 111k |
+  | 20m | 1,024 | 12.3 s (8.6 + 3.3) | 6.7 s (4.9 + 1.3) | **1.8x** | 1.7x | 2.5x | 230k |
+  | 20m | 4,096 | 47 s (37 + 8.6) | 21 s (14.7 + 4.2) | **2.3x** | 2.5x | 2.1x | 307k |
+  | 20m | 16,384 | 231 s (183 + 41) | 79 s (57 + 14.6) | **2.9x** | 3.2x | 2.8x | 317k |
+  | 50m | 256 | 12.6 s (10.2 + 2.2) | 6.3 s (4.8 + 1.4) | **2.0x** | 2.1x | 1.6x | 60k |
+  | 50m | 1,024 | 26 s (17.9 + 7.2) | 13.7 s (9.7 + 3.6) | **1.9x** | 1.8x | 2.0x | 118k |
+  | 50m | 4,096 | 123 s (92 + 30) | 46 s (33 + 11.8) | **2.7x** | 2.8x | 2.5x | 139k |
+  | 50m | 16,384 | 581 s (451 + 122) | 178 s (127 + 44) | **3.3x** | 3.6x | 2.8x | 144k |
+  | 100m | 256 | 13.8 s (10.3 + 3.4) | 6.7 s (5.0 + 1.6) | **2.0x** | 2.1x | 2.0x | 58k |
+  | 100m | 1,024 | 36 s (23 + 11.7) | 15.8 s (10.3 + 5.1) | **2.3x** | 2.3x | 2.3x | 112k |
+  | 100m | 4,096 | 145 s (102 + 41) | 55 s (35 + 17.9) | **2.6x** | 2.9x | 2.3x | 131k |
+  | 100m | 16,384 | 668 s (487 + 174) | 215 s (139 + 69) | **3.1x** | 3.5x | 2.5x | 133k |
+  | 200m | 256 | 24 s (18.2 + 5.4) | 12.5 s (9.0 + 3.4) | **1.9x** | 2.0x | 1.6x | 32k |
+  | 200m | 1,024 | 84 s (58 + 25) | 30 s (19.8 + 10.2) | **2.8x** | 2.9x | 2.5x | 57k |
+  | 200m | 4,096 | 331 s (238 + 91) | 119 s (77 + 40) | **2.8x** | 3.1x | 2.3x | 59k |
+  | 200m | 16,384 | 1,525 s (1,156 + 361) | 447 s (294 + 146) | **3.4x** | 3.9x | 2.5x | 62k |
+
+  "Before" = the sweeps' settings; `--fast` with `--decode-mem-gb 60`, the same micro-batches. More GPUs and one validation:
+
+  | Model (16,384 rollouts per step) | 1 GPU | 2 GPUs | 4 GPUs |
+  |---|---|---|---|
+  | 50m | 178 s | 93 s | 50 s |
+  | 100m | 215 s | — | 60 s |
+  | 200m | 447 s | 233 s | 123 s |
+
+  | Model | 300 puzzles x 16: before | `--fast` | 300 x 32: before | `--fast` |
+  |---|---|---|---|---|
+  | 20m | 65 s | 24 s | 102 s | 43 s |
+  | 50m | 121 s | 46 s | 250 s | 83 s |
+  | 100m | 140 s | 49 s | 278 s | 91 s |
+  | 200m | 294 s | 98 s | 655 s | 189 s |
+
+- **Best setting per model and batch size:** the same everywhere: `--fast --decode-mem-gb 60` (full GPU) with the
+  sweeps' micro-batches (20m 64, 50m 32, 100m 24) and 16 for the 200m. No subset of the four parts was faster in any
+  comparison (sampler layouts from 32 to 16,384 rollouts per step on the 50m and 200m; `--fast-ops` on / off at 4,096
+  and 16,384 on every size: 1.6-2.0x on the update). A 68 GB budget is within 1-3% (and leaves 3 GB free); micro-batches
+  a third larger give 1-4%; twice the 200m's runs out of memory.
+- **Not adopted:** continuous refill (the other session measured it slower).
+- **Left for the sweep's owner:** the validation cadence (still every 32,768 rollouts: with `--fast`, 10-13% of a
+  16,384-rollout-per-step run's time at 16 samples per puzzle, 17-21% at 32) and whether
+  the large batches take more than one GPU.
+- **Scripts:** `synth/bench_step.py` (a step by part; `--profile`), `bench_sampler.py` (the sampler by part),
+  `bench_attend.py`, `bench_ops.py` (the kernels against what they replace), `devloop.py` (a dev pod's task queue).
+  Pods `synth-fo-dev{1,2,3}` (2 + 4 + 4 GPUs), stopped after the benchmarks. Tests: `tests/test_rows.py` (CPU: the
+  layouts against each other, admission, ragged rows), `test_model.py` (kernels against references, the decoder in every
+  layout), `test_fastrl.py` (the update's invariance to sorting and ops, `--fast` train / resume).
+
+---
+
 ## 2026-11-23 — chess models on the Hugging Face Hub (done)
 
 - **What (user):** the final models in one collection on HF account JWei05, **private**:

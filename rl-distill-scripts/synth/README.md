@@ -16,10 +16,13 @@ plug-in in `tasks.py`. Everything runs on one GPU per job, with many jobs packed
 | `theirs.py` | their SFT trainer (pre2post-chess, unchanged) as a pack job, for parity |
 | `tune.py` | an SFT run → one RL base per pass@1 level (checkpoint averaging + weight interpolation, sampled pass@1) |
 | `fastrl.py` | GRPO with the math recipe's PPO clip x token TIS loss; `--minibatches k` updates per step on k mini-batches; `--gpus K`: data parallel, same update |
+| `attn.py`, `ops.py` | Triton kernels: the sampler's cache read (`attn.read`: one pass per layer, every prompt and row to its own length; `Decoder(kernel=True)`), and the training forward's RMS norms, rotations and MLP gates with their backward passes, one pass each (`ops.py`; `Qwen2.fast`). See "RL speed" below |
 | `plan.py`, `pack.py` | job plans (SFT+tune, RL grids, evals, split over pods) and the pod-side packer (GPU shares packed best-fit, multi-GPU jobs, S3 mirror from hard-link snapshots, resume) |
 | `chess_pretrain_report.py` (+ `.html`) | the chess pretraining sweep's results page: validation loss per learning rate and size, against their released checkpoints |
 | `chess_rl_plan.py`, `chess_report.py` (+ `.html`) | the chess RL grid's plans (lr x model x batch, split over a borrowing-false and a borrowing-true pod) and its results page (bases, RL curves, the bigger-set SFT) |
 | `report.py`, `bench.py`, `bench_decode.py`, `bench_pretrain.py`, `files.py` | maze / sudoku result tables from S3; RL step timing; decoder A/B; pretraining tokens/s per chunk and per number of runs sharing a GPU; atomic run-dir writes |
+| `bench_step.py`, `bench_sampler.py`, `bench_attend.py`, `bench_ops.py` | a fastrl step by part for one setting (sampling, update, validation; `--profile`: the update by operation); the sampler's time by part per decoder setting; the two kernel modules against the operations they replace |
+| `devloop.py` | a dev pod's task queue: benchmarks and tests of uncommitted code on a running ScaleTrain pod (tasks uploaded to S3) |
 | `run_synth_st.sh`, `launch_synth_st.sh` | ScaleTrain run-file and supervised launcher |
 
 ## Configs
@@ -69,6 +72,65 @@ per forward, memory): 20m 1.84M (64, 8 GB), 50m 690K (64, 20 GB), 100m 394K (32,
 (16, 28 GB): 1B tokens in 9 min / 24 min / 42 min / 83 min / 2.5 h. Compiling the loss gives 1.57x; a larger chunk only a
 few percent. Runs sharing a GPU lose throughput (2 x 50m: -11%, 4 x: -20%; devbox, no MPS), so each run gets a GPU. The
 loader packs a step in ~10 ms on one thread.
+
+## RL speed (chess, `fastrl.py --fast`)
+
+`--fast` turns on four changes that leave the algorithm as it is: the sampler draws from the same distribution (other
+random draws), the update is the same up to float rounding. Each also has its own flag, for comparisons.
+
+| Flag | What it changes | Why it is faster |
+|---|---|---|
+| `--decode-rows` | the sampler keeps one cache per row and drops each finished row at the next compaction; a chunk takes as many prompts as fit through their whole decode (the slots per row the last chunk held, kept in the checkpoint) | the grouped layout read the caches of finished rows (about 1.4x the slots of the unfinished ones) and, from 4,096 rollouts per step on a 50m, moved caches to host memory and back (a third of the sampling time) |
+| `--decode-kernel` | the caches are read by `attn.read`, one pass per layer over the prompts and one over the rows, each to its own length | no reads past a row's slot or of finished rows, no temporaries (3.0 TB/s of cache against 2.5 for the tensor operations, on an H100's 3.35), a third fewer kernels per step, and the step's graph is captured only when the layout changes |
+| `--sort-rows` | the update's micro-batches are rows of like length (each row with its own prompt) | a micro-batch of whole prompts was padded to its longest response: about 1.5x the tokens and 2x the attention |
+| `--fast-ops` | the update's RMS norms, rotations and MLP gates run as one-pass kernels with their own backward (`ops.py`) | the compiled `rms` / `rotate` are made for the decode step's small tensors and take several slow passes on a micro-batch (35-40% of the update) |
+
+Sampling is bound by reading the KV cache (24.5 KB per token for the 50m and 100m, 49 KB for the 200m), not by compute, so
+the 100m samples as fast as the 50m and the 200m at half the speed.
+
+| Model | Rollouts per step | Before: step (sampling + update) | `--fast`: step (sampling + update) | Step | Sampling | Update | Sampled tokens/s |
+|---|---|---|---|---|---|---|---|
+| 20m | 256 | 6.8 s (5.8 + 0.9) | 3.1 s (2.5 + 0.5) | **2.2x** | 2.3x | 1.9x | 111k |
+| 20m | 1,024 | 12.3 s (8.6 + 3.3) | 6.7 s (4.9 + 1.3) | **1.8x** | 1.7x | 2.5x | 230k |
+| 20m | 4,096 | 47 s (37 + 8.6) | 21 s (14.7 + 4.2) | **2.3x** | 2.5x | 2.1x | 307k |
+| 20m | 16,384 | 231 s (183 + 41) | 79 s (57 + 14.6) | **2.9x** | 3.2x | 2.8x | 317k |
+| 50m | 256 | 12.6 s (10.2 + 2.2) | 6.3 s (4.8 + 1.4) | **2.0x** | 2.1x | 1.6x | 60k |
+| 50m | 1,024 | 26 s (17.9 + 7.2) | 13.7 s (9.7 + 3.6) | **1.9x** | 1.8x | 2.0x | 118k |
+| 50m | 4,096 | 123 s (92 + 30) | 46 s (33 + 11.8) | **2.7x** | 2.8x | 2.5x | 139k |
+| 50m | 16,384 | 581 s (451 + 122) | 178 s (127 + 44) | **3.3x** | 3.6x | 2.8x | 144k |
+| 100m | 256 | 13.8 s (10.3 + 3.4) | 6.7 s (5.0 + 1.6) | **2.0x** | 2.1x | 2.0x | 58k |
+| 100m | 1,024 | 36 s (23 + 11.7) | 15.8 s (10.3 + 5.1) | **2.3x** | 2.3x | 2.3x | 112k |
+| 100m | 4,096 | 145 s (102 + 41) | 55 s (35 + 17.9) | **2.6x** | 2.9x | 2.3x | 131k |
+| 100m | 16,384 | 668 s (487 + 174) | 215 s (139 + 69) | **3.1x** | 3.5x | 2.5x | 133k |
+| 200m | 256 | 24 s (18.2 + 5.4) | 12.5 s (9.0 + 3.4) | **1.9x** | 2.0x | 1.6x | 32k |
+| 200m | 1,024 | 84 s (58 + 25) | 30 s (19.8 + 10.2) | **2.8x** | 2.9x | 2.5x | 57k |
+| 200m | 4,096 | 331 s (238 + 91) | 119 s (77 + 40) | **2.8x** | 3.1x | 2.3x | 59k |
+| 200m | 16,384 | 1,525 s (1,156 + 361) | 447 s (294 + 146) | **3.4x** | 3.9x | 2.5x | 62k |
+
+One H100, the first steps from the SFT base (most groups mixed: the update at its most expensive), 4 updates per step,
+group size 16, means of steps 2-3 (`bench_step.py`); "before" = the sweeps' settings (sampler budget 44 / 60 / 40 / 40 GB,
+micro-batches 64 / 32 / 24 / 12 for the 20m / 50m / 100m / 200m), `--fast` with `--decode-mem-gb 60` and the same
+micro-batches. More GPUs (`--gpus K`, the same update) and one validation:
+
+| Model (16,384 rollouts per step) | 1 GPU | 2 GPUs | 4 GPUs |
+|---|---|---|---|
+| 50m | 178 s | 93 s | 50 s |
+| 100m | 215 s | — | 60 s |
+| 200m | 447 s | 233 s | 123 s |
+
+| Model | 300 puzzles x 16: before | `--fast` | 300 x 32: before | `--fast` |
+|---|---|---|---|---|
+| 20m | 65 s | 24 s | 102 s | 43 s |
+| 50m | 121 s | 46 s | 250 s | 83 s |
+| 100m | 140 s | 49 s | 278 s | 91 s |
+| 200m | 294 s | 98 s | 655 s | 189 s |
+
+Settings: the same for every model and batch size. No subset of the four parts was faster in any comparison (the
+sampler's layouts from 32 to 16,384 rollouts per step on the 50m and 200m; the update with and without `--fast-ops` at
+4,096 and 16,384 on every size: 1.6-2.0x on the update). The sampler's budget: 60 GB on a full GPU (68 is within 1-3% and
+leaves 3 GB free; 40-44 costs 3-13% of the sampling from 4,096 rollouts per step). Micro-batches a third larger give
+1-4% (the 200m: 16; twice 12 runs out of memory). The first step of a process compiles the kernels (20-40 s).
+`bench_sampler.py` gives the sampler's time by part.
 
 ## Tests
 
