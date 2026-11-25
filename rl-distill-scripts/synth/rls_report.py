@@ -27,7 +27,7 @@ import wandb
 from files import read_json
 from report import S3, aws
 from rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells,
-                           mid_lrs, redo_budget, run_name, wandb_id)
+                           b5_name, mid_lrs, redo_budget, run_name, wandb_id)
 
 WANDB = "rl-distill/synth-chess-rls"
 KEYS = {"score": "train/score", "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one",
@@ -105,18 +105,25 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS
       512, 1M at 64-256, 524k at 32. Validation uses 32 samples per puzzle (half the sampling variance of the 20M's 16) and
       every validation's weights are kept. The trainer leaves groups with zero advantage out of the update. The 50M starts at
       53% on B1 (the 20M at 26%).</p>"""),
+         "20m-5b": ("", {p: v[0] for p, v in PROMPTS.items()}, LRS, lambda p: list(LRS), """<p>The 20M again, pretrained on
+      5B tokens instead of 1B (the same SFT on the 410M search traces, chess/bases/cot410noinj_20m_5B@1875): the 20M-1B's grid
+      (eight batch sizes, 32 to 4,096 rollouts per update, by the five rates 4e-5 to 1.6e-4, the same budgets) with the
+      10-update warmup from the start and every validation's weights kept. Same parameters, a better starting model: whether
+      the ridge follows the model size or the starting score.</p>"""),
          "100m": ("Chess RL Batch × LR, 100M", {p: v[0] for p, v in WIDE.items()}, WIDE_LRS, lambda p: list(WIDE_LRS), """<p>A wide first grid for this size: four batch sizes, 64 to 4,096 rollouts per update, by four learning rates a factor 2
       apart, 2e-5 to 1.6e-4. Runs train to 1M rollouts, 2M for the largest batch. The trainer leaves groups with zero advantage
       out of the update. A run stops early only after three validations in a row below half its starting score.</p>""")}
 
 
-SHOWN = ("20m", "50m")  # the 100m was stopped after a few hours (user, 2026-11-24)
+SHOWN = ("20m", "50m", "20m-5b")  # the 100m was stopped after a few hours (user, 2026-11-24)
 
 
 def run(api, root, prompts, lr, size):
     """One cell: its validations (points), its training curves as [rollouts, value]. A 20m cell with a warmup redo
     (<run>_wu10, rl_scale_plan.REDO) takes the redo's validations below the redo's budget and the original run's from
     there on; a corner cell (CORNER) is its redo run alone."""
+    if size == "20m-5b":
+        return one_run(api, root, prompts, lr, b5_name(prompts, lr))
     name = run_name(prompts, lr, size)
     if size != "20m" or prompts in CORNER and lr in CORNER[prompts]:
         return one_run(api, root, prompts, lr, name if size != "20m" else name + "_wu10")
@@ -235,7 +242,7 @@ def collect(cache, size):
     every = sorted({lr for p in budgets for lr in rates(p)})
     out = {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "lrs": [f"{x:g}" for x in every],
             "core": [f"{x:g}" for x in core], "val_rollouts": VAL_ROLLOUTS, "early": EARLY, "n": N, "minibatches": MINIBATCHES,
-            "model": size.upper(), "grid": grid, "estimated": size == "20m",
+            "model": size.upper(), "prefix": b5_name(1, 1).split("_b1x")[0] if size == "20m-5b" else f"{size}_1B_noinj", "grid": grid, "estimated": size == "20m",
             "notes": {f"{lr:g}": "first grid" for p in FIRST for lr in FIRST[p] if lr not in LRS} | (
                 {f"{lr:g}": "corner" for lrs in CORNER.values() for lr in lrs if lr not in LRS} if size == "20m" else {}),
             "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": budgets[p],
