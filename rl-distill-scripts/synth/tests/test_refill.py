@@ -24,6 +24,7 @@ def cpu(monkeypatch):
     monkeypatch.setattr(torch.cuda, "graph_pool_handle", lambda: None)
     flash = torch.ops.aten._scaled_dot_product_flash_attention_for_cpu
     monkeypatch.setattr(torch.ops.aten, "_scaled_dot_product_flash_attention", lambda q, k, v, scale: flash(q, k, v, scale=scale))
+    monkeypatch.setattr(model.attn, "read", model.attn.read_reference)
     monkeypatch.setattr(model, "SEG", 8)
     monkeypatch.setattr(model, "GROW", 16)
 

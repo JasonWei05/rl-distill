@@ -26,7 +26,7 @@ def base(sudoku_data, tmp_path_factory):
 
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
-                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, collapse=None, decode_mem_gb=None, refill_rows=None,
+                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, sort_rows=False, decode_rows=False, decode_admit=None, decode_kernel=False, fast_ops=False, fast=False, collapse=None, decode_mem_gb=None, refill_rows=None,
                               wandb_project="x", wandb_id="t")
 
 
@@ -51,6 +51,22 @@ def test_train_and_resume(base, sudoku_data, tmp_path):
     fastrl.Trainer(args(base, sudoku_data, tmp_path / "c", 0)).run()
     fastrl.Trainer(args(base, sudoku_data, tmp_path / "c", 2)).run()
     assert [h[0] for h in json.load(open(tmp_path / "c" / "best.json"))["history"]] == [0, 2]
+
+
+def test_fast_train_and_resume(base, sudoku_data, tmp_path):
+    """--fast (the sampler's row layout and read kernel, micro-batches of sorted rows, ops' kernels): 4 steps, then
+    resumed to 6; the sampler's admission estimate comes back from the checkpoint."""
+    a = args(base, sudoku_data, tmp_path, 4)
+    a.fast = True
+    tr = fastrl.Trainer(a)
+    tr.run()
+    held = tr.decoder.held
+    assert held and torch.load(tmp_path / "ckpt.pt")["held"] == [held] and tr.decoder.rows and tr.decoder.kernel and tr.model.fast
+    a.steps = 6
+    tr = fastrl.Trainer(a)
+    assert tr.step == 4 and tr.decoder.held == held
+    tr.run()
+    assert [h[0] for h in json.load(open(tmp_path / "best.json"))["history"]] == [0, 2, 4, 6]
 
 
 def test_minibatches_train_and_resume_guard(base, sudoku_data, tmp_path):
@@ -242,6 +258,7 @@ def dp_update(a):
     tr.r, tr.micro = tr.data.cfg["rl"], a.micro
     tr.n = tr.r["n"]
     tr.model = fastrl.Qwen2(tr.hf)
+    tr.model.fast = getattr(a, "ops", False)
     tr.params = {k: v.requires_grad_() for k, v in w.items()}
     tr.opt = torch.optim.AdamW(tr.params.values(), lr=1e-3, betas=(0.9, 0.999), weight_decay=0.01)
     tr.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
@@ -273,15 +290,17 @@ def dp_update(a):
 @pytest.mark.parametrize("dtype,tol", [("float32", 1e-5), ("float16", 3e-3)])
 def test_update_does_not_depend_on_micro_batches_or_gpus(base, sudoku_data, tmp_path, dtype, tol, minibatches):
     """The gradients of one training step (1 or 2 mini-batches of the 8 prompts x 16 samples; read back from AdamW's first
-    moment) are the same with micro-batches of 32 or 64 samples and on 1 or 2 ranks: each mini-batch's loss is its token
+    moment) are the same with micro-batches of 32 or 64 samples, on 1 or 2 ranks, with --sort-rows (micro-batches of
+    rows by length, each with its own prompt) and with --fast-ops (ops' kernels): each mini-batch's loss is its token
     mean however it is split. Compared: the first moment and the loss stats; fp32 compute up to float rounding, fp16 up to
     fp16 rounding (the split changes which partial sums round). Needs 2 visible GPUs."""
     assert torch.cuda.device_count() >= 2, "needs 2 GPUs"
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     out = []
-    for gpus, micro in ((1, 32), (1, 64), (2, 32)):
+    for gpus, micro, sort, ops in ((1, 32, False, False), (1, 64, False, False), (2, 32, False, False), (1, 32, True, False),
+                                   (2, 64, True, False), (1, 32, False, True), (2, 64, True, True)):
         a = argparse.Namespace(base=base, data=sudoku_data, out=str(tmp_path / f"w{gpus}_{micro}.pt"), batch=8, gpus=gpus,
-                               dtype=dtype, micro=micro, minibatches=minibatches, warmup_updates=None)
+                               dtype=dtype, micro=micro, minibatches=minibatches, warmup_updates=None, sort_rows=sort, fast=False, ops=ops)
         fastrl.launch(a, dp_update)
         out.append(torch.load(a.out))
     flat = lambda o: torch.cat([o["moment"][k].flatten() for k in sorted(o["moment"])])
@@ -295,8 +314,9 @@ def test_update_does_not_depend_on_micro_batches_or_gpus(base, sudoku_data, tmp_
         assert out[0]["metrics"]["actor/ppo_kl"] != 0
 
 
+@pytest.mark.parametrize("sort", [False, True])
 @pytest.mark.parametrize("zero", [(1, 6), (4, 5, 6, 7), tuple(range(8))])
-def test_update_leaves_out_zero_advantage_groups(base, sudoku_data, tmp_path, zero):
+def test_update_leaves_out_zero_advantage_groups(base, sudoku_data, tmp_path, zero, sort):
     """Groups with zero advantages do not go through the model, and the update is the one that trains them too: the same
     gradients (AdamW's first moment after the 2 mini-batches' steps), loss and gradient norm, in fp32 up to float
     rounding. Also when a whole mini-batch (prompts 4-7), or the whole batch, has zero advantages: its optimizer step
@@ -305,7 +325,7 @@ def test_update_leaves_out_zero_advantage_groups(base, sudoku_data, tmp_path, ze
     out = []
     for train_all in (False, True):
         a = argparse.Namespace(base=base, data=sudoku_data, out=str(tmp_path / f"all{train_all}.pt"), batch=8, gpus=1,
-                               dtype="float32", micro=32, minibatches=2, zero=zero, train_all=train_all, warmup_updates=None)
+                               dtype="float32", micro=32, minibatches=2, zero=zero, train_all=train_all, warmup_updates=None, sort_rows=sort, fast=False)
         fastrl.launch(a, dp_update)
         out.append(torch.load(a.out))
     flat = lambda o: torch.cat([o["moment"][k].flatten() for k in sorted(o["moment"])])

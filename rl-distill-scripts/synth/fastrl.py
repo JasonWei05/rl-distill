@@ -15,14 +15,20 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   min(pi_old / pi_rollout, rl.tis_cap), and its token-mean is over the whole mini-batch: summed over micro-batches
   (whole prompts, as many as hold no more context than rl.micro[prompts per mini-batch] samples of full-length
   responses: few long responses, many short ones) and ranks and divided by the mini-batch's token count, so the update
-  does not depend on the micro-batch size or the number of GPUs. With one mini-batch the ratio is 1 and the
+  does not depend on the micro-batch size or the number of GPUs (--sort-rows: the micro-batches are a mini-batch's
+  trained rows by context length, longest first, each row with its own prompt, so rows of like length share a forward
+  and little of it is padding; --fast-ops: the forward and backward take the norms, the rotations and the MLP gates
+  in one pass each, ops.py; both give the same update up to float rounding). With one mini-batch the ratio is 1 and the
   gradient is -A min(pi / pi_rollout, cap) grad log pi. Master weights are fp32; the forward and
   backward run in fp16 under a dynamic loss scale (2^16, growth every 400 steps). Grad-norm clip 1.0, AdamW (0.9, 0.999),
   weight decay 0.01, lr (rl.lr, or --lr) * min(1, (step - 1) / rl.warmup) for every update of a step; with
   --warmup-updates W instead lr * min(1, u / W) for the u-th optimizer update of the run (u = 1, 2, ...).
 - Chess (a scripted multi-turn task, tasks.Chess): prompts from rl.split, rollouts with the environment's replies fed
   after each call (model.Decoder), the loss and the advantage on the sampled tokens only; --n overrides rl.n, --micro
-  rl.micro, --decode-mem-gb decode.mem_gb, --refill-rows: the sampler's continuous refill.
+  rl.micro, --decode-mem-gb decode.mem_gb, --refill-rows: the sampler's continuous refill, --decode-rows,
+  --decode-admit, --decode-kernel: its row layout, admission width and read kernel (model.Decoder rows, admit, kernel:
+  the same sampling distribution, other draws). --fast: --decode-rows --decode-kernel --sort-rows --fast-ops, the
+  fastest setting on every model and batch size measured (README, "RL speed").
 - Validation at step 0 and every rl.test_freq steps (--val-rollouts R: every R sampled rollouts instead, the same
   compute budgets for every batch size; --val-at: at these rollout counts too; --val-n: samples per puzzle instead of
   rl.val_n; --save-val-ckpts: the weights at every validation after step 0 in ckpts/r<rollouts>/) on the first rl.val_prompts prompts of rl.val_split (dev), every
@@ -136,6 +142,7 @@ class Trainer:
         assert self.r["val_prompts"] % self.world == 0, (self.r["val_prompts"], self.world)
         self.n, self.micro = a.n or self.r["n"], a.micro or self.r["micro"][str(a.batch // a.minibatches)]
         self.model = Qwen2(self.hf)
+        self.model.fast = a.fast_ops or a.fast
         self.params = {k: v.requires_grad_() for k, v in weights.items()}
         self.lr = a.lr or self.r["lr"]
         if a.val_n:
@@ -148,7 +155,8 @@ class Trainer:
         self.opt = torch.optim.AdamW(self.params.values(), lr=self.lr, betas=(0.9, 0.999), weight_decay=0.01)
         self.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
         self.decoder = Decoder(self.model, **{**self.data.cfg["decode"], **({"mem_gb": a.decode_mem_gb} if a.decode_mem_gb else {}),
-                                              **({"refill": True, "refill_rows": a.refill_rows} if a.refill_rows else {})})
+                                              **({"refill": True, "refill_rows": a.refill_rows} if a.refill_rows else {}),
+                                              "rows": a.decode_rows or a.fast, "admit": a.decode_admit, "kernel": a.decode_kernel or a.fast})
         self.train = self.data.split(self.r.get("split", "train"))[:, :self.data.prompt_len]
         V = self.r["val_prompts"] // self.world
         val = self.data.prompts(self.r.get("val_split", "dev"))[::self.r.get("val_stride", 1)][:self.r["val_prompts"]]
@@ -173,6 +181,7 @@ class Trainer:
                 "resume with the same --minibatches / --lr / --n"
             torch.cuda.set_rng_state(s["rng"][self.rank])
             self.step, self.flops, self.best = s["step"], s["flops"], s["best"]
+            self.decoder.held = s.get("held", [None] * self.world)[self.rank]  # the sampler's chunks as in the saved run
             if self.r.get("restart_best_on_val_n_change") and self.best.get("val_n") != self.r["val_n"]:
                 # a new validation estimator: the best so far (val_n samples per puzzle) is not comparable; keep it as
                 # "previous" and track the best (and patience) afresh, validating at once (run())
@@ -215,6 +224,19 @@ class Trainer:
             out.append(mb + [slice(a, stop)] if stop > start else [])
         return out
 
+    def micro_rows(self, bounds, ctx, Lp, R):
+        """micro_batches for rows in any order: each mini-batch's rows (sorted by ctx, their context lengths, longest
+        first) in consecutive runs that hold no more context, at the run's longest, than self.micro rows of Lp + R."""
+        cap, out = self.micro * (Lp + R), []
+        for start, stop in bounds:
+            mb, a = [], start
+            while a < stop:
+                b = min(stop, a + max(1, cap // ctx[a]))
+                mb.append(slice(a, b))
+                a = b
+            out.append(mb)
+        return out
+
     def update(self, prompts, tok, rollout_logp, adv, mask, plen=None):
         """The step's a.minibatches optimizer steps on this rank's rows (grouped n per prompt; mini-batch j = the j-th
         1/k of them; plen: the prompts' lengths, if right-padded). Only the trained groups (a nonzero advantage) go
@@ -231,11 +253,24 @@ class Trainer:
         stops = (n * keep.view(k, -1).sum(1).cumsum(0)).tolist()  # the mini-batches' trained rows, consecutive
         prompts, tok, rollout_logp, adv, mask = prompts[keep], tok[rows], rollout_logp[rows], adv[rows], mask[rows]
         plen = None if plen is None else plen[keep]
-        lens = [max(x, 2) for x in (mask.shape[1] - first_true(mask.flip(1))).tolist()]  # through the last trained token
-        micro = self.micro_batches(list(zip([0, *stops], stops)), lens, Lp, mask.shape[1])
-        g = lambda s: slice(s.start // n, s.stop // n)
-        logprobs = lambda w, s: self.model.train_logprobs(  # >= 1 response query for train_logprobs
-            w, prompts[g(s)], tok[s, :max(lens[s])] % ENV, n, None if plen is None else plen[g(s)])
+        lens = (mask.shape[1] - first_true(mask.flip(1))).clamp(min=2)  # through the last trained token
+        bounds = list(zip([0, *stops], stops))
+        if self.a.sort_rows or self.a.fast:  # each mini-batch's rows by context, longest first; of[row]: its prompt
+            ctx = lens + (Lp if plen is None else plen.repeat_interleave(n))
+            order = torch.cat([a + ctx[a:b].argsort(descending=True, stable=True) for a, b in bounds] or [ctx[:0]])
+            tok, rollout_logp, adv, mask, lens, of = tok[order], rollout_logp[order], adv[order], mask[order], lens[order], order // n
+            micro, lens = self.micro_rows(bounds, ctx[order].tolist(), Lp, mask.shape[1]), lens.tolist()
+
+            def logprobs(w, s):
+                g, each = of[s].unique(return_inverse=True)
+                return self.model.train_logprobs(w, prompts[g], tok[s, :max(lens[s])] % ENV, each, *(
+                    () if plen is None else (plen[g], torch.tensor(lens[s], device=tok.device))))
+        else:
+            lens = lens.tolist()
+            micro = self.micro_batches(bounds, lens, Lp, mask.shape[1])
+            g = lambda s: slice(s.start // n, s.stop // n)
+            logprobs = lambda w, s: self.model.train_logprobs(  # >= 1 response query for train_logprobs
+                w, prompts[g(s)], tok[s, :max(lens[s])] % ENV, n, None if plen is None else plen[g(s)])
         with torch.no_grad():  # pi_old of the later mini-batches (the first reads its own log-probs, before any update)
             w = self.weights16()
             old = {s.start: logprobs(w, s) for mb in micro[1:] for s in mb}
@@ -277,6 +312,7 @@ class Trainer:
         tok, logp, ent = self.decoder.generate(half(self.params), prompts, n, **({"script": script} if script else {}))
         # the trained tokens: through EOS, or (scripted) the sampled ones (environment tokens are + ENV, done rows pad)
         mask = response_mask(tok) if script is None else (tok != self.hf["pad_token_id"]) & (tok < ENV)
+        torch.cuda.empty_cache()  # the sampler's caches go back to the GPU: the update allocates its own sizes
         torch.cuda.synchronize()
         t1 = time.perf_counter()
         out = self.task.judge(tok, parsed, torch.arange(len(prompts), device="cuda").repeat_interleave(n))
@@ -345,8 +381,9 @@ class Trainer:
             b["since_best"] = 0
         else:
             b["since_best"] += 1
-        rng = [None] * self.world
+        rng, held = [None] * self.world, [None] * self.world
         dist.all_gather_object(rng, torch.cuda.get_rng_state())
+        dist.all_gather_object(held, self.decoder.held)
         if self.rank == 0:
             meta = {**self.synth, "rl": {"base": self.a.base, "step": self.step, "metric": ES_METRIC, "value": value}}
             if improved:
@@ -356,7 +393,7 @@ class Trainer:
             write_json(os.path.join(self.a.out, "best.json"), b)
             atomic(self.ckpt, lambda tmp: torch.save({
                 "params": {k: p.detach() for k, p in self.params.items()}, "opt": self.opt.state_dict(),
-                "scaler": self.scaler.state_dict(), "rng": rng, "step": self.step, "flops": self.flops, "best": b,
+                "scaler": self.scaler.state_dict(), "rng": rng, "held": held, "step": self.step, "flops": self.flops, "best": b,
                 "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n}, tmp))
         return self.stop_reason()
 
@@ -418,6 +455,14 @@ def parser():
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")
     ap.add_argument("--refill-rows", type=int, help="sample with continuous refill (model.Decoder refill), this many rows per "
                     "group (a divisor of --n): the same distribution as the chunked layout, more rows resident")
+    ap.add_argument("--fast", action="store_true", help="--decode-rows --decode-kernel --sort-rows --fast-ops")
+    ap.add_argument("--decode-rows", action="store_true", help="the sampler's row layout: finished rows leave one by one")
+    ap.add_argument("--decode-admit", type=int, help="the response width at which a chunk's prompts must fit in the "
+                    "sampler's memory (default: the first 256 slots, the later prompts moved to host memory as they grow; "
+                    "with --decode-rows, what the last chunk's rows held)")
+    ap.add_argument("--decode-kernel", action="store_true", help="the sampler reads the rows' caches with attn.read")
+    ap.add_argument("--sort-rows", action="store_true", help="update micro-batches of rows of like context length")
+    ap.add_argument("--fast-ops", action="store_true", help="the update's norms, rotations and MLP gates by ops' kernels")
     ap.add_argument("--wandb-project", required=True)
     ap.add_argument("--wandb-id", required=True)
     return ap
