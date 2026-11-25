@@ -304,6 +304,32 @@ def b5_plans():
     return {f"f{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
 
 
+
+BIG_BASE, BIG_MICRO = "chess/bases/cot410noinj_100m_1B@1875", 24  # the 100m (1B tokens, the same SFT); micro per the fast path's note
+
+
+def big_name(prompts, lr):
+    """The 100m detailed grid's runs (the stopped wide grid's 100m_1B_noinj_* names and W&B ids stay apart)."""
+    return f"100m_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}_fast"
+
+
+def big_plans():
+    """pod -> plan for the 100m detailed grid, as the 50m's (MID budgets, mid_lrs, 32 validation samples, every validation
+    kept, 10-update warmup) on fastrl --fast: every run a full GPU (60 GB sampler budget), two per 2-GPU pod."""
+    jobs = []
+    for prompts in sorted(MID):
+        for lr in mid_lrs(prompts):
+            budget, per_step, name = MID[prompts][0], MINIBATCHES * prompts * N, big_name(prompts, lr)
+            run = f"runs/{DATA}/rls/{name}"
+            jobs.append({"run": run, "done": "COMPLETE.json", "inputs": [BIG_BASE], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
+                "fastrl.py", "--base", BIG_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+                "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(BIG_MICRO), "--lr", f"{lr:g}", "--seed", "0",
+                "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), "--val-n", str(MID_VAL_N), "--save-val-ckpts",
+                *(["--val-at", *map(str, EARLY)] if prompts <= 32 else []), "--warmup-updates", str(WU), "--patience", "1000000",
+                "--collapse", "0.5", "--fast", "--decode-mem-gb", "60", "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]})
+    return {f"h{i // 2}": {"data": [DATA], "jobs": jobs[i:i + 2]} for i in range(0, len(jobs), 2)}
+
+
 if __name__ == "__main__":
     for pod, plan in redo_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/rls20r-{pod}.json", "w"), indent=1)
