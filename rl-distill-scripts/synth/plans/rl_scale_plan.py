@@ -56,7 +56,7 @@ original run from it on. With them, the small-batch corner: batch 16 (one prompt
 batch 32 and 64, to 131,072 rollouts. Same recipe otherwise (16 validation samples); every run first runs the one-GPU
 fastrl tests. Borrowed 2-GPU pods r<i>.
 
-    python rl_scale_plan.py /tmp/synth/plans   # -> rls2-, rls100m-, rls50m-, rls20r-<pod>.json
+    python plans/rl_scale_plan.py /tmp/synth/plans   # -> rls2-, rls100m-, rls50m-, rls20r-<pod>.json
 """
 import json
 import sys

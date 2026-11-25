@@ -8,18 +8,21 @@ source game (a game's puzzles all go to one side). Both files keep the released 
 Chess._records reads for the rl split), so either can be a config's `rl:` path; `split` and `_source_released` are added.
 --n-train 0: every puzzle left after the val games as train (same val puzzles, and the same first puzzles of train).
 
-  python rl_bands.py --out /tmp/jw_chess/rl_bands   # -> train.csv, val.csv, stats.json
-  python rl_bands.py --n-train 0 --out /tmp/jw_chess/rl_bands_full   # the whole pool (B1: 24,8xx train)
+  python datagen/rl_bands.py --out /tmp/jw_chess/rl_bands   # -> train.csv, val.csv, stats.json
+  python datagen/rl_bands.py --n-train 0 --out /tmp/jw_chess/rl_bands_full   # the whole pool (B1: 24,8xx train)
 """
 import argparse
 import io
 import json
 import os
+import sys
 
 import chess
 import chess.pgn
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from tasks import Chess
 

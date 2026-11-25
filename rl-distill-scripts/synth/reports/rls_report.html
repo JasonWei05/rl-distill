@@ -197,7 +197,7 @@ function render(D) {
     (count("collapsed") ? `, ${count("collapsed")} collapsed` : "") + (count("queued") + count("starting") ? `, ${count("queued") + count("starting")} waiting` : "") + `</b>`;
   $("grid").innerHTML = D.grid;
   $("model").textContent = `${D.model} model`;
-  $("foot").innerHTML = `Runs <code>runs/chess_rlb_b1full/rls/${D.prefix || D.model.toLowerCase() + "_1B_noinj"}_b&lt;P&gt;x4_n16_lr&lt;lr&gt;</code> · W&amp;B synth-chess-rls · plans <code>synth/rl_scale_plan.py</code> · ` +
+  $("foot").innerHTML = `Runs <code>runs/chess_rlb_b1full/rls/${D.prefix || D.model.toLowerCase() + "_1B_noinj"}_b&lt;P&gt;x4_n16_lr&lt;lr&gt;</code> · W&amp;B synth-chess-rls · plans <code>synth/plans/rl_scale_plan.py</code> · ` +
     `compute is training FLOPs: sampling for every rollout plus the update for rollouts of mixed groups, validation left out, the prompt counted for every rollout. ` +
     (D.estimated ? `These runs did compute the zero-advantage updates; their share is estimated from each step's mixed groups and taken out.` : ``);
 

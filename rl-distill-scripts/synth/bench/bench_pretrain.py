@@ -2,8 +2,8 @@
 for each number of rows per forward (--chunks), alone or as --copies runs sharing the GPU. The copies warm
 up (compile), then all time the same --seconds window, so every one of them is measured while the others run.
 
-    python bench_pretrain.py --data /tmp/synth/data/chess_pretrain --size 100m --chunks 16 32 64
-    python bench_pretrain.py --data /tmp/synth/data/chess_pretrain --size 50m --chunks 32 --copies 1 2 4
+    python bench/bench_pretrain.py --data /tmp/synth/data/chess_pretrain --size 100m --chunks 16 32 64
+    python bench/bench_pretrain.py --data /tmp/synth/data/chess_pretrain --size 50m --chunks 32 --copies 1 2 4
 """
 
 import argparse
@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 os.environ["WANDB_MODE"] = "disabled"
 
 

@@ -1,13 +1,17 @@
 """ops.norm / ops.norm_rotate against model.rms / model.rotate at a training micro-batch's shapes: the outputs' and
 gradients' differences, and ms per forward + backward.
 
-    python bench_ops.py --rows 48 --T 1700
+    python bench/bench_ops.py --rows 48 --T 1700
 """
 
 import argparse
+import os
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import model
 import ops

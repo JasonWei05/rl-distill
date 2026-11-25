@@ -1,18 +1,21 @@
 """The band RL lr sweep's page (rl_band_plan.py): per (band, model) the 4 lrs' validation pass@1 on the band's 300 val
 puzzles (every 10 steps, S3 best.json) and their training curves (W&B: train score, response length, entropy).
 
-    python rlb_report.py --html /tmp/synth/rlb.html [--cache /tmp/synth/rlb_cache] [--note "..."] [--findings FILE]
+    python reports/rlb_report.py --html /tmp/synth/rlb.html [--cache /tmp/synth/rlb_cache] [--note "..."] [--findings FILE]
 """
 import argparse
 import json
 import os
+import sys
 import time
 
 import wandb
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+
 from files import read_json
+from plans.rl_band_plan import BANDS, LRS, MINIBATCHES, N, PROMPTS, STEPS, run_name
 from report import S3, aws
-from rl_band_plan import BANDS, LRS, MINIBATCHES, N, PROMPTS, STEPS, run_name
 
 WANDB = "rl-distill/synth-chess-rlb2"
 KEYS = {"score": "train/score", "length": "response_length/mean", "entropy": "actor/entropy", "step_s": "timing_s/step",

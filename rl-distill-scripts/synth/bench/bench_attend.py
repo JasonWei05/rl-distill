@@ -3,13 +3,17 @@ decoder's operations (two batched matmuls and the fused merges, reading every ro
 a kernel (attn.read: each row's keys then values streamed once, the softmax running, each row to its own length), in
 ms per call and GB/s of cache read, and the two outputs' difference.
 
-    python bench_attend.py --rep 2 --rows 2048 --widths 256 1024 2048
+    python bench/bench_attend.py --rep 2 --rows 2048 --widths 256 1024 2048
 """
 
 import argparse
+import os
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import attn
 import model

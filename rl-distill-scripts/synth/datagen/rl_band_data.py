@@ -6,15 +6,18 @@ puzzles (all of them, stride 1, 16 samples each, every 10 steps; early stop afte
 the count). Rows are built with the base config's task exactly as data.py builds its rl split (Chess._puzzle on (ctx,
 trigger move), the rest of the solution); test.npy (the benchmark) is copied from the base dir.
 
-    python rl_band_data.py --base-data /tmp/synth/data/chess_cot410_noinj --bands /tmp/jw_chess/rl_bands --band B1 \
+    python datagen/rl_band_data.py --base-data /tmp/synth/data/chess_cot410_noinj --bands /tmp/jw_chess/rl_bands --band B1 \
         --out /tmp/synth/data/chess_rlb_b1
 """
 import argparse
 import os
 import shutil
+import sys
 
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from data import summary
 from files import read_json, write_json

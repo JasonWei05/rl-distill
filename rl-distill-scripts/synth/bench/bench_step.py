@@ -4,18 +4,21 @@ update by operation. Every other argument goes to
 fastrl (--batch, --minibatches, --n, --micro, --decode-mem-gb, --decode-rows, --decode-admit, --sort-rows, --val-n ...).
 The first step also compiles and captures; compare the later ones.
 
-    python bench_step.py --name base --base chess/bases/cot410noinj_50m_1B@1875 --data data/chess_rlb_b1full \
+    python bench/bench_step.py --name base --base chess/bases/cot410noinj_50m_1B@1875 --data data/chess_rlb_b1full \
         --batch 256 --minibatches 4 --n 16 --micro 32 --decode-mem-gb 44 --steps 3 --validate
 """
 
 import argparse
 import json
 import os
+import sys
 import tempfile
 import time
 
 import torch
 import wandb
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import fastrl
 

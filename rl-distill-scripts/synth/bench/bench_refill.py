@@ -5,15 +5,18 @@ peak memory, and the sampled tokens' log-probs against train_logprobs on the fir
 --warmup prompts (compiles and captures, untimed); the rows of each path are drawn with the same seed, so the paths'
 lengths and scores differ only by the random draws (the z-scores against the chunked path: |z| < ~3 expected).
 
-    python bench_refill.py --base /tmp/synth/chess/bases/cot410noinj_50m_1B@1875 --data /tmp/synth/data/chess_rlb_b1full \
+    python bench/bench_refill.py --base /tmp/synth/chess/bases/cot410noinj_50m_1B@1875 --data /tmp/synth/data/chess_rlb_b1full \
         --prompts 4096 --n 16 --mem-gb 60 --refill-rows 4 8 16
 """
 
 import argparse
 import os
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import model
 from data import Dataset

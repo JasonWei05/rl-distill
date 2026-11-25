@@ -2,19 +2,22 @@
 run's validation pass@1 and response length against steps and rollouts sampled, from the run files on S3 and W&B. A
 run taken out of the plan by hand has a STOPPED.json ({"reason": ..., "step": ...}) next to its files.
 
-    python chess_report.py --html /tmp/synth/chess_rl.html [--cache /tmp/synth/report_cache] [--note "..."] [--findings FILE]
+    python reports/chess_report.py --html /tmp/synth/chess_rl.html [--cache /tmp/synth/report_cache] [--note "..."] [--findings FILE]
 """
 
 import argparse
 import json
 import os
 import re
+import sys
 import time
 
 import wandb
 
-from chess_rl_plan import GRID, LRS, MINIBATCHES, STEPS, run_name
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+
 from files import read_json
+from plans.chess_rl_plan import GRID, LRS, MINIBATCHES, STEPS, run_name
 from report import S3, aws
 
 SFT_STEPS = 896  # configs/chess_big.yaml sft.max_steps

@@ -3,7 +3,7 @@ token budgets each size then runs at the rate it picked; every run's validation 
 on, from the runs' files on S3 (val.jsonl, DONE, job.log), next to their released checkpoints of the same sizes on the
 same validation games.
 
-    python chess_pretrain_report.py --html /tmp/synth/chess_pretrain.html [--note "..."] [--findings FILE]
+    python reports/chess_pretrain_report.py --html /tmp/synth/chess_pretrain.html [--note "..."] [--findings FILE]
 """
 
 import argparse
@@ -11,7 +11,10 @@ import json
 import math
 import os
 import re
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from files import read_json
 from pretrain import run_name

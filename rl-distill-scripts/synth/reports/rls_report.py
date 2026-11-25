@@ -9,7 +9,7 @@ skipped those rollouts (best.json without skip_from_step, or up to that step) co
 count is scaled by the share W&B's per-step tflops and groups/mixed give the mixed groups (as if a step's mixed and
 other groups were equally long). A validation is [rollouts, pass@1 %, trained TFLOPs, TFLOPs as counted].
 
-    python rls_report.py --html /tmp/synth/rls.html [--cache /tmp/synth/rls_cache] [--note "..."] [--findings FILE]
+    python reports/rls_report.py --html /tmp/synth/rls.html [--cache /tmp/synth/rls_cache] [--note "..."] [--findings FILE]
 
 One page, a block per model size (GRIDS): the 20m, then the 100m.
 """
@@ -17,6 +17,7 @@ import argparse
 import json
 import math
 import os
+import sys
 import time
 
 import numpy as np
@@ -24,10 +25,12 @@ from scipy.optimize import curve_fit
 
 import wandb
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+
 from files import read_json
+from plans.rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS,
+                                 cells, b5_name, big_name, mid_lrs, redo_budget, run_name, wandb_id)
 from report import S3, aws
-from rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS, cells,
-                           b5_name, big_name, mid_lrs, redo_budget, run_name, wandb_id)
 
 WANDB = "rl-distill/synth-chess-rls"
 KEYS = {"score": "train/score", "mixed": "groups/mixed", "all_zero": "groups/all_zero", "all_one": "groups/all_one",

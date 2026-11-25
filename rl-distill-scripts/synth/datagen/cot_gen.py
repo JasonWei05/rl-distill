@@ -20,9 +20,9 @@ Two variants from the same samples:
 Puzzles (select): 10k from each rating band B1 (<= 1200), B2 (<= 1600), B3 (<= 2000), B4 (> 2000; the pool ends at 2199)
 of the SFT pool puzzles that have a released trace in the 178 training shards, plus the 937 held-out (val) puzzles.
 
-    python cot_gen.py select --traces /tmp/jw_chess/traces/fixed_all --pool .../sft/sft_dataset.csv --out puzzles.json
-    python cot_gen.py gen --puzzles puzzles.json --model <HF dir> --pylib <python-chess dir> --shard 0 --shards 16 --out DIR
-    python cot_gen.py assemble --gen <dir of shard dirs> --out /tmp/jw_chess/traces/cot410   # -> cot410_{inj,noinj}
+    python datagen/cot_gen.py select --traces /tmp/jw_chess/traces/fixed_all --pool .../sft/sft_dataset.csv --out puzzles.json
+    python datagen/cot_gen.py gen --puzzles puzzles.json --model <HF dir> --pylib <python-chess dir> --shard 0 --shards 16 --out DIR
+    python datagen/cot_gen.py assemble --gen <dir of shard dirs> --out /tmp/jw_chess/traces/cot410   # -> cot410_{inj,noinj}
 """
 
 import argparse
@@ -36,7 +36,7 @@ import sys
 import time
 from collections import Counter
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+SYNTH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BANDS = ((1200, "B1"), (1600, "B2"), (2000, "B3"), (10 ** 9, "B4"))
 N_CAND, N_ROLL, DEPTH_MEAN, DEPTH_SIGMA, DEPTH_MAX, MOVE_TOKENS = 8, 10, 5.0, 0.4, 20, 7
 MOVE = re.compile(r"^([KQRBNP])([a-h][1-8])x?([a-h][1-8])(?:=([QRBN]))?[+#]?$")
@@ -76,7 +76,7 @@ def select(a):
 class Gen:
     def __init__(self, a):
         sys.path.insert(0, a.pylib)
-        sys.path.insert(0, HERE)
+        sys.path.insert(0, SYNTH)
         import chess
         import chess.pgn
         from tasks import Chess, _lan_word

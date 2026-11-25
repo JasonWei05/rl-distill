@@ -18,12 +18,19 @@ plug-in in `tasks.py`. Everything runs on one GPU per job, with many jobs packed
 | `fastrl.py` | GRPO with the math recipe's PPO clip x token TIS loss; `--minibatches k` updates per step on k mini-batches; `--gpus K`: data parallel, same update |
 | `attn.py`, `ops.py` | Triton kernels: the sampler's cache read (`attn.read`: one pass per layer, every prompt and row to its own length; `Decoder(kernel=True)`), and the training forward's RMS norms, rotations and MLP gates with their backward passes, one pass each (`ops.py`; `Qwen2.fast`). See "RL speed" below |
 | `plan.py`, `pack.py` | job plans (SFT+tune, RL grids, evals, split over pods) and the pod-side packer (GPU shares packed best-fit, multi-GPU jobs, S3 mirror from hard-link snapshots, resume) |
-| `chess_pretrain_report.py` (+ `.html`) | the chess pretraining sweep's results page: validation loss per learning rate and size, against their released checkpoints |
-| `chess_rl_plan.py`, `chess_report.py` (+ `.html`) | the chess RL grid's plans (lr x model x batch, split over a borrowing-false and a borrowing-true pod) and its results page (bases, RL curves, the bigger-set SFT) |
-| `report.py`, `bench.py`, `bench_decode.py`, `bench_pretrain.py`, `files.py` | maze / sudoku result tables from S3; RL step timing; decoder A/B; pretraining tokens/s per chunk and per number of runs sharing a GPU; atomic run-dir writes |
-| `bench_step.py`, `bench_sampler.py`, `bench_attend.py`, `bench_ops.py` | a fastrl step by part for one setting (sampling, update, validation; `--profile`: the update by operation); the sampler's time by part per decoder setting; the two kernel modules against the operations they replace |
+| `report.py`, `files.py` | maze / sudoku result tables from S3 (and the S3 helpers of the pages in `reports/`); atomic run-dir writes |
+| `pretrain_eval.py`, `hf_upload.py` | a pretrained model on the benchmark's B1–B5 puzzles as games, without CoT; the chess pretraining suite's final models to the Hugging Face Hub (model cards, one collection) |
 | `devloop.py` | a dev pod's task queue: benchmarks and tests of uncommitted code on a running ScaleTrain pod (tasks uploaded to S3) |
-| `run_synth_st.sh`, `launch_synth_st.sh` | ScaleTrain run-file and supervised launcher |
+| `run_synth_st.sh`, `launch_synth_st.sh`, `launch_small_sft.sh` | ScaleTrain run-file and supervised launcher; a finished small pretraining run exported and its cot410 SFT + evaluation curve launched |
+| `plans/` | the sweeps' plan builders (`pack.py` plans, written on the devbox): `chess_rl_plan.py` the chess RL grid (lr x model x batch, split over a borrowing-false and a borrowing-true pod), `rl_band_plan.py` the band RL lr sweep (per model and band, 4 lrs), `rl_scale_plan.py` the batch size x learning rate RL sweep, `sft_plan_cot410.py` SFT on the cot410 traces and its evaluation curve per pretrained model |
+| `reports/` | the sweeps' results pages, each a script and its `.html` template (the grid comes from the sweep's plan builder): `chess_pretrain_report.py` the pretraining sweep (validation loss per learning rate and size, against their released checkpoints), `chess_report.py` the chess RL grid (bases, RL curves, the bigger-set SFT), `rlb_report.py` the band RL lr sweep, `rls_report.py` the batch size x learning rate sweep; `cot410_results.py` the cot410 SFT runs' B1–B5 results as a table |
+| `bench/` | timing: `bench.py` an RL step per number of prompts, `bench_step.py` a fastrl step by part for one setting (sampling, update, validation; `--profile`: the update by operation), `bench_sampler.py` the sampler's time by part per decoder setting, `bench_decode.py` and `bench_refill.py` decoder A/Bs (cache growth; the chunked layout against continuous refill), `bench_attend.py` and `bench_ops.py` the two kernel modules against the operations they replace, `bench_pretrain.py` pretraining tokens/s per chunk and per number of runs sharing a GPU |
+| `datagen/` | chess data builders: `cot_gen.py` search-trace CoT for SFT, sampled from one of our pretrained models; `rl_bands.py` band-balanced RL puzzles (B1–B4, train and validation); `rl_band_data.py` the RL data dir of one band |
+
+The top level holds the modules other files import and the scripts plans name: `pack.py` runs a plan's commands
+relative to this folder, and the plans on S3 name `fastrl.py`, `sft.py`, `eval.py`, ... there. The scripts in `bench/`,
+`plans/`, `reports/` and `datagen/` are stand-alone: each puts this folder on its import path, so
+`python reports/rls_report.py ...` runs from any directory, and a plan can name `bench/bench_step.py`.
 
 ## Configs
 
@@ -108,7 +115,7 @@ the 100m samples as fast as the 50m and the 200m at half the speed.
 | 200m | 16,384 | 1,525 s (1,156 + 361) | 447 s (294 + 146) | **3.4x** | 3.9x | 2.5x | 62k |
 
 One H100, the first steps from the SFT base (most groups mixed: the update at its most expensive), 4 updates per step,
-group size 16, means of steps 2-3 (`bench_step.py`); "before" = the sweeps' settings (sampler budget 44 / 60 / 40 / 40 GB,
+group size 16, means of steps 2-3 (`bench/bench_step.py`); "before" = the sweeps' settings (sampler budget 44 / 60 / 40 / 40 GB,
 micro-batches 64 / 32 / 24 / 12 for the 20m / 50m / 100m / 200m), `--fast` with `--decode-mem-gb 60` and the same
 micro-batches. More GPUs (`--gpus K`, the same update) and one validation:
 
@@ -130,7 +137,7 @@ sampler's layouts from 32 to 16,384 rollouts per step on the 50m and 200m; the u
 4,096 and 16,384 on every size: 1.6-2.0x on the update). The sampler's budget: 60 GB on a full GPU (68 is within 1-3% and
 leaves 3 GB free; 40-44 costs 3-13% of the sampling from 4,096 rollouts per step). Micro-batches a third larger give
 1-4% (the 200m: 16; twice 12 runs out of memory). The first step of a process compiles the kernels (20-40 s).
-`bench_sampler.py` gives the sampler's time by part.
+`bench/bench_sampler.py` gives the sampler's time by part.
 
 ## Tests
 

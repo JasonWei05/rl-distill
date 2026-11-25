@@ -8,7 +8,7 @@ update about inversely proportional to size), 20 warmup steps (the lr is set per
 2,000 steps.
 rl2/: the restart with these validation / stopping rules (rl/: the first launch, stopped at ~step 30).
 
-    python rl_band_plan.py /tmp/synth/plans   # -> rlb-<size>-<band>.json
+    python plans/rl_band_plan.py /tmp/synth/plans   # -> rlb-<size>-<band>.json
 """
 import json
 import sys

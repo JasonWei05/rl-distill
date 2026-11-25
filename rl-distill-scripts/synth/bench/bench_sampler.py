@@ -8,7 +8,7 @@ against train_logprobs (first 8 prompts) check that the setting samples from the
 A setting is a JSON object: {"name": ..., "dec": Decoder keyword arguments over the dataset's decode config, "mod":
 model.py constants to set (COMPACT_KEEP_FRAC, GROW, SEG, ...)}.
 
-    python bench_sampler.py --base chess/bases/cot410noinj_50m_1B@1875 --data data/chess_rlb_b1full --prompts 64 256 \
+    python bench/bench_sampler.py --base chess/bases/cot410noinj_50m_1B@1875 --data data/chess_rlb_b1full --prompts 64 256 \
         --cfg '{"name": "base"}' '{"name": "keep90", "mod": {"COMPACT_KEEP_FRAC": 0.9}}'
 """
 
@@ -16,9 +16,12 @@ import argparse
 import collections
 import json
 import os
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import model
 from data import Dataset

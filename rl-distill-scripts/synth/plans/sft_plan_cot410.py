@@ -1,4 +1,4 @@
-"""sft_plan_cot410.py <out dir> <pretrain run>...: per pretrained model, one plan (pod) with SFT on the new 410m traces
+"""plans/sft_plan_cot410.py <out dir> <pretrain run>...: per pretrained model, one plan (pod) with SFT on the new 410m traces
 (data chess_cot410_inj and chess_cot410_noinj) at the run's pretraining lr (configs: batch 64, 1875 steps, pretraining
 schedule), bf16 compute, plus eval_curve.py (B1-B5, n 16, every 250th step and the last) next to each SFT, each on its own GPU.
 VARIANTS=noinj (env) plans only the not-injected SFT (the 20m / 32m models, 11-23)."""

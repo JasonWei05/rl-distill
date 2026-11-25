@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # launch_small_sft.sh <code ref> <pretrain run>: export the run's final checkpoint (DONE at max_steps) to
-# chess/bases_pt/<run> and launch its cot410 noinj SFT + eval_curve (VARIANTS=noinj sft_plan_cot410.py) on a 2-GPU pod
+# chess/bases_pt/<run> and launch its cot410 noinj SFT + eval_curve (VARIANTS=noinj plans/sft_plan_cot410.py) on a 2-GPU pod
 # chess-pts-sft-<size>-<tokens> (borrowing false). The 20m / 32m models (11-23).
 set -euo pipefail
 CODE=$1; run=$2
@@ -16,7 +16,7 @@ aws s3 cp --only-show-errors $S/runs/chess_pretrain/pretrain/$run/ckpt/$step.saf
 $PY -c "import json; p='$T/hf/synth.json'; d=json.load(open(p)); d['pretrain']['run']='runs/chess_pretrain/pretrain/$run'; json.dump(d, open(p,'w'), indent=1)"
 aws s3 sync --only-show-errors $T/hf $S/chess/bases_pt/$run
 size=${run%%_*}; tok=$(cut -d_ -f2 <<<"$run" | tr 'A-Z' 'a-z'); tag=chess-pts-sft-$size-$tok
-mkdir -p /tmp/synth/plans/small; VARIANTS=noinj $PY $SYN/sft_plan_cot410.py /tmp/synth/plans/small $run >/dev/null
+mkdir -p /tmp/synth/plans/small; VARIANTS=noinj $PY $SYN/plans/sft_plan_cot410.py /tmp/synth/plans/small $run >/dev/null
 plan=/tmp/synth/plans/small/cot410-$size-$(cut -d_ -f2 <<<"$run").json
 (cd $SYN && CODE_REF=$CODE TAG=$tag GPUS=2 PLAN=$plan ALLOW_BORROWING=false bash launch_synth_st.sh | tail -1)
 rm -rf $T

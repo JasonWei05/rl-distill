@@ -3,15 +3,18 @@ response caches grown model.GROW slots at a time (--grow 1, the default layout) 
 (--grow 0, the layout before 2026-11-19); the sampled lengths, the peak memory, and the sampled tokens' log-probs
 against train_logprobs on the first 8 prompts.
 
-    python bench_decode.py --base chess/bases/model_20m_16B@384 --data data/chess --prompts 256 --n 16 --mem-gb 60
+    python bench/bench_decode.py --base chess/bases/model_20m_16B@384 --data data/chess --prompts 256 --n 16 --mem-gb 60
 """
 
 import argparse
 import os
 import statistics
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import model
 from data import Dataset

@@ -330,5 +330,5 @@ for (const m of g.models) m.runs.forEach((r, i) => {
 document.getElementById("runs").innerHTML = rh;
 document.getElementById("foot").textContent = "GRPO (unbiased std), PPO clip 0.2 / 0.28 with dual clip 10, token TIS capped at 2, lr 5e-5 or 2.5e-5 after 20 warmup steps, " +
   "AdamW (0.9, 0.999) wd 0.01, grad clip 1.0, fp16 rollouts and updates over fp32 master weights; 2,560 sampled tokens and up to 6 environment " +
-  "calls per episode; max 5k steps, early stop after 100 validations (2,000 steps) without a new best. Code: rl-distill-scripts/synth (fastrl.py, chess_report.py).";
+  "calls per episode; max 5k steps, early stop after 100 validations (2,000 steps) without a new best. Code: rl-distill-scripts/synth (fastrl.py, reports/chess_report.py).";
 </script>

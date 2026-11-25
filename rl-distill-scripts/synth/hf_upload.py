@@ -16,10 +16,10 @@ import shutil
 import subprocess
 import sys
 
-from chess_pretrain_report import PICKED, STEP_TOKENS, collect
 from files import read_json
 from pretrain import run_name
 from report import S3
+from reports.chess_pretrain_report import PICKED, STEP_TOKENS, collect
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIZES = ["20m", "32m", "50m", "100m", "200m", "410m"]

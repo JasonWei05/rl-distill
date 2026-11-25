@@ -4,11 +4,15 @@ at each lr of LRS for its models. Runs finished (COMPLETE.json) or taken out by 
 out. Order: by lr in LRS order, smallest batch first, with the runs sampling over 4,096 rollouts per step (20M P256, 50M
 P128) last; pack.py backfills half-GPU jobs. chess-rl2 runs the 2.5e-5 group-size-16 runs, chess-rl1 the rest (pod).
 
-    python chess_rl_plan.py --pod chess-rl1 --out /tmp/synth/plans/chess-rl1.json
+    python plans/chess_rl_plan.py --pod chess-rl1 --out /tmp/synth/plans/chess-rl1.json
 """
 
 import argparse
 import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from plan import s3_keys
 

@@ -90,7 +90,7 @@ const all = D.panels.flatMap(p => p.runs), running = all.filter(r => r.status ==
 const maxStep = Math.max(0, ...all.map(r => r.step || 0));
 document.getElementById("status").innerHTML = `<b>${done}/32 done, ${running} running</b> · furthest run at step ${maxStep} of ${D.steps} · updated ${D.updated}${D.note ? " · " + D.note : ""}`;
 if (D.findings.length) { const f = document.getElementById("findings"); f.hidden = false; D.findings.forEach(x => f.append(el("li", {}, x))); }
-document.getElementById("foot").innerHTML = `Runs <code>runs/chess_rlb_&lt;band&gt;/rl2/&lt;size&gt;_1B_noinj_b&lt;P&gt;x4_n4_lr&lt;lr&gt;</code> · W&amp;B synth-chess-rlb2 · plans <code>synth/rl_band_plan.py</code>`;
+document.getElementById("foot").innerHTML = `Runs <code>runs/chess_rlb_&lt;band&gt;/rl2/&lt;size&gt;_1B_noinj_b&lt;P&gt;x4_n4_lr&lt;lr&gt;</code> · W&amp;B synth-chess-rlb2 · plans <code>synth/plans/rl_band_plan.py</code>`;
 
 // table: per panel row, per lr: best (step) and latest
 const t = document.getElementById("table");
