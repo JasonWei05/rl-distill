@@ -314,11 +314,13 @@ def big_name(prompts, lr):
 
 
 def big_plans():
-    """pod -> plan for the 100m detailed grid, as the 50m's (MID budgets, mid_lrs, 32 validation samples, every validation
-    kept, 10-update warmup) on fastrl --fast: every run a full GPU (60 GB sampler budget), two per 2-GPU pod."""
+    """pod -> plan for the 100m detailed grid, as the 50m's (MID budgets, 32 validation samples, every validation kept,
+    10-update warmup) but the same four rates 4e-5 ... 1.13e-4 at every batch size (the lr optimum stayed ~8e-5 at every
+    budget on the 20m, 20m-5B and 50m: fix the rates, scale the batch), on fastrl --fast: every run a full GPU (60 GB
+    sampler budget), two per 2-GPU pod."""
     jobs = []
     for prompts in sorted(MID):
-        for lr in mid_lrs(prompts):
+        for lr in LRS[:4]:
             budget, per_step, name = MID[prompts][0], MINIBATCHES * prompts * N, big_name(prompts, lr)
             run = f"runs/{DATA}/rls/{name}"
             jobs.append({"run": run, "done": "COMPLETE.json", "inputs": [BIG_BASE], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
