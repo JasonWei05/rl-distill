@@ -268,6 +268,42 @@ def wide_plans():
     return {pod: {"data": [DATA], "jobs": js} for pod, js in jobs.items()}
 
 
+
+B5_BASE = "chess/bases/cot410noinj_20m_5B@1875"  # the 20m pretrained on 5B tokens, the same SFT (export.py at step 1875)
+
+
+def b5_name(prompts, lr):
+    return f"20m_5B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}_wu10"
+
+
+def b5_plans():
+    """pod -> plan: the 20m-5B grid, the 20m-1B's 8 batches x 5 rates and budgets, with the 10-update warmup from the
+    start and every validation's weights kept; a run gets a full GPU (44 GB sampler budget) or half of one (24 GB),
+    packed onto 2-GPU pods, longest first."""
+    jobs = []
+    for p in sorted(PROMPTS):
+        for lr in LRS:
+            share = 1.0 if p >= 32 else 0.5
+            name, per_step, budget = b5_name(p, lr), MINIBATCHES * p * N, PROMPTS[p][0]
+            run = f"runs/{DATA}/rls/{name}"
+            val_at = [x for x in EARLY if x % per_step == 0 and x < budget]
+            jobs.append({"run": run, "done": "COMPLETE.json", "inputs": [B5_BASE], "share": share, "gpus": 1, "cmds": [GATE_WU, [
+                "fastrl.py", "--base", B5_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * p),
+                "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MICRO), "--lr", f"{lr:g}", "--seed", "0",
+                "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), *(["--val-at", *map(str, val_at)] if val_at else []),
+                "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--save-val-ckpts",
+                "--decode-mem-gb", "44" if share == 1.0 else "24", "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]})
+    pods, room = [], []
+    for j in sorted(jobs, key=lambda j: -j["share"]):
+        i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
+        if i is None:
+            pods.append([]), room.append(2.0)
+            i = len(pods) - 1
+        pods[i].append(j)
+        room[i] -= j["share"]
+    return {f"f{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+
+
 if __name__ == "__main__":
     for pod, plan in redo_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/rls20r-{pod}.json", "w"), indent=1)
