@@ -150,8 +150,23 @@ def run(api, root, prompts, lr, size):
     return out
 
 
+RESCORED = {}  # (run, rollouts) -> (pass@1 %, samples per puzzle): rescore.py's re-scored validation checkpoints
+
+
+def rescored(cache):
+    """rescore.py's results (runs/rescore/<model>/<job>/<run>__r<rollouts>.json) as RESCORED."""
+    root = os.path.join(cache, "rescore")
+    aws(["aws", "s3", "sync", "--only-show-errors", f"{S3}/runs/rescore", root, "--exclude", "*", "--include", "*__r*.json"])
+    for dirpath, _, files in os.walk(root):
+        for f in files:
+            if "__r" in f:
+                r = read_json(os.path.join(dirpath, f))
+                RESCORED[r["run"], r["rollouts"]] = (100 * r["mean"]["score"], r["n"])
+
+
 def one_run(api, root, prompts, lr, name):
-    """One run dir: its validations (points), its training curves as [rollouts, value]."""
+    """One run dir: its validations (points; a re-scored checkpoint's score replaces its validation's, the sample count
+    appended), its training curves as [rollouts, value]."""
     per_step = MINIBATCHES * prompts * N
     d = os.path.join(root, name)
     get = lambda f: read_json(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else None
@@ -160,6 +175,7 @@ def one_run(api, root, prompts, lr, name):
     step_s = [v for _, v in curves.pop("step_s", [])][-20:]
     val = sorted(points(api, root, name, per_step, best, done) + [
         p for p in points(api, root, name + "_early", per_step, early, True) if 0 < p[0] < VAL_ROLLOUTS] * bool(best))
+    val = [[v[0], RESCORED[name, v[0]][0], *v[2:4], RESCORED[name, v[0]][1]] if (name, v[0]) in RESCORED else v for v in val]
     return {"lr": f"{lr:g}", "status": STATUS[done["reason"]] if done else "running" if best else
             "starting" if os.path.exists(os.path.join(d, "job.log")) else "queued",
             "val": val, "best": max(val, key=lambda x: x[1])[:2] if val else None,
@@ -266,6 +282,7 @@ if __name__ == "__main__":
     ap.add_argument("--note", default="")
     ap.add_argument("--findings")
     a = ap.parse_args()
+    rescored(a.cache)
     sizes = [collect(a.cache, size) for size in SHOWN]
     data = {"updated": sizes[0]["updated"], "intro": COMMON, "sizes": sizes, "note": a.note,
             "findings": [x for x in open(a.findings).read().splitlines() if x.strip()] if a.findings else []}

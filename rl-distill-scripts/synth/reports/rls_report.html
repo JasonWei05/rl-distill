@@ -48,6 +48,7 @@ tr:last-child td { border-bottom: 0; } td.l, th.l { text-align: left; }
 .heat td.none { background: transparent; color: var(--fg3); font-weight: 400; }
 .heat td.best { outline: 2px solid var(--fg); outline-offset: -2px; font-weight: 600; }
 .heat td.near { outline: 2px dashed var(--fg3); outline-offset: -2px; }
+.heat td.rescored::after { content: "\2022"; margin-left: 3px; color: var(--fg2); font-size: 10px; vertical-align: super; }
 .heat th.r { text-align: right; text-transform: none; letter-spacing: 0; font-size: .86rem; color: var(--fg2); }
 .key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .82rem; color: var(--fg3); align-items: center; }
 .key i { display: inline-block; width: 22px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
@@ -233,7 +234,8 @@ function render(D) {
           td.style.background = `color-mix(in oklab, var(--heat-hi) ${(100 * f).toFixed(0)}%, var(--heat-lo))`;
           td.textContent = fmt(v[1]);
           if (v[1] === hi) td.classList.add("best"); else if (hi - v[1] <= NEAR) td.classList.add("near");
-          td.title = `${x.rollouts} rollouts per update, lr ${r.lr}: ${fmt(v[1])}% at ${v[0].toLocaleString()} rollouts (${flops(v[2])} FLOPs, step ${v[0] / x.per_step})`;
+          td.title = `${x.rollouts} rollouts per update, lr ${r.lr}: ${fmt(v[1])}% at ${v[0].toLocaleString()} rollouts (${flops(v[2])} FLOPs, step ${v[0] / x.per_step})` + (v[4] ? ` · re-scored with ${v[4]} samples per puzzle` : "");
+          if (v[4]) td.classList.add("rescored");
         }
         tr.append(td);
       });
@@ -244,7 +246,8 @@ function render(D) {
     $("key").innerHTML = cells.length ?
       `<span>${fmt(lo)}<span class="ramp"></span>${fmt(hi)} pass@1 % at ${budget.toLocaleString()} rollouts (about ${flops(med)} training FLOPs); step 0 is ${fmt(runs.find(r => r.val.length)?.val[0][1])}</span>` +
       `<span><i style="outline:2px solid var(--fg);outline-offset:-2px"></i>best</span><span><i style="outline:2px dashed var(--fg3);outline-offset:-2px"></i>within ${NEAR} points of the best</span>` +
-      `<span>${cells.length} of ${runs.length} runs have reached this budget</span>` : `<span>No run has reached ${budget.toLocaleString()} rollouts yet.</span>`;
+      `<span>${cells.length} of ${runs.length} runs have reached this budget</span>` +
+      (cells.some(c => c.v[4]) ? `<span>• re-scored on the same 300 puzzles with ${cells.find(c => c.v[4]).v[4]} samples each (validation used ${D.model.startsWith("20M") ? 16 : 32})</span>` : "") : `<span>No run has reached ${budget.toLocaleString()} rollouts yet.</span>`;
   }
   const bseg = $("budget");
   BUDGETS.forEach(b => {
