@@ -394,7 +394,7 @@ GIANT_BASE, GIANT_MICRO = "chess/bases/cot410noinj_200m_1B@1875", 16  # the 200m
 G_AT = LV_AT + (2 ** 19, 3 * 2 ** 18, 2 ** 20, 3 * 2 ** 19)  # log-spaced validations (about two per doubling), then the run's budget
 G_BUDGET = {**{p: 2 ** 21 for p in MID}, 2: 2 ** 19, 4: 2 ** 20}  # phase B: 2M from 128 rollouts per update, 1M at 64, 512k at 32
 G_A_PROMPTS, G_A_BUDGET = (2, 4, 8, 16, 32), 2 ** 18  # phase A: 32 ... 512 rollouts per update to 256k
-G_LRS = ()  # phase B's two rates, set once phase A has chosen them (choose_giant_lrs)
+G_LRS = (5.66e-05, 8e-05)  # phase B's two rates, set once phase A has chosen them (choose_giant_lrs)
 
 
 def g_name(prompts, lr):
