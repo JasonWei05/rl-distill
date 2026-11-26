@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 from files import read_json
 from plans.rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS,
-                                 cells, b5_name, big_name, BIG_BUDGET, LV, lv_name, mid_lrs, redo_budget, run_name, wandb_id)
+                                 cells, b5_name, big_name, BIG_BUDGET, LV, lv_name, G_BUDGET, G_LRS, g_name, mid_lrs, redo_budget, run_name, wandb_id)
 from report import S3, aws
 
 WANDB = "rl-distill/synth-chess-rls"
@@ -114,6 +114,12 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS
       (eight batch sizes, 32 to 4,096 rollouts per update, by the five rates 4e-5 to 1.6e-4, the same budgets) with the
       10-update warmup from the start and every validation's weights kept. Same parameters, a better starting model: whether
       the ridge follows the model size or the starting score.</p>"""),
+         "200m": ("", G_BUDGET, LRS, lambda p: list(LRS) if p <= 32 else list(G_LRS or LRS), """<p>The 200M (1B tokens, the
+      same SFT) in two phases on fastrl --fast, every run validated at log-spaced budgets (about two per doubling: 4k, 6k,
+      8k, 12k, 16k, ... 1M, 1.5M, 2M) with 32 samples per puzzle and every validation kept. Phase A: 32 to 512 rollouts
+      per update by all five rates, to 256k. Phase B: every batch size, 32 to 4,096, at the two adjacent rates that did
+      best in phase A (chosen automatically when phase A ends), to 2M from 128 rollouts per update (1M at 64, 512k at
+      32); phase A's runs at those rates continue from 256k.</p>"""),
          "100m": ("", BIG_BUDGET, LRS, lambda p: list(LRS), """<p>The 100M (pretrained on 1B
       tokens, the same SFT), the detailed grid at once on fastrl --fast (same algorithm, 2-3x faster per GPU): eight batch
       sizes, 32 to 4,096 rollouts per update, by the same four rates at every batch size, 4e-5 to 1.13e-4 (the best rate
@@ -123,7 +129,7 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS
       update continued from 1M to 2M, and the fifth rate, 1.6e-4, added at every batch size.</p>""")}
 
 
-SHOWN = ("20m", "50m", "20m-5b", "100m")  # the 100m: the fast detailed grid (the wide one was stopped on 2026-11-24)
+SHOWN = ("20m", "50m", "20m-5b", "100m", "200m")  # the 100m: the fast detailed grid (the wide one was stopped on 2026-11-24)
 
 
 def run(api, root, prompts, lr, size):
@@ -158,6 +164,8 @@ def cell(api, root, prompts, lr, size):
         return one_run(api, root, prompts, lr, b5_name(prompts, lr))
     if size == "100m":
         return one_run(api, root, prompts, lr, big_name(prompts, lr))
+    if size == "200m":
+        return one_run(api, root, prompts, lr, g_name(prompts, lr))
     name = run_name(prompts, lr, size)
     if size != "20m" or prompts in CORNER and lr in CORNER[prompts] or prompts not in PROMPTS:  # the last: a corner batch's other rates (lv runs only)
         return one_run(api, root, prompts, lr, name if size != "20m" else name + "_wu10")
@@ -296,7 +304,7 @@ def collect(cache, size):
     every = sorted({lr for p in budgets for lr in rates(p)})
     out = {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "lrs": [f"{x:g}" for x in every],
             "core": [f"{x:g}" for x in core], "val_rollouts": VAL_ROLLOUTS, "early": EARLY, "n": N, "minibatches": MINIBATCHES,
-            "model": size.upper(), "prefix": {"20m-5b": "20m_5B_noinj", "100m": "100m_1B_noinj (…_fast)"}.get(size, f"{size}_1B_noinj"), "grid": grid, "estimated": size == "20m",
+            "model": size.upper(), "prefix": {"20m-5b": "20m_5B_noinj", "100m": "100m_1B_noinj (…_fast)", "200m": "200m_1B_noinj (…_lv)"}.get(size, f"{size}_1B_noinj"), "grid": grid, "estimated": size == "20m",
             "notes": {f"{lr:g}": "first grid" for p in FIRST for lr in FIRST[p] if lr not in LRS} | (
                 {f"{lr:g}": "corner" for lrs in CORNER.values() for lr in lrs if lr not in LRS} if size == "20m" else {}),
             "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": budgets[p],

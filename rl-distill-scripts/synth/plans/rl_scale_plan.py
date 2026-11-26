@@ -394,6 +394,7 @@ GIANT_BASE, GIANT_MICRO = "chess/bases/cot410noinj_200m_1B@1875", 16  # the 200m
 G_AT = LV_AT + (2 ** 19, 3 * 2 ** 18, 2 ** 20, 3 * 2 ** 19)  # log-spaced validations (about two per doubling), then the run's budget
 G_BUDGET = {**{p: 2 ** 21 for p in MID}, 2: 2 ** 19, 4: 2 ** 20}  # phase B: 2M from 128 rollouts per update, 1M at 64, 512k at 32
 G_A_PROMPTS, G_A_BUDGET = (2, 4, 8, 16, 32), 2 ** 18  # phase A: 32 ... 512 rollouts per update to 256k
+G_LRS = ()  # phase B's two rates, set once phase A has chosen them (choose_giant_lrs)
 
 
 def g_name(prompts, lr):
@@ -429,6 +430,29 @@ def giant_b_plans(lrs):
     """pod -> plan, 200m phase B: every batch size at two adjacent rates (lrs, chosen from phase A by choose_giant_lrs)
     to G_BUDGET; the phase-A runs at those rates continue from 256k (their COMPLETE.json moved aside first)."""
     return pack2([g_job(p, lr, G_BUDGET[p]) for p in sorted(MID) for lr in lrs], "b")
+
+
+def choose_giant_lrs(root):
+    """Phase B's rates from phase A's best.json files under root (runs/<DATA>/rls synced): per rate, the best batch's
+    score (validation pass@1 smoothed over three neighbouring validations) at each budget from 64k to 256k, averaged over
+    those budgets; the two adjacent rates (a factor sqrt 2 apart) with the highest sum. Returns (lrs, per-rate means)."""
+    import os
+    means = {}
+    for lr in LRS:
+        env = {}
+        for p in G_A_PROMPTS:
+            f = os.path.join(root, g_name(p, lr), "best.json")
+            if not os.path.exists(f):
+                continue
+            h = json.load(open(f))["history"]
+            s = [v for _, v in h]
+            for i, (step, _) in enumerate(h):
+                n = step * MINIBATCHES * p * N
+                if 2 ** 16 <= n <= G_A_BUDGET:
+                    env[n] = max(env.get(n, 0), sum(s[max(0, i - 1):i + 2]) / len(s[max(0, i - 1):i + 2]))
+        means[lr] = 100 * sum(env.values()) / len(env) if env else float("-inf")
+    i = max(range(len(LRS) - 1), key=lambda i: means[LRS[i]] + means[LRS[i + 1]])
+    return (LRS[i], LRS[i + 1]), means
 
 
 if __name__ == "__main__":
