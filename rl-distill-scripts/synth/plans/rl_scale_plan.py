@@ -390,6 +390,47 @@ def lv_plans():
     return {f"v{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
 
 
+GIANT_BASE, GIANT_MICRO = "chess/bases/cot410noinj_200m_1B@1875", 16  # the 200m (1B tokens, the same SFT); micro per the fast path's note
+G_AT = LV_AT + (2 ** 19, 3 * 2 ** 18, 2 ** 20, 3 * 2 ** 19)  # log-spaced validations (about two per doubling), then the run's budget
+G_BUDGET = {**{p: 2 ** 21 for p in MID}, 2: 2 ** 19, 4: 2 ** 20}  # phase B: 2M from 128 rollouts per update, 1M at 64, 512k at 32
+G_A_PROMPTS, G_A_BUDGET = (2, 4, 8, 16, 32), 2 ** 18  # phase A: 32 ... 512 rollouts per update to 256k
+
+
+def g_name(prompts, lr):
+    return f"200m_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}_lv"
+
+
+def g_job(prompts, lr, budget):
+    """A 200m run to `budget` rollouts (phase B continues a phase-A run from its ckpt.pt), validated at the G_AT budgets
+    below it and at the budget, 32 samples per puzzle, every validation kept, fastrl --fast on a full GPU."""
+    per_step, name = MINIBATCHES * prompts * N, g_name(prompts, lr)
+    run = f"runs/{DATA}/rls/{name}"
+    return {"run": run, "done": "COMPLETE.json", "inputs": [GIANT_BASE], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
+        "fastrl.py", "--base", GIANT_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(GIANT_MICRO), "--lr", f"{lr:g}", "--seed", "0",
+        "--steps", str(budget // per_step), "--val-rollouts", str(budget),
+        "--val-at", *[str(x) for x in G_AT if x % per_step == 0 and x < budget], "--val-n", "32", "--save-val-ckpts",
+        "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", "60",
+        "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
+
+
+def pack2(jobs, prefix):
+    """Two full-GPU jobs per 2-GPU pod, the longest (most steps) first."""
+    jobs = sorted(jobs, key=lambda j: -int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]))
+    return {f"{prefix}{i // 2}": {"data": [DATA], "jobs": jobs[i:i + 2]} for i in range(0, len(jobs), 2)}
+
+
+def giant_a_plans():
+    """pod -> plan, 200m phase A: 32 ... 512 rollouts per update x all five rates to 256k."""
+    return pack2([g_job(p, lr, G_A_BUDGET) for p in G_A_PROMPTS for lr in LRS], "a")
+
+
+def giant_b_plans(lrs):
+    """pod -> plan, 200m phase B: every batch size at two adjacent rates (lrs, chosen from phase A by choose_giant_lrs)
+    to G_BUDGET; the phase-A runs at those rates continue from 256k (their COMPLETE.json moved aside first)."""
+    return pack2([g_job(p, lr, G_BUDGET[p]) for p in sorted(MID) for lr in lrs], "b")
+
+
 if __name__ == "__main__":
     for pod, plan in redo_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/rls20r-{pod}.json", "w"), indent=1)
