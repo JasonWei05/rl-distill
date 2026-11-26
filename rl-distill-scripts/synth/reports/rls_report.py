@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 from files import read_json
 from plans.rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS,
-                                 cells, b5_name, big_name, mid_lrs, redo_budget, run_name, wandb_id)
+                                 cells, b5_name, big_name, BIG_BUDGET, mid_lrs, redo_budget, run_name, wandb_id)
 from report import S3, aws
 
 WANDB = "rl-distill/synth-chess-rls"
@@ -113,12 +113,13 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS
       (eight batch sizes, 32 to 4,096 rollouts per update, by the five rates 4e-5 to 1.6e-4, the same budgets) with the
       10-update warmup from the start and every validation's weights kept. Same parameters, a better starting model: whether
       the ridge follows the model size or the starting score.</p>"""),
-         "100m": ("", {p: v[0] for p, v in MID.items()}, LRS, lambda p: list(LRS[:4]), """<p>The 100M (pretrained on 1B
+         "100m": ("", BIG_BUDGET, LRS, lambda p: list(LRS), """<p>The 100M (pretrained on 1B
       tokens, the same SFT), the detailed grid at once on fastrl --fast (same algorithm, 2-3x faster per GPU): eight batch
       sizes, 32 to 4,096 rollouts per update, by the same four rates at every batch size, 4e-5 to 1.13e-4 (the best rate
       stayed near 8e-5 at every budget for the 20M, 20M-5B and 50M: fix the rate, scale the batch). Budgets as the 50M's:
       2M rollouts from batch 512, 1M at 64-256, 512k at 32. 32 validation samples per puzzle, every validation's weights
-      kept, the 10-update warmup.</p>""")}
+      kept, the 10-update warmup. Completed on 2026-11-26 so the 2M budget brackets the ridge: 128 and 256 rollouts per
+      update continued from 1M to 2M, and the fifth rate, 1.6e-4, added at every batch size.</p>""")}
 
 
 SHOWN = ("20m", "50m", "20m-5b", "100m")  # the 100m: the fast detailed grid (the wide one was stopped on 2026-11-24)
@@ -197,7 +198,8 @@ def laws(batches):
     """The scaling-law fits of one size (None without enough budgets). Each run's scores are smoothed over three
     neighbouring validations. At every budget from VAL_ROLLOUTS on that at least half the runs (and 8) have reached:
     the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
-    exp(-(best - score) / 4)), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
+    exp(-(best - score) / 4); bracketed when some run lies at least a factor 2 in B/lr^2 beyond the peak on each side, and
+    only the bracketed budgets enter the ridge fit), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
     S* = a + b log10 x and the sigmoid (S0, the score before RL, fixed; the asymptote at most 100), for x
     the rollouts and the TFLOPs; the score fits use the budgets from FIT_FROM on. DeepSeek LLM's (arXiv 2401.02954 section
     3.1) batch and lr laws: B_opt = a x^b and lr_opt = a x^b through every near-optimal (budget, cell): smoothed score within
@@ -222,6 +224,7 @@ def laws(batches):
         best = max(cells, key=lambda c: c[2])
         if q[0] < 0:
             pts.append({"rollouts": n, "tflops": best[3], "score": best[2], "ridge": 2 ** (-q[1] / (2 * q[0])),
+                        "bracketed": bool(u.min() <= -q[1] / (2 * q[0]) - 1 and u.max() >= -q[1] / (2 * q[0]) + 1),
                         "cell": [best[0], f"{best[1]:g}"],  # every run there: its B/lr^2, its weight in the fit
                         "cells": [[float(f"{B / lr ** 2:.4g}"), round(float(wi), 3)] for (B, lr, _, _), wi in zip(cells, w)],
                         "near": [[B, lr] for B, lr, s, _ in cells if top - s <= NEAR]})  # DeepSeek's near-optimal set
@@ -250,7 +253,8 @@ def laws(batches):
     for axis in ("rollouts", "tflops"):
         x, xl = [p[axis] for p in pts], [p[axis] for p in late]
         xn = [p[axis] for p in pts for _ in p["near"]]  # DeepSeek: a power law through every near-optimal (budget, setting)
-        out[axis] = {"ridge": fit(x, [p["ridge"] for p in pts], True), "loglin": fit(xl, [p["score"] for p in late], False),
+        rb = [p for p in pts if p["bracketed"]] or pts  # the ridge fit: the budgets whose cells bracket the peak
+        out[axis] = {"ridge": fit([p[axis] for p in rb], [p["ridge"] for p in rb], True), "loglin": fit(xl, [p["score"] for p in late], False),
                      "sigmoid": fit_sigmoid(xl, [p["score"] for p in late]),
                      "batch": fit(xn, [B for p in pts for B, _ in p["near"]], True),
                      "lr": fit(xn, [lr for p in pts for _, lr in p["near"]], True)}

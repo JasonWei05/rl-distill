@@ -130,7 +130,8 @@ const block = k => `<div class="size">
       asymptote it approaches. As in ScaleRL, the score fits leave out the early
       budgets (hollow points). Curves continue, dashed, a decade past the data. In the ridge chart the faint dots are the runs
       at each budget, at their own B/lr², darker the more weight they have in that budget's fit (exp(−(best − score)/4));
-      the solid dot is the fitted peak.</p>
+      the solid dot is the fitted peak. A hollow dot is a budget whose runs do not bracket the peak (no run lies at least a
+      factor 2 in B/lr² beyond it on both sides, e.g. past 1M where only the large batches go on): left out of the ridge fit.</p>
     <p>Why the faint dots form a grid: validations happen at fixed budgets (every 32,768 rollouts), so they stand in columns;
       and with batch sizes a factor 2 apart and learning rates a factor √2 apart, a run's B/lr² can only be a power of 2 times
       a constant (doubling the batch doubles it, a √2 step in learning rate halves it), so they sit in rows. Runs on the same
@@ -380,7 +381,7 @@ function render(D) {
         for (let i = 0; i <= 80; i++) { const x = 10 ** (lx0 + (lx1 - lx0) * i / 80), v = c.f(x), pt = X(x).toFixed(1) + "," + Y(v).toFixed(1);
           if (x <= xmax) d += (d ? "L" : "M") + pt; else e += (e ? "L" : "M" + (d.split(/[ML]/).pop() || pt) + "L") + pt; }
         s += `<path class="line" stroke="${c.color}" d="${d}"/>` + (e ? `<path class="line" stroke="${c.color}" stroke-dasharray="4 3" d="${e}"/>` : ""); }
-      P.forEach((p, i) => { const out = p.rollouts < from;
+      P.forEach((p, i) => { const out = p.rollouts < from || (cloud === true && p.bracketed === false);
         s += `<circle cx="${X(xs[i]).toFixed(1)}" cy="${Y(ys[i]).toFixed(1)}" r="3.5" fill="${out ? "var(--surface)" : "var(--fg2)"}" stroke="${out ? "var(--fg3)" : "var(--surface)"}" stroke-width="1.5"/>`; });
       svg.innerHTML = s;
       const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
