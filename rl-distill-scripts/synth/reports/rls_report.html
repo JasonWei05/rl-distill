@@ -235,7 +235,7 @@ function render(D) {
           td.style.background = `color-mix(in oklab, var(--heat-hi) ${(100 * f).toFixed(0)}%, var(--heat-lo))`;
           td.textContent = fmt(v[1]);
           if (v[1] === hi) td.classList.add("best"); else if (hi - v[1] <= NEAR) td.classList.add("near");
-          td.title = `${x.rollouts} rollouts per update, lr ${r.lr}: ${fmt(v[1])}% at ${v[0].toLocaleString()} rollouts (${flops(v[2])} FLOPs, step ${v[0] / x.per_step})` + (v[4] ? ` · re-scored with ${v[4]} samples per puzzle` : "");
+          td.title = `${x.rollouts} rollouts per update, lr ${r.lr}: ${fmt(v[1])}% at ${v[0].toLocaleString()} rollouts (${flops(v[2])} FLOPs, step ${v[0] / x.per_step})` + (v[4] ? ` · re-scored with ${v[4]} samples per puzzle` : "") + (v[5] != null ? ` · mean of 2 seeds (they differ by ${fmt(v[5])})` : "");
           if (v[4]) td.classList.add("rescored");
         }
         tr.append(td);

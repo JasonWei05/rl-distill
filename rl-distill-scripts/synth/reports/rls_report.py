@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 from files import read_json
 from plans.rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS,
-                                 cells, b5_name, big_name, BIG_BUDGET, mid_lrs, redo_budget, run_name, wandb_id)
+                                 cells, b5_name, big_name, BIG_BUDGET, LV, lv_name, mid_lrs, redo_budget, run_name, wandb_id)
 from report import S3, aws
 
 WANDB = "rl-distill/synth-chess-rls"
@@ -92,7 +92,8 @@ COMMON = """<p>Scaling laws of RL hyperparameters, after DeepSeek LLM (arXiv 240
       rate has a score at the same compute budgets. Because the rate is constant, a run's score at a smaller budget is exactly
       what a run planned for that budget would get.</p>"""
 # size -> (page title, prompts per update -> budget, the grid's rates, each batch size's rates, the grid's paragraph)
-GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS.items()}, 1: 2 ** 17}, LRS, cells, """<p>The grid is eight batch sizes, 32 to 4,096 rollouts per update, by five learning rates a factor √2 apart, 4e-5 to 1.6e-4.
+GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS.items()}, 1: 2 ** 17}, LRS,
+                  lambda p: sorted(set(cells(p)) | (set(LRS) if p in LV["20m"][2] else set())), """<p>The grid is eight batch sizes, 32 to 4,096 rollouts per update, by five learning rates a factor √2 apart, 4e-5 to 1.6e-4.
       Runs train to 2M rollouts; batches 64 and 128 stop at 1M and batch 32 at 524k. The first, sparser grid also ran 1e-5 and
       2e-5 at some batch sizes (to 1M rollouts), shown in gray. A run stops early only after three validations in a row below
       half its starting score.</p>
@@ -102,7 +103,7 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS
       rollouts at batch 32 up to 1.64M at batch 4,096); below that budget a cell shows the rerun, from it on the original
       run. The small-batch corner (batch 16, and lr 2.26e-4 at batch 32 and 64, to 131k rollouts) uses the 10-update
       warmup only.</p>"""),
-         "50m": ("", {p: v[0] for p, v in MID.items()}, LRS, mid_lrs, """<p>The detailed grid straight away: eight batch sizes, 32
+         "50m": ("", {p: v[0] for p, v in MID.items()}, LRS, lambda p: list(LRS) if p in LV["50m"][2] else mid_lrs(p), """<p>The detailed grid straight away: eight batch sizes, 32
       to 4,096 rollouts per update, by four learning rates √2 apart, the band shifted one rung up from 512 rollouts per update
       along the 20M's diagonal (4e-5 to 1.13e-4 below, 5.66e-5 to 1.6e-4 from there). Runs train to 2M rollouts from batch
       512, 1M at 64-256, 524k at 32. Validation uses 32 samples per puzzle (half the sampling variance of the 20M's 16) and
@@ -126,7 +127,31 @@ SHOWN = ("20m", "50m", "20m-5b", "100m")  # the 100m: the fast detailed grid (th
 
 
 def run(api, root, prompts, lr, size):
-    """One cell: its validations (points), its training curves as [rollouts, value]. A 20m cell with a warmup redo
+    """One cell (cell): plus, for a small batch with a log-validation run (rl_scale_plan.lv_plans, seed 1, to 512k), that
+    run's validations: at a budget both have, the mean of the two seeds (the gap kept as v[5]); at the others, the one run's."""
+    out = cell(api, root, prompts, lr, size)
+    if prompts not in LV.get(size, ((),) * 3)[2]:
+        return out
+    lv = one_run(api, root, prompts, lr, lv_name(size, prompts, lr))
+    if not lv["val"]:
+        return out if out["val"] else {**out, "status": lv["status"]}
+    if not out["val"]:
+        return {**lv, "seeds": 1}
+    mine = {v[0]: v for v in out["val"]}
+    for v in lv["val"]:
+        if v[0] in mine and v[0] > 0:
+            o = mine[v[0]]
+            mine[v[0]] = [o[0], (o[1] + v[1]) / 2, o[2], o[3], o[4] if len(o) > 4 else 0, round(abs(o[1] - v[1]), 2)]
+        elif v[0] not in mine:
+            mine[v[0]] = v
+    out["val"] = sorted(mine.values())
+    out["best"] = max(out["val"], key=lambda x: x[1])[:2]
+    out["seeds"] = 2
+    return out
+
+
+def cell(api, root, prompts, lr, size):
+    """One grid cell: its validations (points), its training curves as [rollouts, value]. A 20m cell with a warmup redo
     (<run>_wu10, rl_scale_plan.REDO) takes the redo's validations below the redo's budget and the original run's from
     there on; a corner cell (CORNER) is its redo run alone."""
     if size == "20m-5b":
@@ -134,7 +159,7 @@ def run(api, root, prompts, lr, size):
     if size == "100m":
         return one_run(api, root, prompts, lr, big_name(prompts, lr))
     name = run_name(prompts, lr, size)
-    if size != "20m" or prompts in CORNER and lr in CORNER[prompts]:
+    if size != "20m" or prompts in CORNER and lr in CORNER[prompts] or prompts not in PROMPTS:  # the last: a corner batch's other rates (lv runs only)
         return one_run(api, root, prompts, lr, name if size != "20m" else name + "_wu10")
     out = one_run(api, root, prompts, lr, name)
     if lr not in LRS:  # the first grid's other rates were not redone
@@ -185,6 +210,7 @@ def one_run(api, root, prompts, lr, name):
             "train": {k: [[s * per_step, 100 * v if k in PERCENT else v] for s, v in c] for k, c in curves.items()}}
 
 
+LAW_FROM = 2 ** 13  # the smallest budget the ridge uses (the log-validation runs reach down to 4k; below 8k is warmup)
 FIT_FROM = 2 ** 17  # the performance fits leave out the budgets below this many rollouts (warmup, early transients)
 NEAR = 1.5  # near-optimal (DeepSeek LLM's fits): within this many points of the budget's best smoothed score (noise ~0.7)
 
@@ -196,7 +222,7 @@ def sigmoid(x, s0, top, b, mid):
 
 def laws(batches):
     """The scaling-law fits of one size (None without enough budgets). Each run's scores are smoothed over three
-    neighbouring validations. At every budget from VAL_ROLLOUTS on that at least half the runs (and 8) have reached:
+    neighbouring validations. At every budget from LAW_FROM on that at least half the runs (and 8) have reached:
     the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
     exp(-(best - score) / 4); bracketed when some run lies at least a factor 2 in B/lr^2 beyond the peak on each side, and
     only the bracketed budgets enter the ridge fit), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
@@ -213,7 +239,7 @@ def laws(batches):
                 runs[(b["rollouts"], float(r["lr"]))] = {
                     x[0]: (sum(s[max(0, i - 1):i + 2]) / len(s[max(0, i - 1):i + 2]), x[2]) for i, x in enumerate(r["val"])}
     need, pts = max(8, len(runs) // 2), []
-    for n in sorted({n for v in runs.values() for n in v if n >= VAL_ROLLOUTS}):
+    for n in sorted({n for v in runs.values() for n in v if n >= LAW_FROM}):
         cells = [(B, lr, *v[n]) for (B, lr), v in runs.items() if n in v]
         if len(cells) < need:
             continue
