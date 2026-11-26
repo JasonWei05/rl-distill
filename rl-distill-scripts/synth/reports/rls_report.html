@@ -120,14 +120,16 @@ const block = k => `<div class="size">
   </section>
 
   <section>
-    <div class="head"><h2>Scaling laws</h2><span class="sub">ridge fit from 32,768 rollouts, score fits from 131,072 · scores smoothed over 3 validations · one seed</span></div>
+    <div class="head"><h2>Scaling laws</h2><span class="sub">every fit from 16,384 rollouts, each doubling weighted equally · scores smoothed over 3 validations</span></div>
     <p>Where the good learning rates sit and how the best score grows with compute. Doubling the batch and multiplying the
       learning rate by √2 leaves the score about the same, so the good settings lie on a diagonal; B*/lr*² (B in rollouts per
       update) says where that diagonal is at each budget. The best score is the best cell's at each budget (equal rollouts),
       placed at the rollouts and at the training FLOPs that cell had spent. It gets two fits: a log-linear line (the local
       growth per decade; it cannot hold forever, as it passes 100%) and, since pass@1 plateaus at what the model can solve,
       ScaleRL's sigmoid, S = S₀ + (A − S₀) / (1 + (X<sub>mid</sub>/X)<sup>b</sup>), with S₀ the score before RL and A the
-      asymptote it approaches. As in ScaleRL, the score fits leave out the early
+      asymptote it approaches. Every fit here and below starts at 16k rollouts (before that the 10-update warmup still
+      shows) and weighs each doubling of rollouts equally, so the many validations at large budgets do not outweigh the
+      few at small ones. The score fits leave out the earlier
       budgets (hollow points). Curves continue, dashed, a decade past the data. In the ridge chart the faint dots are the runs
       at each budget, at their own B/lr², darker the more weight they have in that budget's fit (exp(−(best − score)/4));
       the solid dot is the fitted peak. A hollow dot is a budget whose runs do not bracket the peak (no run lies at least a
@@ -203,8 +205,10 @@ function render(D) {
     `compute is training FLOPs: sampling for every rollout plus the update for rollouts of mixed groups, validation left out, the prompt counted for every rollout. ` +
     (D.estimated ? `These runs did compute the zero-advantage updates; their share is estimated from each step's mixed groups and taken out.` : ``);
 
-  // budgets: powers of two times the validation interval, up to the largest run budget
-  const BUDGETS = []; for (let b = (D.early || [D.val_rollouts])[0]; b <= Math.max(...D.batches.map(x => x.budget)); b *= 2) BUDGETS.push(b);
+  // budgets: every validation budget on the log grid (a power of 2, or 1.5 times one) from 8k on
+  const onGrid = n => { const m = n / 2 ** Math.floor(Math.log2(n)); return m === 1 || m === 1.5; };
+  const BUDGETS = [...new Set(D.batches.flatMap(x => x.runs.filter(Boolean).flatMap(r => r.val.map(v => v[0]))))]
+    .filter(n => n >= 8192 && onGrid(n)).sort((a, b) => a - b);
   const reached = b => runs.filter(r => at(r, b)).length;
   const started = runs.filter(r => r.val.length).length;  // open on the largest budget most started runs have reached
   let budget = [...BUDGETS].reverse().find(b => reached(b) >= 0.6 * started && reached(b)) || BUDGETS.find(reached) || BUDGETS[0];

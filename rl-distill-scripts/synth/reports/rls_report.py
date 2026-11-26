@@ -218,8 +218,9 @@ def one_run(api, root, prompts, lr, name):
             "train": {k: [[s * per_step, 100 * v if k in PERCENT else v] for s, v in c] for k, c in curves.items()}}
 
 
-LAW_FROM = 2 ** 13  # the smallest budget the ridge uses (the log-validation runs reach down to 4k; below 8k is warmup)
-FIT_FROM = 2 ** 17  # the performance fits leave out the budgets below this many rollouts (warmup, early transients)
+LAW_FROM = 2 ** 14  # every fit starts here (8k is still inside the warmup transient: an outlier on the 50m)
+FIT_FROM = LAW_FROM  # the score fits too (user, 2026-11-26: all the laws from 16k)
+MIN_UPDATES = 16  # a cell counts at a budget once it has taken this many updates there (6 past the 10-update warmup)
 NEAR = 1.5  # near-optimal (DeepSeek LLM's fits): within this many points of the budget's best smoothed score (noise ~0.7)
 
 
@@ -230,15 +231,17 @@ def sigmoid(x, s0, top, b, mid):
 
 def laws(batches):
     """The scaling-law fits of one size (None without enough budgets). Each run's scores are smoothed over three
-    neighbouring validations. At every budget from LAW_FROM on that at least half the runs (and 8) have reached:
+    neighbouring validations. At every budget from LAW_FROM on that at least half the runs (and 8) have reached with
+    MIN_UPDATES updates or more (a run still in its warmup is not yet a point on the ridge):
     the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
     exp(-(best - score) / 4); bracketed when some run lies at least a factor 2 in B/lr^2 beyond the peak on each side, and
     only the bracketed budgets enter the ridge fit), and the best cell's score with the training TFLOPs it had spent. Fits: B*/lr*^2 = a x^b,
     S* = a + b log10 x and the sigmoid (S0, the score before RL, fixed; the asymptote at most 100), for x
     the rollouts and the TFLOPs; the score fits use the budgets from FIT_FROM on. DeepSeek LLM's (arXiv 2401.02954 section
     3.1) batch and lr laws: B_opt = a x^b and lr_opt = a x^b through every near-optimal (budget, cell): smoothed score within
-    NEAR points of the budget's best. Scatter = rms residual (decades or
-    points); the sigmoid's asymptote also has its standard error."""
+    NEAR points of the budget's best. Every fit starts at LAW_FROM and weighs each doubling of rollouts
+    the same (a budget's weight: 1 / the budgets in its doubling), so the dense validations at large budgets do not
+    dominate. Scatter = weighted rms residual (decades or points); the sigmoid's asymptote also has its standard error."""
     runs = {}
     for b in batches:
         for r in b["runs"]:
@@ -248,7 +251,7 @@ def laws(batches):
                     x[0]: (sum(s[max(0, i - 1):i + 2]) / len(s[max(0, i - 1):i + 2]), x[2]) for i, x in enumerate(r["val"])}
     need, pts = max(8, len(runs) // 2), []
     for n in sorted({n for v in runs.values() for n in v if n >= LAW_FROM}):
-        cells = [(B, lr, *v[n]) for (B, lr), v in runs.items() if n in v]
+        cells = [(B, lr, *v[n]) for (B, lr), v in runs.items() if n in v and n >= MIN_UPDATES * B]
         if len(cells) < need:
             continue
         top = max(c[2] for c in cells)
@@ -268,30 +271,37 @@ def laws(batches):
     late = [p for p in pts if p["rollouts"] >= FIT_FROM]
     late = late if len(late) >= 4 else pts
 
-    def fit_sigmoid(x, y):
+    def octave(n):  # every doubling of rollouts weighs the same: a budget's weight is 1 / the budgets in its doubling
+        o = np.floor(np.log2(n))
+        return 1 / np.array([np.sum(o == k) for k in o])
+
+    def fit_sigmoid(x, y, w):
         x, y = np.log10(x), np.array(y)
         try:
             k, cov = curve_fit(lambda x, top, b, mid: sigmoid(x, s0, top, b, mid), x, y, p0=[min(99.0, y.max() + 20), 0.5, x.max() + 0.5],
-                               bounds=([y.max(), 0.01, x.min() - 4], [100.0, 5.0, x.max() + 8]), maxfev=20000)
+                               sigma=1 / np.sqrt(w), bounds=([y.max(), 0.01, x.min() - 4], [100.0, 5.0, x.max() + 8]), maxfev=20000)
         except RuntimeError:
             return None
         se = np.sqrt(np.diag(cov)) if np.all(np.isfinite(cov)) else [float("nan")] * 3
         res = y - sigmoid(x, s0, *k)
-        return {"s0": s0, "top": k[0], "b": k[1], "mid": k[2], "top_se": float(se[0]), "scatter": float(np.sqrt(np.mean(res ** 2)))}
+        return {"s0": s0, "top": k[0], "b": k[1], "mid": k[2], "top_se": float(se[0]), "scatter": float(np.sqrt(np.average(res ** 2, weights=w)))}
 
-    def fit(x, y, log_y):
+    def fit(x, y, log_y, w):
         x, y = np.log10(x), np.log10(y) if log_y else np.array(y)
-        k = np.polyfit(x, y, 1)
-        return {"slope": k[0], "intercept": k[1], "scatter": float(np.sqrt(np.mean((y - np.polyval(k, x)) ** 2)))}
+        k = np.polyfit(x, y, 1, w=np.sqrt(w))
+        return {"slope": k[0], "intercept": k[1], "scatter": float(np.sqrt(np.average((y - np.polyval(k, x)) ** 2, weights=w)))}
     out = {"points": pts, "fit_from": FIT_FROM if late is not pts else 0, "s0": s0, "near": NEAR}
     for axis in ("rollouts", "tflops"):
-        x, xl = [p[axis] for p in pts], [p[axis] for p in late]
-        xn = [p[axis] for p in pts for _ in p["near"]]  # DeepSeek: a power law through every near-optimal (budget, setting)
+        xl, wl = [p[axis] for p in late], octave([p["rollouts"] for p in late])
+        wp = octave([p["rollouts"] for p in pts])
+        # DeepSeek: a power law through every near-optimal (budget, setting); a budget's settings share its weight
+        xn = [p[axis] for p in pts for _ in p["near"]]
+        wn = np.array([wi / len(p["near"]) for p, wi in zip(pts, wp) for _ in p["near"]])
         rb = [p for p in pts if p["bracketed"]] or pts  # the ridge fit: the budgets whose cells bracket the peak
-        out[axis] = {"ridge": fit([p[axis] for p in rb], [p["ridge"] for p in rb], True), "loglin": fit(xl, [p["score"] for p in late], False),
-                     "sigmoid": fit_sigmoid(xl, [p["score"] for p in late]),
-                     "batch": fit(xn, [B for p in pts for B, _ in p["near"]], True),
-                     "lr": fit(xn, [lr for p in pts for _, lr in p["near"]], True)}
+        out[axis] = {"ridge": fit([p[axis] for p in rb], [p["ridge"] for p in rb], True, octave([p["rollouts"] for p in rb])),
+                     "loglin": fit(xl, [p["score"] for p in late], False, wl), "sigmoid": fit_sigmoid(xl, [p["score"] for p in late], wl),
+                     "batch": fit(xn, [B for p in pts for B, _ in p["near"]], True, wn),
+                     "lr": fit(xn, [lr for p in pts for _, lr in p["near"]], True, wn)}
     return out
 
 
