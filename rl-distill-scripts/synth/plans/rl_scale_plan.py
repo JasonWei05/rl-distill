@@ -346,6 +346,50 @@ def big_extra_plans():
     jobs.sort(key=lambda j: -int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]))
     return {f"x{i // 2}": {"data": [DATA], "jobs": jobs[i:i + 2]} for i in range(0, len(jobs), 2)}
 
+LV_BUDGET = 2 ** 19
+LV_AT = (4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216)  # and LV_BUDGET
+LV = {  # model: (base, run-name prefix, batch sizes as prompts per update, (GPU share, sampler GB, micro))
+    "20m": (BASE, "20m_1B_noinj", (1, 2, 4, 8, 16, 32), (0.5, 24, MICRO)),
+    "20m-5b": (B5_BASE, "20m_5B_noinj", (2, 4, 8, 16, 32), (0.5, 24, MICRO)),
+    "50m": (MID_BASE, "50m_1B_noinj", (2, 4, 8, 16, 32), (0.5, 16, MID_MICRO // 2)),
+    "100m": (BIG_BASE, "100m_1B_noinj", (2, 4, 8, 16, 32), (1.0, 60, BIG_MICRO))}
+
+
+def lv_name(model, prompts, lr):
+    """A small-batch run with log-spaced validations (lv_plans): a second seed of its grid cell up to LV_BUDGET."""
+    return f"{LV[model][1]}_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}_lv"
+
+
+def lv_plans():
+    """pod -> plan (2026-11-26): every model's small batches (32 ... 512 rollouts per update, and 16 for the 20m) x all five
+    rates to 512k rollouts, validated at log-spaced budgets (LV_AT, about two per doubling, the same budgets for every batch
+    size) with 32 samples per puzzle and every validation kept, seed 1, on fastrl --fast; longest first, packed two
+    GPUs a pod."""
+    jobs = []
+    for model, (base, _, prompts_all, (share, mem, micro)) in LV.items():
+        for prompts in prompts_all:
+            for lr in LRS:
+                per_step, name = MINIBATCHES * prompts * N, lv_name(model, prompts, lr)
+                run = f"runs/{DATA}/rls/{name}"
+                jobs.append({"run": run, "done": "COMPLETE.json", "inputs": [base], "share": share, "gpus": 1, "cmds": [GATE_WU, [
+                    "fastrl.py", "--base", base, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+                    "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(micro), "--lr", f"{lr:g}", "--seed", "1",
+                    "--steps", str(LV_BUDGET // per_step), "--val-rollouts", str(LV_BUDGET),
+                    "--val-at", *[str(x) for x in LV_AT if x % per_step == 0], "--val-n", "32", "--save-val-ckpts",
+                    "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", str(mem),
+                    "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]})
+    cost = lambda j: (LV_BUDGET // (int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) * N)) * (2 if "100m" in j["run"] else 1)
+    pods, room = [], []
+    for j in sorted(jobs, key=lambda j: (-j["share"], -cost(j))):
+        i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
+        if i is None:
+            pods.append([]), room.append(2.0)
+            i = len(pods) - 1
+        pods[i].append(j)
+        room[i] -= j["share"]
+    return {f"v{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+
+
 if __name__ == "__main__":
     for pod, plan in redo_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/rls20r-{pod}.json", "w"), indent=1)
