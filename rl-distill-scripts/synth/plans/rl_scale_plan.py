@@ -313,24 +313,38 @@ def big_name(prompts, lr):
     return f"100m_1B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}_fast"
 
 
+BIG_BUDGET = {**{p: v[0] for p, v in MID.items()}, 8: 2 ** 21, 16: 2 ** 21}  # 128 and 256 rollouts per update continued to 2M
+
+
+def big_job(prompts, lr, budget):
+    """A 100m run of the detailed grid to `budget` rollouts (an existing run resumes from its ckpt.pt)."""
+    per_step, name = MINIBATCHES * prompts * N, big_name(prompts, lr)
+    run = f"runs/{DATA}/rls/{name}"
+    return {"run": run, "done": "COMPLETE.json", "inputs": [BIG_BASE], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
+        "fastrl.py", "--base", BIG_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(BIG_MICRO), "--lr", f"{lr:g}", "--seed", "0",
+        "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), "--val-n", str(MID_VAL_N), "--save-val-ckpts",
+        *(["--val-at", *map(str, EARLY)] if prompts <= 32 else []), "--warmup-updates", str(WU), "--patience", "1000000",
+        "--collapse", "0.5", "--fast", "--decode-mem-gb", "60", "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
+
+
 def big_plans():
     """pod -> plan for the 100m detailed grid, as the 50m's (MID budgets, 32 validation samples, every validation kept,
     10-update warmup) but the same four rates 4e-5 ... 1.13e-4 at every batch size (the lr optimum stayed ~8e-5 at every
     budget on the 20m, 20m-5B and 50m: fix the rates, scale the batch), on fastrl --fast: every run a full GPU (60 GB
     sampler budget), two per 2-GPU pod."""
-    jobs = []
-    for prompts in sorted(MID):
-        for lr in LRS[:4]:
-            budget, per_step, name = MID[prompts][0], MINIBATCHES * prompts * N, big_name(prompts, lr)
-            run = f"runs/{DATA}/rls/{name}"
-            jobs.append({"run": run, "done": "COMPLETE.json", "inputs": [BIG_BASE], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
-                "fastrl.py", "--base", BIG_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
-                "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(BIG_MICRO), "--lr", f"{lr:g}", "--seed", "0",
-                "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), "--val-n", str(MID_VAL_N), "--save-val-ckpts",
-                *(["--val-at", *map(str, EARLY)] if prompts <= 32 else []), "--warmup-updates", str(WU), "--patience", "1000000",
-                "--collapse", "0.5", "--fast", "--decode-mem-gb", "60", "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]})
+    jobs = [big_job(p, lr, MID[p][0]) for p in sorted(MID) for lr in LRS[:4]]
     return {f"h{i // 2}": {"data": [DATA], "jobs": jobs[i:i + 2]} for i in range(0, len(jobs), 2)}
 
+
+def big_extra_plans():
+    """pod -> plan for the 100m's completion (2026-11-26): its 128 and 256 rollouts-per-update runs continued from 1M to 2M
+    (their COMPLETE.json moved aside to COMPLETE_1M.json on S3 first), so the 2M-budget grid brackets the ridge past 1M,
+    and the fifth rate, 1.6e-4, at every batch size (BIG_BUDGET); longest first, two per 2-GPU pod."""
+    jobs = [big_job(p, lr, BIG_BUDGET[p]) for p in (8, 16) for lr in LRS[:4]]
+    jobs += [big_job(p, LRS[4], BIG_BUDGET[p]) for p in sorted(MID)]
+    jobs.sort(key=lambda j: -int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]))
+    return {f"x{i // 2}": {"data": [DATA], "jobs": jobs[i:i + 2]} for i in range(0, len(jobs), 2)}
 
 if __name__ == "__main__":
     for pod, plan in redo_plans().items():
