@@ -286,17 +286,19 @@ function render(D) {
     if (!ALL.length) { svg.innerHTML = `<text class="empty" x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text>`; return; }
     const every = ALL.flatMap(c => c.pts), sft = runs.find(r => r.val.length).val[0][1];
     const x0 = Math.log(Math.min(...every.map(v => v[2]))), x1 = Math.log(Math.max(...every.map(v => v[2])));
-    const ymin = 5 * Math.floor(Math.min(sft, ...every.map(v => v[1])) / 5), ymax = 5 * Math.ceil((Math.max(...every.map(v => v[1])) + .5) / 5);
+    // the y axis starts at the score before RL (user); runs that fall below it are clipped at the axis
+    const ymin = Math.floor(sft), ymax = 5 * Math.ceil((Math.max(...every.map(v => v[1])) + .5) / 5);
     const X = t => L + (Math.log(t) - x0) / (x1 - x0 || 1) * (W - L - R), Y = y => T + (1 - (y - ymin) / (ymax - ymin)) * (H - T - B);
     let s = "";
-    for (let y = ymin; y <= ymax; y += 5) s += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text class="ax" x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${y}</text>`;
+    s += `<defs><clipPath id="plot-${k}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath></defs>`;
+    for (let y = 5 * Math.ceil(ymin / 5); y <= ymax; y += 5) s += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text class="ax" x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${y}</text>`;
     for (let k = Math.floor(x0 / Math.LN10); k <= Math.ceil(x1 / Math.LN10); k++) for (const m of [1, 2, 5]) {
       const t = m * 10 ** k; if (Math.log(t) < x0 - 1e-9 || Math.log(t) > x1 + 1e-9) continue;
       s += `<line class="gl" x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${X(t)}" y="${H - B + 13}" text-anchor="middle">${m}e${k + 12}</text>`;
     }
     s += `<text class="ax" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">training FLOPs</text>`;
     s += `<line class="base" x1="${L}" x2="${W - R}" y1="${Y(sft)}" y2="${Y(sft)}"/><text class="lab" x="${W - R}" y="${Y(sft) - 4}" text-anchor="end">before RL ${fmt(sft)}</text>`;
-    ALL.forEach((c, i) => { s += `<path class="run" data-i="${i}" stroke="${COLORS[c.li]}" d="${c.pts.map((v, j) => (j ? "L" : "M") + X(v[2]).toFixed(1) + "," + Y(v[1]).toFixed(1)).join("")}"/>`; });
+    ALL.forEach((c, i) => { s += `<path class="run" clip-path="url(#plot-${k})" data-i="${i}" stroke="${COLORS[c.li]}" d="${c.pts.map((v, j) => (j ? "L" : "M") + X(v[2]).toFixed(1) + "," + Y(v[1]).toFixed(1)).join("")}"/>`; });
     s += `<path class="front" d="${FRONT.map((p, j) => (j ? `H${X(p.v[2]).toFixed(1)}V` : `M${X(p.v[2]).toFixed(1)},`) + Y(p.v[1]).toFixed(1)).join("")}H${W - R}"/>`;
     FRONT.forEach(p => { s += `<circle cx="${X(p.v[2]).toFixed(1)}" cy="${Y(p.v[1]).toFixed(1)}" r="${radius(p.c.bi)}" fill="${COLORS[p.c.li]}" stroke="var(--surface)" stroke-width="2"/>`; });
     let lastX = -Infinity;  // name a stretch of the frontier where its setting changes, when there is room

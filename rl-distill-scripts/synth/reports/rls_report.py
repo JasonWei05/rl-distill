@@ -231,7 +231,7 @@ def sigmoid(x, s0, top, b, mid):
 
 def laws(batches):
     """The scaling-law fits of one size (None without enough budgets). Each run's scores are smoothed over three
-    neighbouring validations. At every budget from LAW_FROM on that at least half the runs (and 8) have reached with
+    neighbouring validations. At every budget from LAW_FROM on that at least a third of the runs (and 8) have reached with
     MIN_UPDATES updates or more (a run still in its warmup is not yet a point on the ridge):
     the ridge position B*/lr*^2 (the peak of a quadratic in log2(B / lr^2) fitted to every cell, weighted
     exp(-(best - score) / 4); bracketed when some run lies at least a factor 2 in B/lr^2 beyond the peak on each side, and
@@ -249,7 +249,7 @@ def laws(batches):
                 s = [x[1] for x in r["val"]]
                 runs[(b["rollouts"], float(r["lr"]))] = {
                     x[0]: (sum(s[max(0, i - 1):i + 2]) / len(s[max(0, i - 1):i + 2]), x[2]) for i, x in enumerate(r["val"])}
-    need, pts = max(8, len(runs) // 2), []
+    need, pts = max(8, len(runs) // 3), []  # a third: the 200m two-rate phase B (16 of 31 runs) reaches past 512k
     for n in sorted({n for v in runs.values() for n in v if n >= LAW_FROM}):
         cells = [(B, lr, *v[n]) for (B, lr), v in runs.items() if n in v and n >= MIN_UPDATES * B]
         if len(cells) < need:
