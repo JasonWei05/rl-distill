@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 from files import read_json
 from plans.rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS,
-                                 cells, b5_name, big_name, BIG_BUDGET, LV, lv_name, G_BUDGET, G_LRS, g_name, mid_lrs, redo_budget, run_name, wandb_id)
+                                 cells, b5_name, big_name, BIG_BUDGET, EXT_CELLS, LV, lv_name, G_BUDGET, G_LRS, g_name, mid_lrs, redo_budget, run_name, wandb_id)
 from report import S3, aws
 
 WANDB = "rl-distill/synth-chess-rls"
@@ -91,6 +91,12 @@ COMMON = """<p>Scaling laws of RL hyperparameters, after DeepSeek LLM (arXiv 240
       every 32,768 rollouts (runs of up to 512 rollouts per update also at 8,192 and 16,384), so each batch size and learning
       rate has a score at the same compute budgets. Because the rate is constant, a run's score at a smaller budget is exactly
       what a run planned for that budget would get.</p>"""
+EXT_P = """
+      <p>To 8M rollouts (from 2026-11-28): eight cells continued from their 2M checkpoints, the same for the 20M-1B and
+      20M-5B: lr 8e-5 at 256 to 4,096 rollouts per update and 1.13e-4 at 1,024 to 4,096, chosen to bracket the band's
+      predicted position at 4M and 8M by a factor 2 on each side. Past 2M they validate every 262,144 rollouts with 32
+      samples per puzzle, and only they enter the fits there (a budget counts once all eight have reached it): whether the
+      best score keeps rising log-linearly or bends into a sigmoid.</p>"""
 # size -> (page title, prompts per update -> budget, the grid's rates, each batch size's rates, the grid's paragraph)
 GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS.items()}, 1: 2 ** 17}, LRS,
                   lambda p: sorted(set(cells(p)) | (set(LRS) if p in LV["20m"][2] else set())), """<p>The grid is eight batch sizes, 32 to 4,096 rollouts per update, by five learning rates a factor √2 apart, 4e-5 to 1.6e-4.
@@ -102,7 +108,7 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS
       a 10-update warmup up to the first budget where the old warmup costs at most 10% (400 × rollouts per update: 16k
       rollouts at batch 32 up to 1.64M at batch 4,096); below that budget a cell shows the rerun, from it on the original
       run. The small-batch corner (batch 16, and lr 2.26e-4 at batch 32 and 64, to 131k rollouts) uses the 10-update
-      warmup only.</p>"""),
+      warmup only.</p>""" + EXT_P),
          "50m": ("", {p: v[0] for p, v in MID.items()}, LRS, lambda p: list(LRS) if p in LV["50m"][2] else mid_lrs(p), """<p>The detailed grid straight away: eight batch sizes, 32
       to 4,096 rollouts per update, by four learning rates √2 apart, the band shifted one rung up from 512 rollouts per update
       along the 20M's diagonal (4e-5 to 1.13e-4 below, 5.66e-5 to 1.6e-4 from there). Runs train to 2M rollouts from batch
@@ -113,7 +119,7 @@ GRIDS = {"20m": ("Chess RL Batch × LR Scaling", {**{p: v[0] for p, v in PROMPTS
       5B tokens instead of 1B (the same SFT on the 410M search traces, chess/bases/cot410noinj_20m_5B@1875): the 20M-1B's grid
       (eight batch sizes, 32 to 4,096 rollouts per update, by the five rates 4e-5 to 1.6e-4, the same budgets) with the
       10-update warmup from the start and every validation's weights kept. Same parameters, a better starting model: whether
-      the ridge follows the model size or the starting score.</p>"""),
+      the ridge follows the model size or the starting score.</p>""" + EXT_P),
          "200m": ("", G_BUDGET, LRS, lambda p: list(LRS) if p <= 32 else list(G_LRS or LRS), """<p>The 200M (1B tokens, the
       same SFT) in two phases on fastrl --fast, every run validated at log-spaced budgets (about two per doubling: 4k, 6k,
       8k, 12k, 16k, ... 1M, 1.5M, 2M) with 32 samples per puzzle and every validation kept. Phase A: 32 to 512 rollouts
@@ -250,9 +256,10 @@ def laws(batches):
                 runs[(b["rollouts"], float(r["lr"]))] = {
                     x[0]: (sum(s[max(0, i - 1):i + 2]) / len(s[max(0, i - 1):i + 2]), x[2]) for i, x in enumerate(r["val"])}
     need, pts = max(8, len(runs) // 3), []  # a third: the 200m two-rate phase B (16 of 31 runs) reaches past 512k
+    ext = sum(len(ps) for ps in EXT_CELLS.values())  # past 2M only the 8M continuations (ext_plans): every one of them
     for n in sorted({n for v in runs.values() for n in v if n >= LAW_FROM}):
         cells = [(B, lr, *v[n]) for (B, lr), v in runs.items() if n in v and n >= MIN_UPDATES * B]
-        if len(cells) < need:
+        if len(cells) < (need if n <= 2 ** 21 else min(need, ext)):
             continue
         top = max(c[2] for c in cells)
         u = np.array([math.log2(B / lr ** 2) for B, lr, _, _ in cells])
