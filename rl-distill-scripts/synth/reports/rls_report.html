@@ -134,7 +134,7 @@ const block = k => `<div class="size">
       at each budget, at their own B/lr², darker the more weight they have in that budget's fit (exp(−(best − score)/4));
       the solid dot is the fitted peak. A hollow dot is a budget whose runs do not bracket the peak (no run lies at least a
       factor 2 in B/lr² beyond it on both sides, e.g. past 1M where only the large batches go on): left out of the ridge fit.</p>
-    <p>Why the faint dots form a grid: validations happen at fixed budgets (every 32,768 rollouts), so they stand in columns;
+    <p>Why the faint dots form a grid: validations happen at fixed budgets (every 32,768 rollouts; every 262,144 past 2M for the 8M continuations), so they stand in columns;
       and with batch sizes a factor 2 apart and learning rates a factor √2 apart, a run's B/lr² can only be a power of 2 times
       a constant (doubling the batch doubles it, a √2 step in learning rate halves it), so they sit in rows. Runs on the same
       diagonal share a row and lie on top of each other: batch 128 at 5.66e-5, 256 at 8e-5 and 512 at 1.13e-4 all have
@@ -436,8 +436,10 @@ function render(D) {
   const ot = $("opt");
   ot.innerHTML = `<thead><tr><th class="l">Rollouts</th><th>Training FLOPs</th><th>Runs there</th><th>Best rollouts / update</th><th>Best lr</th><th>Pass@1 %</th><th class="l">Also within ${NEAR} points (rollouts / update, lr)</th></tr></thead>`;
   const ob = el("tbody");
+  const gridMax = Math.max(...D.batches.map(x => x.budget));
   BUDGETS.forEach(b => {
-    const cells = cellsAt(b); if (!cells.length) return;
+    // past the grid's budget only the continued cells (D.ext_n) run there: a budget once all of them have reached it, as the fits
+    const cells = cellsAt(b); if (!cells.length || b > gridMax && cells.length < D.ext_n) return;
     const best = cells.reduce((a, c) => c.v[1] > a.v[1] ? c : a);
     const near = cells.filter(c => c !== best && best.v[1] - c.v[1] <= NEAR).sort((a, c) => c.v[1] - a.v[1]);
     const fl = cells.map(c => c.v[2]).sort((a, c) => a - c);
@@ -467,13 +469,14 @@ function render(D) {
     const lines = x.runs.map(r => smooth(series(r)));
     const pts = lines.flat();
     const fig = el("figure");
-    fig.append(el("figcaption", {}, `<b>${x.rollouts.toLocaleString()} rollouts per update</b><span>${x.prompts} prompts × 16 · ${x.budget / x.per_step} steps</span>`));
+    fig.append(el("figcaption", {}, `<b>${x.rollouts.toLocaleString()} rollouts per update</b><span>${x.prompts} prompts × 16 · ${x.budget / x.per_step} steps${(x.ext || []).length ? ` (lr ${x.ext.join(", ")}: ${D.ext_budget / x.per_step}, to ${roll(D.ext_budget)})` : ""}</span>`));
     const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", `${METRICS.find(m => m[0] === metric)[1]} against rollouts, ${x.rollouts} rollouts per update, one line per learning rate`);
     fig.append(svg);
     if (!pts.length) { svg.innerHTML = `<text class="empty" x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text>`; return fig; }
-    const xmax = x.budget;
+    // the axis to the batch's budget, its continued rates' (x.ext) or the furthest point (the second-seed runs' longer budget)
+    const xmax = Math.max((x.ext || []).length ? D.ext_budget : x.budget, ...pts.map(q => q[0]));
     let ymin = Math.min(...pts.map(q => q[1])), ymax = Math.max(...pts.map(q => q[1]));
     const pad = (ymax - ymin) * 0.08 || Math.abs(ymax) * 0.1 || 1; ymin -= pad; ymax += pad;
     if (metric !== "entropy" && ymin < 0) ymin = 0;
@@ -511,7 +514,7 @@ function render(D) {
   for (const x of D.batches) {
     const live = x.runs.filter(Boolean), v0 = live.map(r => r.val[0]?.[1]).find(v => v != null);
     const top = Math.max(...live.map(r => r.best?.[1] ?? -1));
-    tb.append(el("tr", {}, `<td class="l">${x.rollouts.toLocaleString()} <span class="sub">${x.prompts} × 16</span></td><td>${x.budget / x.per_step}</td><td>${fmt(v0)}</td>` + x.runs.map(r => {
+    tb.append(el("tr", {}, `<td class="l">${x.rollouts.toLocaleString()} <span class="sub">${x.prompts} × 16</span></td><td>${x.budget / x.per_step}${(x.ext || []).length ? ` <span class="sub">· ${D.ext_budget / x.per_step} at lr ${x.ext.join(", ")}</span>` : ""}</td><td>${fmt(v0)}</td>` + x.runs.map(r => {
       if (!r) return `<td class="dim">not run</td>`;
       if (!r.best) return `<td class="dim">${r.status}</td>`;
       const last = r.val[r.val.length - 1];

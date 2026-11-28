@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 from files import read_json
 from plans.rl_scale_plan import (CORNER, DATA, EARLY, FIRST, LRS, MID, MINIBATCHES, N, PROMPTS, VAL_ROLLOUTS, WIDE, WIDE_LRS,
-                                 cells, b5_name, big_name, BIG_BUDGET, EXT_CELLS, LV, lv_name, G_BUDGET, G_LRS, g_name, mid_lrs, redo_budget, run_name, wandb_id)
+                                 cells, b5_name, big_name, BIG_BUDGET, EXT_BUDGET, EXT_CELLS, LV, lv_name, G_BUDGET, G_LRS, g_name, mid_lrs, redo_budget, run_name, wandb_id)
 from report import S3, aws
 
 WANDB = "rl-distill/synth-chess-rls"
@@ -340,7 +340,10 @@ def collect(cache, size):
             "model": size.upper(), "prefix": {"20m-5b": "20m_5B_noinj", "100m": "100m_1B_noinj (…_fast)", "200m": "200m_1B_noinj (…_lv)"}.get(size, f"{size}_1B_noinj"), "grid": grid, "estimated": size == "20m",
             "notes": {f"{lr:g}": "first grid" for p in FIRST for lr in FIRST[p] if lr not in LRS} | (
                 {f"{lr:g}": "corner" for lrs in CORNER.values() for lr in lrs if lr not in LRS} if size == "20m" else {}),
+            "ext_budget": EXT_BUDGET, "ext_n": sum(len(ps) for ps in EXT_CELLS.values()) if size in ("20m", "20m-5b") else 0,
             "batches": [{"prompts": p, "rollouts": p * N, "per_step": MINIBATCHES * p * N, "budget": budgets[p],
+                         # the rates continued to EXT_BUDGET at this batch size (ext_plans: the 20m-1B and 20m-5B)
+                         "ext": [f"{lr:g}" for lr, ps in EXT_CELLS.items() if p in ps] if size in ("20m", "20m-5b") else [],
                          "runs": [run(api, root, p, lr, size) if lr in rates(p) else None for lr in every]}
                         for p in sorted(budgets)]}
     return {**out, "laws": laws(out["batches"])}
