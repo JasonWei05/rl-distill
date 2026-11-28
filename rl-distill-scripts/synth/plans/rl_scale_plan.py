@@ -434,17 +434,14 @@ def giant_b_plans(lrs):
 
 EXT_BUDGET, EXT_VAL = 2 ** 23, 2 ** 18  # the 20m / 20m-5B continuations: to 8M rollouts, a validation every 262,144
 EXT_CELLS = {8e-5: (16, 32, 64, 128, 256), 1.13e-4: (64, 128, 256)}  # lr: prompts per update (256 ... 4,096 rollouts)
-EXT_GPUS = {"20m_1B_noinj_b128x4_n16_lr0.000113": 2}  # trained on 2 GPUs (its ckpt.pt holds 2 ranks' RNG): resumes on 2
-
-
 def ext_job(model, prompts, lr):
-    """A 20m-1B (original grid, 20-step warmup) or 20m-5B (10-update warmup) run continued from its 2M ckpt.pt to
-    EXT_BUDGET (its COMPLETE.json moved aside to COMPLETE_2M.json on S3 first): the run's own flags (the same code path,
-    no --fast), plus 32 validation samples, every validation's weights kept and a full GPU (44 GB sampler budget)."""
-    base, name = (BASE, run_name(prompts, lr)) if model == "20m" else (B5_BASE, b5_name(prompts, lr))
+    """A 20m-1B or 20m-5B 10-update-warmup run (the 1B's <run>_wu10 redo, continued to 2M by cont_plans: the run the page
+    shows up to 2M; every one on one GPU) continued from its 2M ckpt.pt to EXT_BUDGET (its COMPLETE.json moved aside to
+    COMPLETE_2M.json on S3 first): the run's own flags (the same code path, no --fast), plus 32 validation samples, every
+    validation's weights kept and a full GPU (44 GB sampler budget)."""
+    base, name = (BASE, run_name(prompts, lr) + "_wu10") if model == "20m" else (B5_BASE, b5_name(prompts, lr))
     per_step, run = MINIBATCHES * prompts * N, f"runs/{DATA}/rls/{name}"
-    wu = ["--warmup-updates", str(WU)] if model == "20m-5b" else []
-    gpus = EXT_GPUS.get(name, 1)
+    wu, gpus = ["--warmup-updates", str(WU)], 1
     return {"run": run, "done": "COMPLETE.json", "inputs": [base], "share": 1.0, "gpus": gpus, "cmds": [GATE_WU, [
         "fastrl.py", "--base", base, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
         "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MICRO), "--lr", f"{lr:g}", "--seed", "0",
@@ -456,12 +453,11 @@ def ext_job(model, prompts, lr):
 def ext_plans():
     """pod -> plan (user 2026-11-28): the 20m-1B and 20m-5B continued from 2M to 8M rollouts, whether the frontier bends
     into a sigmoid. The same cells for both: lr 8e-5 at 256 ... 4,096 rollouts per update and 1.13e-4 at 1,024 ... 4,096,
-    which bracket the band's predicted position (B/lr^2 ~ x^0.6) by a factor 2 on each side at 4M and 8M; two one-GPU runs
-    per 2-GPU pod (the last alone), a 2-GPU run on its own pod."""
+    which bracket the band's predicted position (B/lr^2 ~ x^0.6) by a factor 2 on each side at 4M and 8M; one run per
+    one-GPU pod (the 2-GPU pods queued for hours on 2026-11-28). (Launched first, 06:50Z, on the 1B's original 20-step-warmup
+    runs; switched at ~10:10Z to the _wu10 runs, whose 0-2M curve the page shows: the two differ by up to 3 points at 2M.)"""
     jobs = [ext_job(m, p, lr) for m in ("20m", "20m-5b") for lr, ps in EXT_CELLS.items() for p in ps]
-    plans = pack2([j for j in jobs if j["gpus"] == 1], "e")
-    plans.update({f"e{len(plans) + i}": {"data": [DATA], "jobs": [j]} for i, j in enumerate(j for j in jobs if j["gpus"] > 1)})
-    return plans
+    return {f"{'w' if '_1B_' in j['run'] else 'f'}{i % 8}": {"data": [DATA], "jobs": [j]} for i, j in enumerate(jobs)}
 
 
 def choose_giant_lrs(root):

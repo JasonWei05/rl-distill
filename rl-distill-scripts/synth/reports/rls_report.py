@@ -73,6 +73,22 @@ def untrained_share(api, root, name, best, done):
     return out
 
 
+def merged(best):
+    """A best.json as one record. fastrl restarts the record when a resumed run validates with another --val-n (the 8M
+    continuations: 16 or 32 -> 32 samples), keeping the old one as "previous", and the new record's skip_from_step is the
+    resume step: the curve is the previous record's validations before the restart step and the new record's from it
+    (the restart step's own validation, with the new sample count, replaces the old one), and the zero-advantage switch
+    is the previous record's."""
+    if not best or "previous" not in best:
+        return best
+    prev = merged(best["previous"])
+    start = best["history"][0][0] if best["history"] else float("inf")
+    skip = min(prev.get("skip_from_step", float("inf")), best.get("skip_from_step", float("inf")))
+    return {**best, "history": [h for h in prev["history"] if h[0] < start] + best["history"],
+            "tflops": [t for t in prev.get("tflops", []) if t[0] < start] + best.get("tflops", []),
+            **({"skip_from_step": skip} if skip < float("inf") else {})}
+
+
 def points(api, root, name, per_step, best, done):
     """A run's validations as [rollouts, pass@1 %, trained TFLOPs, TFLOPs as counted]."""
     if not best:
@@ -210,7 +226,7 @@ def one_run(api, root, prompts, lr, name):
     per_step = MINIBATCHES * prompts * N
     d = os.path.join(root, name)
     get = lambda f: read_json(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else None
-    best, done, early = get("best.json"), get("COMPLETE.json"), get("../" + name + "_early/best.json")
+    best, done, early = merged(get("best.json")), get("COMPLETE.json"), get("../" + name + "_early/best.json")
     curves = wandb_curves(api, name) if best else {}
     step_s = [v for _, v in curves.pop("step_s", [])][-20:]
     val = sorted(points(api, root, name, per_step, best, done) + [
