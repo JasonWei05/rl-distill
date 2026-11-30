@@ -111,3 +111,50 @@ elif __name__ == "__main__":
     for pod, plan in opd_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/opd-{pod}.json", "w"), indent=1)
     print(len(opd_plans()), "plans in", sys.argv[1])
+
+
+# --- node 1 (user, 2026-11-30 23:20Z): earlier teachers and longer distillation, one 4-GPU dedicated pod ---
+# Earlier teachers: each teacher size's 5B base itself (no RL: 0 RL TFLOPs) and its first saved RL checkpoint (4,096
+# rollouts, the best raw validation there), into the same students at mb 32 and 128, the node-0 recipe.
+EARLY_TEACHERS = {"100m": [("BASE", 0, 0.0, 73.1), ("100m_5B_noinj_b2x4_n16_lr8e-05_lv", 4096, 5.92e3, 79.8)],
+                  "50m": [("BASE", 0, 0.0, 67.7), ("50m_5B_noinj_b4x4_n16_lr8e-05_lv", 4096, 3.56e3, 73.3)]}
+# Longer distillation: the four cheapest node-0 teachers into the 20m at mb 128 continued from step 250 to EXT_STEPS (the
+# same run dirs and W&B ids; their COMPLETE.json moved aside to COMPLETE_250.json first), validated every EXT_VAL_EVERY
+# steps past 250.
+EXT_STEPS, EXT_VAL_EVERY = 2000, 125
+EXT = [("100m", "100m_5B_noinj_b2x4_n16_lr8e-05_lv", 6144), ("100m", "100m_5B_noinj_b2x4_n16_lr8e-05_lv", 14336),
+       ("50m", "50m_5B_noinj_b4x4_n16_lr8e-05_lv", 12288), ("50m", "50m_5B_noinj_b4x4_n16_lr8e-05_lv", 24576)]
+
+
+def early_job(tsize, run, rollouts, ssize, mb, share, kv, micro):
+    """opd_job with a base teacher (run == "BASE": the teacher size's 5B base, chess/bases/...) or an RL checkpoint."""
+    if run != "BASE":
+        return opd_job(tsize, run, rollouts, ssize, mb, gate=False, share=share, kv=kv, micro=micro)
+    j = opd_job(tsize, "100m_5B_noinj_b2x4_n16_lr8e-05_lv", 4096, ssize, mb, gate=False, share=share, kv=kv, micro=micro)
+    name = f"opd_{tsize}5B_base_to_{ssize}5B_mb{mb}"
+    c = j["cmds"][-1]
+    c[c.index("--teacher") + 1] = f_base(tsize)
+    c[c.index("--out") + 1] = f"runs/{DATA}/opd/{name}"
+    c[c.index("--wandb-id") + 1] = name
+    return {**j, "run": f"runs/{DATA}/opd/{name}", "inputs": [f_base(ssize), f_base(tsize)]}
+
+
+def ext_job(tsize, run, rollouts, share, kv, micro):
+    j = opd_job(tsize, run, rollouts, "20m", 128, gate=False, share=share, kv=kv, micro=micro)
+    c = j["cmds"][-1]
+    c[c.index("--steps") + 1] = str(EXT_STEPS)
+    c[c.index("--val-rollouts") + 1] = str(EXT_VAL_EVERY * 128)
+    return j
+
+
+def node1_plan(gpus=4):
+    """The 12 earlier-teacher runs and the 4 extensions on one gpus-GPU pod, 4 runs per GPU (share 0.25, a 10 GB KV
+    budget): each GPU starts one extension (the long runs) and three short runs, so the long ones run in parallel."""
+    kv, share = 10, 0.25
+    shorts = [early_job(t, run, r, s, mb, share, kv, NODE_MICRO[s]) for t, ts in EARLY_TEACHERS.items() for run, r, _, _ in ts
+              for s in STUDENTS[t] for mb in MBS]
+    shorts.sort(key=lambda j: -int(j["cmds"][-1][j["cmds"][-1].index("--batch") + 1]) * (2 if "_to_50m" in j["run"] else 1))
+    exts = [ext_job(t, run, r, share, kv, NODE_MICRO["20m"]) for t, run, r in EXT]
+    per = len(shorts) // gpus
+    jobs = [j for g in range(gpus) for j in [exts[g]] + shorts[g::gpus][:per]] + shorts[gpus * per:]
+    return {"data": [DATA], "jobs": jobs}
