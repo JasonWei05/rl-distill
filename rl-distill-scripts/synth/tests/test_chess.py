@@ -17,6 +17,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+import fastrl
 import sft
 from data import Dataset
 from model import Decoder, Qwen2, half, judged, load_model
@@ -245,6 +246,21 @@ def test_sft_loss_matches_hf(d):
     mask = (torch.arange(1, x.shape[1], device="cuda") >= plen[:, None]) & (target != 0) & (target < ENV)
     ref = (F.cross_entropy(logits.flatten(0, 1), (target % ENV).flatten(), reduction="none").view_as(target) * mask).sum(1)
     assert torch.equal(count, mask.sum(1)) and ((nll - ref).abs() / ref).max() < 1e-4
+
+
+def test_teacher_scores_the_sampled_tokens(d):
+    """fastrl --teacher on chess rows (right-padded prompts, the environment's tokens as context, micro-batches of one
+    prompt): a teacher equal to the policy gives the sampler's log-probs on the sampled tokens (k1 ~ 0)."""
+    c, _, w = load_model(MODEL)
+    tr = object.__new__(fastrl.Trainer)
+    tr.n, tr.micro, tr.teacher, tr.teacher_w = 4, 4, Qwen2(c), half(w)
+    prompts = d.prompts("rl")[:6].cuda()
+    sc = d.task.parse(prompts)["script"]
+    torch.manual_seed(1)
+    tok, logp, _ = Decoder(tr.teacher, 2624, 8.0, budget=2560, max_ctx=3072).generate(tr.teacher_w, prompts, 4, sc)
+    mask = (tok != 0) & (tok < ENV)
+    diff = (logp - tr.teacher_logprobs(prompts, tok, mask, sc["plen"])).abs()[mask]
+    assert diff.mean() < 4e-3 and diff.max() < 0.5
 
 
 def test_rl_logprobs_match_the_decoder(d):

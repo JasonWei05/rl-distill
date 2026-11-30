@@ -12,7 +12,7 @@ import torch
 
 import fastrl
 from data import Dataset
-from model import hf_config, init_weights, load_model, save_model
+from model import half, hf_config, init_weights, load_model, response_mask, save_model
 
 
 @pytest.fixture(scope="module")
@@ -27,7 +27,50 @@ def base(sudoku_data, tmp_path_factory):
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
                               lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, sort_rows=False, decode_rows=False, decode_admit=None, decode_kernel=False, fast_ops=False, fast=False, collapse=None, decode_mem_gb=None, refill_rows=None,
-                              wandb_project="x", wandb_id="t")
+                              teacher=None, wandb_project="x", wandb_id="t")
+
+
+@pytest.fixture(scope="module")
+def teacher(base, tmp_path_factory):
+    """The base with its (tied) embedding x 3: a peaked distribution far from the base's."""
+    hf, synth, w = load_model(base)
+    head = "lm_head.weight" if "lm_head.weight" in w else "model.embed_tokens.weight"
+    path = str(tmp_path_factory.mktemp("teacher") / "t")
+    save_model(path, {**w, head: 3 * w[head]}, hf, synth)
+    return path
+
+
+def test_teacher_logprobs_are_the_sampled_tokens(base, sudoku_data, tmp_path):
+    """--teacher the base itself: its log-probs of the sampled tokens, in micro-batches of one prompt, are the sampler's
+    up to fp16 rounding (k1 ~ 0)."""
+    tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 0)), "teacher": base, "micro": 1}))
+    prompts = torch.from_numpy(tr.train[:4]).cuda().long()
+    torch.manual_seed(0)
+    tok, logp, _ = tr.decoder.generate(half(tr.params), prompts, tr.n)
+    mask = response_mask(tok)
+    t = tr.teacher_logprobs(prompts, tok, mask)
+    diff = (logp - t).abs()[mask]
+    assert diff.mean() < 4e-3 and diff.max() < 0.5
+
+
+def test_opd_moves_the_student_to_the_teacher(base, teacher, sudoku_data, tmp_path):
+    """--teacher: every trained token's advantage is -clip(k1, 5) and every group is trained; the sampled reverse-KL
+    estimate (distill/k1) falls by half over 20 steps; the teacher's forward counts in the TFLOPs; resuming without it fails."""
+    tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 20)), "teacher": teacher, "lr": 1e-3,
+                                              "patience": 1000}))
+    tr.validate = lambda: {"val/score": 0.5}
+    seen, update, step = [], tr.update, tr.train_step
+    tr.update = lambda *x: (seen.append(x[3:5]), update(*x))[1]
+    kl = []
+    tr.train_step = lambda: (m := step(), kl.append(m["distill/k1"]))[0]
+    tr.run()
+    adv, mask = seen[0]
+    assert (adv[~mask] == 0).all() and adv.abs().max() <= fastrl.K1_CLIP and (adv[mask] != 0).float().mean() > 0.9
+    assert kl[0] > 1 and kl[-1] < 0.5 * kl[0], kl
+    f = tr.flops
+    assert f["teacher"] > 0 and f["update_skipped"] == 0 and math.isclose(f["total"], f["gen"] + f["update_actor"] + f["teacher"])
+    with pytest.raises(AssertionError, match="same --minibatches / --lr / --n / --teacher"):
+        fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 21)), "lr": 1e-3, "patience": 1000}))
 
 
 def test_train_and_resume(base, sudoku_data, tmp_path):

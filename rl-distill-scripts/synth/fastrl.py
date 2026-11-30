@@ -37,6 +37,11 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   and COMPLETE.json, and checkpoints at every validation (resumed in place).
 - The run ends at --steps, after rl.patience validations without a new best (early_stop), or, with --collapse F, after
   COLLAPSE_VALS validations in a row below F x the first validation's score (collapse).
+- --teacher DIR: on-policy distillation (docs/RECIPES.md 3, PG-k1) instead of GRPO. The teacher (fp16, same vocabulary
+  and dataset build) scores the sampled tokens in the update's micro-batches, and each token's advantage is its own
+  clip(log pi_teacher - log pi_rollout, -5, 5), the negative k1 estimate of KL(pi || pi_teacher): no reward, no group
+  normalisation, every row trained. The loss, TIS, mini-batches and warmup are the RL ones above; the judge scores are
+  logged only. The teacher's forward counts in the training TFLOPs (tflops/teacher) and its time in timing_s/reward.
 - --gpus K > 1: data parallel. Each rank samples, judges and updates on its 1/K of every mini-batch's prompts (and of
   the validation prompts) with its own sampling seed; gradients are averaged before each optimizer step, so the updates
   equal the one-GPU updates on the same samples. Rank 0 writes files.
@@ -61,6 +66,7 @@ from tasks import ENV, EOS, first_true
 
 ES_METRIC = "val/score"
 COLLAPSE_VALS = 3  # --collapse: this many validations in a row below the threshold end the run
+K1_CLIP = 5.0  # --teacher: the per-token advantage clip (MOPD's, docs/RECIPES.md 3.1)
 
 
 def grpo_advantage(scores, n):
@@ -143,6 +149,13 @@ class Trainer:
         self.n, self.micro = a.n or self.r["n"], a.micro or self.r["micro"][str(a.batch // a.minibatches)]
         self.model = Qwen2(self.hf)
         self.model.fast = a.fast_ops or a.fast
+        self.teacher = None
+        if a.teacher:
+            self.teacher_hf, t_synth, t_weights = load_model(a.teacher)
+            assert self.teacher_hf["vocab_size"] == self.hf["vocab_size"], "the teacher has another vocabulary"
+            assert same_build(t_synth["config"], self.data.cfg), "the teacher was trained on another dataset config"
+            self.teacher, self.teacher_w = Qwen2(self.teacher_hf), half(t_weights)
+            self.teacher.fast = self.model.fast
         self.params = {k: v.requires_grad_() for k, v in weights.items()}
         self.lr = a.lr or self.r["lr"]
         if a.val_n:
@@ -164,7 +177,7 @@ class Trainer:
         self.val = val[self.rank * V:(self.rank + 1) * V].cuda()
         self.val_parsed = self.task.parse(self.val)
         self.order = PromptOrder(len(self.train), a.batch, a.seed)
-        self.step, self.flops = 0, {"gen": 0.0, "update_actor": 0.0, "update_skipped": 0.0, "total": 0.0}
+        self.step, self.flops = 0, {"gen": 0.0, "update_actor": 0.0, "update_skipped": 0.0, "teacher": 0.0, "total": 0.0}
         self.best = self.new_best()
         os.makedirs(a.out, exist_ok=True)
         self.ckpt = os.path.join(a.out, "ckpt.pt")
@@ -177,8 +190,8 @@ class Trainer:
             self.scaler.load_state_dict(s["scaler"])
             assert len(s["rng"]) == self.world, "resume with the same number of GPUs"
             # checkpoints from before --minibatches / --lr / --n ran one mini-batch at rl.lr with rl.n samples
-            assert (s.get("minibatches", 1), s.get("lr", self.r["lr"]), s.get("n", self.r["n"])) == (a.minibatches, self.lr, self.n), \
-                "resume with the same --minibatches / --lr / --n"
+            assert (s.get("minibatches", 1), s.get("lr", self.r["lr"]), s.get("n", self.r["n"]), s.get("teacher")) == \
+                (a.minibatches, self.lr, self.n, a.teacher), "resume with the same --minibatches / --lr / --n / --teacher"
             torch.cuda.set_rng_state(s["rng"][self.rank])
             self.step, self.flops, self.best = s["step"], s["flops"], s["best"]
             self.decoder.held = s.get("held", [None] * self.world)[self.rank]  # the sampler's chunks as in the saved run
@@ -235,6 +248,19 @@ class Trainer:
                 mb.append(slice(a, b))
                 a = b
             out.append(mb)
+        return out
+
+    @torch.no_grad()
+    def teacher_logprobs(self, prompts, tok, mask, plen=None):
+        """log pi_teacher (float32, tok's shape; meaningful on the trained tokens only) of the sampled tokens, in the
+        update's micro-batches of whole prompts."""
+        n, out = self.n, torch.zeros(tok.shape, device=tok.device)
+        lens = (mask.shape[1] - first_true(mask.flip(1))).clamp(min=2).tolist()
+        Lp = prompts.shape[1] if plen is None else int(plen.max())
+        for s in self.micro_batches([(0, len(tok))], lens, Lp, mask.shape[1])[0]:
+            g, r = slice(s.start // n, s.stop // n), max(lens[s])
+            out[s, :r] = self.teacher.train_logprobs(self.teacher_w, prompts[g], tok[s, :r] % ENV, n,
+                                                     None if plen is None else plen[g])
         return out
 
     def update(self, prompts, tok, rollout_logp, adv, mask, plen=None):
@@ -316,7 +342,12 @@ class Trainer:
         torch.cuda.synchronize()
         t1 = time.perf_counter()
         out = self.task.judge(tok, parsed, torch.arange(len(prompts), device="cuda").repeat_interleave(n))
-        adv = grpo_advantage(out["score"], n)[:, None] * mask
+        plen = None if script is None else script["plen"]
+        if self.teacher is None:
+            adv = grpo_advantage(out["score"], n)[:, None] * mask
+        else:
+            k1 = (logp - self.teacher_logprobs(prompts, tok, mask, plen)) * mask
+            adv = -k1.clamp(-K1_CLIP, K1_CLIP)
         g = out["score"].view(-1, n)
         groups = torch.stack([(g.min(1).values == g.max(1).values) & (g.max(1).values <= 0),
                               (g.min(1).values == g.max(1).values) & (g.min(1).values >= 1),
@@ -326,7 +357,6 @@ class Trainer:
         lr = self.lr * (min(1.0, (self.step - 1) / self.r["warmup"]) if self.r["warmup"] and not self.a.warmup_updates else 1.0)
         for group in self.opt.param_groups:
             group["lr"] = lr
-        plen = None if script is None else script["plen"]
         metrics, rows = self.update(prompts, tok, logp * mask, adv, mask, plen)
         torch.cuda.synchronize()
         t3 = time.perf_counter()
@@ -335,9 +365,11 @@ class Trainer:
         # forward + backward, and the pi_old forward of the later mini-batches: of the trained rows, and of every row
         cost = lambda r: train_tflops(self.hf, seqlens[r]) + train_tflops(self.hf, seqlens[r & later]) / 3
         fwd, upd, every = train_tflops(self.hf, seqlens) / 3, cost(rows), cost(torch.ones_like(rows))
-        gen, upd, skip = all_sum(torch.tensor([fwd, upd, every - upd], device="cuda")).tolist()
-        for key, x in (("gen", gen), ("update_actor", upd), ("update_skipped", skip), ("total", gen + upd)):
-            self.flops[key] = self.flops.get(key, 0.0) + x  # a checkpoint from before update_skipped lacks it
+        teach = 0.0 if self.teacher is None else train_tflops(self.teacher_hf, seqlens) / 3
+        gen, upd, skip, teach = all_sum(torch.tensor([fwd, upd, every - upd, teach], device="cuda")).tolist()
+        total = gen + upd + teach
+        for key, x in (("gen", gen), ("update_actor", upd), ("update_skipped", skip), ("teacher", teach), ("total", total)):
+            self.flops[key] = self.flops.get(key, 0.0) + x  # a checkpoint from before update_skipped / teacher lacks it
         maskf = mask.float()
         if script is None:  # hit the response cap
             clipped = ~(tok == EOS).any(1)
@@ -353,9 +385,13 @@ class Trainer:
             **{f"train/{k}": x.item() for k, x in zip(out, stats[3:])},
             **{f"groups/{k}": x.item() for k, x in zip(("all_zero", "all_one", "mixed"), all_mean(groups))},
             "timing_s/gen": t1 - t0, "timing_s/reward": t2 - t1, "timing_s/update_actor": t3 - t2,
-            "tflops/gen": gen, "tflops/update_actor": upd, "tflops/update_skipped": skip, "tflops/total": gen + upd,
+            "tflops/gen": gen, "tflops/update_actor": upd, "tflops/update_skipped": skip, "tflops/teacher": teach,
+            "tflops/total": total,
             **{f"tflops/cumulative_{k}": x for k, x in self.flops.items()},
             "training/global_step": self.step, "perf/max_memory_allocated_gb": torch.cuda.max_memory_allocated() / 2 ** 30})
+        if self.teacher is not None:  # token means of k1 (its mean estimates KL(pi || pi_teacher)) and of the clipped tokens
+            kl = all_mean(torch.stack([k1.sum(), (k1.abs() > K1_CLIP).float().sum()])) / stats[1]
+            metrics.update({"distill/k1": kl[0].item(), "distill/k1_clipfrac": kl[1].item()})
         return metrics
 
     def stop_reason(self):
@@ -394,7 +430,7 @@ class Trainer:
             atomic(self.ckpt, lambda tmp: torch.save({
                 "params": {k: p.detach() for k, p in self.params.items()}, "opt": self.opt.state_dict(),
                 "scaler": self.scaler.state_dict(), "rng": rng, "held": held, "step": self.step, "flops": self.flops, "best": b,
-                "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n}, tmp))
+                "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n, "teacher": self.a.teacher}, tmp))
         return self.stop_reason()
 
     def run(self):
@@ -436,6 +472,7 @@ def parser():
     ap.add_argument("--batch", type=int, required=True, help="prompts per step (sampled; split into --minibatches)")
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--steps", type=int, default=10000)
+    ap.add_argument("--teacher", help="on-policy distillation from this model dir instead of GRPO (module docstring)")
     ap.add_argument("--gpus", type=int, default=1, help="data-parallel ranks (the visible GPUs)")
     ap.add_argument("--minibatches", type=int, default=1, help="optimizer steps per batch (it splits into this many)")
     ap.add_argument("--lr", type=float, help="instead of the config's rl.lr")
