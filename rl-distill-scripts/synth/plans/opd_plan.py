@@ -22,10 +22,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from plans.rl_scale_plan import DATA, GATE_WU, MICRO, MID_MICRO, WU, f_base  # noqa: E402
 
-OPD_STEPS, VAL_EVERY = 250, 10  # optimizer steps per run (one per batch) and steps between validations, as the math OPD runs
+OPD_STEPS, VAL_EVERY = 250, 25  # optimizer steps per run (one per batch, as the math OPD runs); steps between validations
+PER_GPU, NODE_GPUS, KV_GB = 6, 8, 7  # the packed node: runs per GPU (~13 GB each), GPUs, each run's sampler KV budget
+NODE_MICRO = {"20m": 16, "50m": 8}  # rows per micro-batch on the shared GPU (two 50m RL runs per GPU OOMed at 32 rows); the update
+#                                     does not depend on it
 MBS = (32, 128)
 STUDENT_LR = {"20m": 8e-5, "50m": 5.66e-5}  # the students' standard RL rates (5B ladder)
-OPD_LR = {("20m", 32): 8e-5, ("20m", 128): 1.6e-4, ("50m", 32): 5.66e-5, ("50m", 128): 1.13e-4}  # 1x at mb 32, 2x at mb 128 (grid values)
+OPD_LR = {"20m": 1.6e-4, "50m": 1.13e-4}  # 2x the student's RL rate at every mb (user: one rate for mb 32 and 128, as math)
 STUDENT_MICRO = {"20m": MICRO, "50m": MID_MICRO}
 STUDENTS = {"100m": ("20m", "50m"), "50m": ("20m",)}
 GATE_OPD = [GATE_WU[:-1] + [GATE_WU[-1] + " or teacher or opd"], ["tests/run.py", "-q", "-x", "test_chess.py", "-k", "teacher"]]
@@ -52,14 +55,14 @@ def opd_name(tsize, run, rollouts, ssize, mb):
     return f"opd_{tsize}5B_{cell}_r{rollouts:08d}_to_{ssize}5B_mb{mb}"
 
 
-def opd_job(tsize, run, rollouts, ssize, mb):
-    name, teacher, lr = opd_name(tsize, run, rollouts, ssize, mb), teacher_dir(run, rollouts), OPD_LR[(ssize, mb)]
+def opd_job(tsize, run, rollouts, ssize, mb, gate=True, share=1.0, kv=60, micro=None):
+    name, teacher, lr = opd_name(tsize, run, rollouts, ssize, mb), teacher_dir(run, rollouts), OPD_LR[ssize]
     out = f"runs/{DATA}/opd/{name}"
-    return {"run": out, "done": "COMPLETE.json", "inputs": [f_base(ssize), teacher], "share": 1.0, "gpus": 1, "cmds": [*GATE_OPD, [
+    return {"run": out, "done": "COMPLETE.json", "inputs": [f_base(ssize), teacher], "share": share, "gpus": 1, "cmds": [*(GATE_OPD if gate else []), [
         "fastrl.py", "--base", f_base(ssize), "--teacher", teacher, "--data", f"data/{DATA}", "--out", out, "--batch", str(mb),
-        "--minibatches", "1", "--n", "1", "--micro", str(STUDENT_MICRO[ssize]), "--lr", f"{lr:g}", "--seed", "0",
+        "--minibatches", "1", "--n", "1", "--micro", str(micro or STUDENT_MICRO[ssize]), "--lr", f"{lr:g}", "--seed", "0",
         "--steps", str(OPD_STEPS), "--val-rollouts", str(VAL_EVERY * mb), "--val-n", "32", "--save-val-ckpts",
-        "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", "60",
+        "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", str(kv),
         "--wandb-project", "synth-chess-opd", "--wandb-id", name]]}
 
 
@@ -69,7 +72,41 @@ def opd_plans():
     return {f"d{i}": {"data": [DATA], "jobs": [j]} for i, j in enumerate(jobs)}
 
 
-if __name__ == "__main__":
+PARAMS = {"20m": 20.5, "50m": 47.2, "100m": 101.5}
+
+
+def cost(tsize, ssize, mb):
+    """Relative work of a run: validation sampling (forward only) plus training (sampling, update, teacher forward)."""
+    s, t = PARAMS[ssize], PARAMS[tsize]
+    vals = OPD_STEPS // VAL_EVERY + 1
+    return s * vals * 9600 / 3 + OPD_STEPS * mb * (s * 4 / 3 + t / 3)
+
+
+def node_plan():
+    """One NODE_GPUS-GPU pod running every run, PER_GPU at a time on a GPU (share 1 / PER_GPU, a KV_GB sampler budget,
+    NODE_MICRO micro-batches). pack.py places jobs in plan order on the fullest GPU with room, so the NODE_GPUS x PER_GPU
+    heaviest runs are dealt into one group per GPU with about equal work (heaviest first, each to the lightest group with
+    room) and listed group by group; the lightest runs follow and take the first slots that free. Only the first job runs
+    the gate (the RL tests plus the teacher tests)."""
+    runs = sorted(((t, run, r, s, mb) for t, ts in TEACHERS.items() for run, r, _, _ in ts for s in STUDENTS[t] for mb in MBS),
+                  key=lambda x: -cost(x[0], x[3], x[4]))
+    first, rest = runs[:NODE_GPUS * PER_GPU], runs[NODE_GPUS * PER_GPU:]
+    groups, load = [[] for _ in range(NODE_GPUS)], [0.0] * NODE_GPUS
+    for x in first:
+        g = min((i for i in range(NODE_GPUS) if len(groups[i]) < PER_GPU), key=lambda i: load[i])
+        groups[g].append(x)
+        load[g] += cost(x[0], x[3], x[4])
+    order = [x for grp in groups for x in grp] + rest
+    kw = dict(share=1 / PER_GPU, kv=KV_GB)
+    jobs = [opd_job(*x, gate=i == 0, micro=NODE_MICRO[x[3]], **kw) for i, x in enumerate(order)]
+    return {"data": [DATA], "jobs": jobs}, load
+
+
+if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[2] == "node":
+    plan, load = node_plan()
+    json.dump(plan, open(f"{sys.argv[1]}/opd-node.json", "w"), indent=1)
+    print(len(plan["jobs"]), "runs on one node; per-GPU work (relative):", [round(x / max(load), 2) for x in load])
+elif __name__ == "__main__":
     os.makedirs(sys.argv[1], exist_ok=True)
     for pod, plan in opd_plans().items():
         json.dump(plan, open(f"{sys.argv[1]}/opd-{pod}.json", "w"), indent=1)
