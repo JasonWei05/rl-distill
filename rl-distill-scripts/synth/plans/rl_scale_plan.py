@@ -404,11 +404,15 @@ def g_name(prompts, lr):
 def g_job(prompts, lr, budget):
     """A 200m run to `budget` rollouts (phase B continues a phase-A run from its ckpt.pt), validated at the G_AT budgets
     below it and at the budget, 32 samples per puzzle, every validation kept, fastrl --fast on a full GPU."""
-    per_step, name = MINIBATCHES * prompts * N, g_name(prompts, lr)
-    run = f"runs/{DATA}/rls/{name}"
-    return {"run": run, "done": "COMPLETE.json", "inputs": [GIANT_BASE], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
-        "fastrl.py", "--base", GIANT_BASE, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
-        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(GIANT_MICRO), "--lr", f"{lr:g}", "--seed", "0",
+    return lv_job(GIANT_BASE, GIANT_MICRO, g_name(prompts, lr), prompts, lr, budget)
+
+
+def lv_job(base, micro, name, prompts, lr, budget):
+    """g_job's run for any base: `name` from `base` to `budget` rollouts with `micro`-row micro-batches."""
+    per_step, run = MINIBATCHES * prompts * N, f"runs/{DATA}/rls/{name}"
+    return {"run": run, "done": "COMPLETE.json", "inputs": [base], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
+        "fastrl.py", "--base", base, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
+        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(micro), "--lr", f"{lr:g}", "--seed", "0",
         "--steps", str(budget // per_step), "--val-rollouts", str(budget),
         "--val-at", *[str(x) for x in G_AT if x % per_step == 0 and x < budget], "--val-n", "32", "--save-val-ckpts",
         "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", "60",
@@ -430,6 +434,49 @@ def giant_b_plans(lrs):
     """pod -> plan, 200m phase B: every batch size at two adjacent rates (lrs, chosen from phase A by choose_giant_lrs)
     to G_BUDGET; the phase-A runs at those rates continue from 256k (their COMPLETE.json moved aside first)."""
     return pack2([g_job(p, lr, G_BUDGET[p]) for p in sorted(MID) for lr in lrs], "b")
+
+
+# The 5B ladder (user, 2026-11-30: "move to 5B across the board"): the 50m, 100m and 200m pretrained on 5B tokens, the
+# same SFT (export.py at step 1875: chess/bases/cot410noinj_<size>_5B@1875, exported 2026-11-30; the 20m's re-export
+# matched its base byte for byte), each with the 200m's two-phase protocol: phase A 32 ... 512 rollouts per update x the
+# five rates to 256k, phase B every batch size at the two adjacent rates phase A picks (choose_giant_lrs) to G_BUDGET,
+# the phase-A runs at those rates continuing. The 200m's flags (lv_job): fastrl --fast, 32 validation samples, every
+# validation kept, the 10-update warmup. One-GPU pods (the 2-GPU ones queued for hours on 2026-11-28).
+FIVE_B_MICRO = {"50m": MID_MICRO, "100m": BIG_MICRO, "200m": GIANT_MICRO}  # micro-batch rows per size, as its 1B runs
+
+
+def f_base(size):
+    return f"chess/bases/cot410noinj_{size}_5B@1875"
+
+
+def f_name(size, prompts, lr):
+    return f"{size}_5B_noinj_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}_lv"
+
+
+def f_job(size, prompts, lr, budget):
+    return lv_job(f_base(size), FIVE_B_MICRO[size], f_name(size, prompts, lr), prompts, lr, budget)
+
+
+def pack_seq(jobs, prefix, per_pod):
+    """One-GPU pods running per_pod jobs one after another (pack.py queues a job until the GPU frees), the longest (most
+    steps) paired with the shortest so the pods finish together."""
+    jobs = sorted(jobs, key=lambda j: -int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]))
+    pods = [[] for _ in range(-(-len(jobs) // per_pod))]
+    for i, j in enumerate(jobs):
+        k, r = divmod(i, len(pods))
+        pods[r if k % 2 == 0 else len(pods) - 1 - r].append(j)
+    return {f"{prefix}{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+
+
+def five_a_plans(size):
+    """pod -> plan, a 5B-ladder size's phase A: 32 ... 512 rollouts per update x all five rates to 256k, two per pod."""
+    return pack_seq([f_job(size, p, lr, G_A_BUDGET) for p in G_A_PROMPTS for lr in LRS], "a", 2)
+
+
+def five_b_plans(size, lrs):
+    """pod -> plan, a 5B-ladder size's phase B: every batch size at the two rates phase A picked to G_BUDGET, a run per
+    pod; the phase-A runs at those rates continue from 256k (their COMPLETE.json moved aside first)."""
+    return {f"b{i}": {"data": [DATA], "jobs": [j]} for i, j in enumerate([f_job(size, p, lr, G_BUDGET[p]) for p in sorted(MID) for lr in lrs])}
 
 
 EXT_BUDGET, EXT_VAL = 2 ** 23, 2 ** 18  # the 20m / 20m-5B continuations: to 8M rollouts, a validation every 262,144
@@ -460,16 +507,17 @@ def ext_plans():
     return {f"{'w' if '_1B_' in j['run'] else 'f'}{i % 8}": {"data": [DATA], "jobs": [j]} for i, j in enumerate(jobs)}
 
 
-def choose_giant_lrs(root):
+def choose_giant_lrs(root, name=g_name):
     """Phase B's rates from phase A's best.json files under root (runs/<DATA>/rls synced): per rate, the best batch's
     score (validation pass@1 smoothed over three neighbouring validations) at each budget from 64k to 256k, averaged over
-    those budgets; the two adjacent rates (a factor sqrt 2 apart) with the highest sum. Returns (lrs, per-rate means)."""
+    those budgets; the two adjacent rates (a factor sqrt 2 apart) with the highest sum. Returns (lrs, per-rate means).
+    name(prompts, lr): the run names (the 200m's; a 5B ladder size's: lambda p, lr: f_name(size, p, lr))."""
     import os
     means = {}
     for lr in LRS:
         env = {}
         for p in G_A_PROMPTS:
-            f = os.path.join(root, g_name(p, lr), "best.json")
+            f = os.path.join(root, name(p, lr), "best.json")
             if not os.path.exists(f):
                 continue
             h = json.load(open(f))["history"]
