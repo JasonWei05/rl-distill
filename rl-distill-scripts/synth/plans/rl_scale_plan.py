@@ -407,14 +407,15 @@ def g_job(prompts, lr, budget):
     return lv_job(GIANT_BASE, GIANT_MICRO, g_name(prompts, lr), prompts, lr, budget)
 
 
-def lv_job(base, micro, name, prompts, lr, budget):
-    """g_job's run for any base: `name` from `base` to `budget` rollouts with `micro`-row micro-batches."""
+def lv_job(base, micro, name, prompts, lr, budget, at=G_AT):
+    """g_job's run for any base: `name` from `base` to `budget` rollouts with `micro`-row micro-batches, validated at the
+    `at` budgets below it (those on a step boundary) and at the budget."""
     per_step, run = MINIBATCHES * prompts * N, f"runs/{DATA}/rls/{name}"
     return {"run": run, "done": "COMPLETE.json", "inputs": [base], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
         "fastrl.py", "--base", base, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
         "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(micro), "--lr", f"{lr:g}", "--seed", "0",
         "--steps", str(budget // per_step), "--val-rollouts", str(budget),
-        "--val-at", *[str(x) for x in G_AT if x % per_step == 0 and x < budget], "--val-n", "32", "--save-val-ckpts",
+        "--val-at", *[str(x) for x in at if x % per_step == 0 and x < budget], "--val-n", "32", "--save-val-ckpts",
         "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", "60",
         "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
 
@@ -443,6 +444,9 @@ def giant_b_plans(lrs):
 # the phase-A runs at those rates continuing. The 200m's flags (lv_job): fastrl --fast, 32 validation samples, every
 # validation kept, the 10-update warmup. One-GPU pods (the 2-GPU ones queued for hours on 2026-11-28).
 FIVE_B_MICRO = {"50m": MID_MICRO, "100m": BIG_MICRO, "200m": GIANT_MICRO}  # micro-batch rows per size, as its 1B runs
+# validations: four per doubling of rollouts (user, 2026-11-30: twice the 200m's G_AT), at 1, 1.25, 1.5 and 1.75 x each
+# power of two from 4,096 (round numbers, so on a step boundary for most batches)
+F_AT = tuple(2 ** k * q // 4 for k in range(12, 24) for q in (4, 5, 6, 7))
 
 
 def f_base(size):
@@ -454,7 +458,7 @@ def f_name(size, prompts, lr):
 
 
 def f_job(size, prompts, lr, budget):
-    return lv_job(f_base(size), FIVE_B_MICRO[size], f_name(size, prompts, lr), prompts, lr, budget)
+    return lv_job(f_base(size), FIVE_B_MICRO[size], f_name(size, prompts, lr), prompts, lr, budget, F_AT)
 
 
 def pack_seq(jobs, prefix, per_pod):
