@@ -7,9 +7,9 @@ Teachers (TEACHERS): in every 2x bin of training TFLOPs, the best checkpoint (va
 validations) of the size's 5B runs, 9 for the 100m (the crashed 4096 @ 8e-5 run left out) and 8 for the 50m; each is a
 validation's weights, runs/<DATA>/rls/<run>/ckpts/r<rollouts>. Pairs: 100m -> 20m, 100m -> 50m, 50m -> 20m.
 Recipe as the math OPD runs (scale_train/launch_qwen3_onpolicy_distill.sh): one sample per prompt, one optimizer step per
-batch (mb prompts = rollouts per update), no reward; the 10-update warmup then a constant rate; validation on the RL
-runs' 300 puzzles x 32 samples four times per doubling (F_AT), every validation's weights kept; fastrl --fast on a full
-GPU. mb 32 and mb 128 for every pair (user), at rates on one RL band diagonal (lr ~ sqrt mb): mb 128 at 2x the student's
+batch (mb prompts = rollouts per update), no reward, 250 steps (user: as the math runs); the 10-update warmup then a
+constant rate; validation on the RL runs' 300 puzzles x 32 samples every 10 steps (and at step 0), every validation's weights
+kept; fastrl --fast on a full GPU. mb 32 and mb 128 for every pair (user), at rates on one RL band diagonal (lr ~ sqrt mb): mb 128 at 2x the student's
 standard RL rate (the math rule: OPD 2e-6 vs RL 1e-6), mb 32 at 1x (20m 8e-5, 50m 5.66e-5: the lower rate of each
 5B pair, never crashed). Gate: the RL gate plus the teacher tests of test_fastrl.py and test_chess.py.
 
@@ -20,9 +20,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from plans.rl_scale_plan import DATA, F_AT, GATE_WU, MICRO, MID_MICRO, WU, f_base  # noqa: E402
+from plans.rl_scale_plan import DATA, GATE_WU, MICRO, MID_MICRO, WU, f_base  # noqa: E402
 
-OPD_BUDGET = 2 ** 19  # rollouts per distillation run
+OPD_STEPS, VAL_EVERY = 250, 10  # optimizer steps per run (one per batch) and steps between validations, as the math OPD runs
 MBS = (32, 128)
 STUDENT_LR = {"20m": 8e-5, "50m": 5.66e-5}  # the students' standard RL rates (5B ladder)
 OPD_LR = {("20m", 32): 8e-5, ("20m", 128): 1.6e-4, ("50m", 32): 5.66e-5, ("50m", 128): 1.13e-4}  # 1x at mb 32, 2x at mb 128 (grid values)
@@ -58,8 +58,7 @@ def opd_job(tsize, run, rollouts, ssize, mb):
     return {"run": out, "done": "COMPLETE.json", "inputs": [f_base(ssize), teacher], "share": 1.0, "gpus": 1, "cmds": [*GATE_OPD, [
         "fastrl.py", "--base", f_base(ssize), "--teacher", teacher, "--data", f"data/{DATA}", "--out", out, "--batch", str(mb),
         "--minibatches", "1", "--n", "1", "--micro", str(STUDENT_MICRO[ssize]), "--lr", f"{lr:g}", "--seed", "0",
-        "--steps", str(OPD_BUDGET // mb), "--val-rollouts", str(OPD_BUDGET),
-        "--val-at", *[str(x) for x in F_AT if x % mb == 0 and x < OPD_BUDGET], "--val-n", "32", "--save-val-ckpts",
+        "--steps", str(OPD_STEPS), "--val-rollouts", str(VAL_EVERY * mb), "--val-n", "32", "--save-val-ckpts",
         "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", "60",
         "--wandb-project", "synth-chess-opd", "--wandb-id", name]]}
 
