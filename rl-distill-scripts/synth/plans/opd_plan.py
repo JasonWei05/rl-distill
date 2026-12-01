@@ -20,16 +20,16 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from plans.rl_scale_plan import DATA, GATE_WU, MICRO, MID_MICRO, WU, f_base  # noqa: E402
+from plans.rl_scale_plan import BIG_MICRO, DATA, GATE_WU, MICRO, MID_MICRO, WU, f_base  # noqa: E402
 
 OPD_STEPS, VAL_EVERY = 250, 25  # optimizer steps per run (one per batch, as the math OPD runs); steps between validations
 PER_GPU, NODE_GPUS, KV_GB = 6, 8, 7  # the packed node: runs per GPU (~13 GB each), GPUs, each run's sampler KV budget
-NODE_MICRO = {"20m": 16, "50m": 8}  # rows per micro-batch on the shared GPU (two 50m RL runs per GPU OOMed at 32 rows); the update
+NODE_MICRO = {"20m": 16, "50m": 8, "100m": 8}  # rows per micro-batch on the shared GPU (two 50m RL runs per GPU OOMed at 32 rows); the update
 #                                     does not depend on it
 MBS = (32, 128)
 STUDENT_LR = {"20m": 8e-5, "50m": 5.66e-5}  # the students' standard RL rates (5B ladder)
-OPD_LR = {"20m": 1.6e-4, "50m": 1.13e-4}  # 2x the student's RL rate at every mb (user: one rate for mb 32 and 128, as math)
-STUDENT_MICRO = {"20m": MICRO, "50m": MID_MICRO}
+OPD_LR = {"20m": 1.6e-4, "50m": 1.13e-4, "100m": 1.13e-4}  # 2x the student's RL rate at every mb (user: one rate for mb 32 and 128, as math)
+STUDENT_MICRO = {"20m": MICRO, "50m": MID_MICRO, "100m": BIG_MICRO}
 STUDENTS = {"100m": ("20m", "50m"), "50m": ("20m",)}
 GATE_OPD = [GATE_WU[:-1] + [GATE_WU[-1] + " or teacher or opd"], ["tests/run.py", "-q", "-x", "test_chess.py", "-k", "teacher"]]
 # teacher size: (teacher run, validation rollouts, teacher TFLOPs there, smoothed pass@1), one per 2x TFLOPs bin
@@ -72,7 +72,7 @@ def opd_plans():
     return {f"d{i}": {"data": [DATA], "jobs": [j]} for i, j in enumerate(jobs)}
 
 
-PARAMS = {"20m": 20.5, "50m": 47.2, "100m": 101.5}
+PARAMS = {"20m": 20.5, "50m": 47.2, "100m": 101.5, "200m": 203.0}
 
 
 def cost(tsize, ssize, mb):
@@ -158,3 +158,22 @@ def node1_plan(gpus=4):
     per = len(shorts) // gpus
     jobs = [j for g in range(gpus) for j in [exts[g]] + shorts[g::gpus][:per]] + shorts[gpus * per:]
     return {"data": [DATA], "jobs": jobs}
+
+
+# --- node 2 (user, 2026-12-01): the 200m teacher into every smaller student, once the 200m 5B RL runs are done ---
+# Teachers from figs/opd/pick_teachers.py (its base, its first saved checkpoint and the best checkpoint in every 2x bin of
+# RL TFLOPs) into the 20m, 50m and 100m 5B bases at mb 32 and 128, the node-0 recipe (100m student: 2x its RL rate 5.66e-5).
+# One 8-GPU dedicated pod, 6 runs per GPU balanced by estimated work; no test gate (the code ran 60+ distillation runs).
+def node2_plan(teachers_json, tsize="200m", students=("20m", "50m", "100m"), gpus=8, per_gpu=6, kv=7):
+    teachers = json.load(open(teachers_json))
+    runs = [(run, r, s, mb) for run, r, _, _ in teachers for s in students for mb in MBS]
+    runs.sort(key=lambda x: -cost(tsize, x[2], x[3]))
+    first, rest = runs[:gpus * per_gpu], runs[gpus * per_gpu:]
+    groups, load = [[] for _ in range(gpus)], [0.0] * gpus
+    for x in first:
+        g = min((i for i in range(gpus) if len(groups[i]) < per_gpu), key=lambda i: load[i])
+        groups[g].append(x)
+        load[g] += cost(tsize, x[2], x[3])
+    order = [x for grp in groups for x in grp] + rest
+    jobs = [early_job(tsize, run, r, s, mb, 1 / per_gpu, kv, NODE_MICRO[s]) for run, r, s, mb in order]
+    return {"data": [DATA], "jobs": jobs}, load
