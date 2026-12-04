@@ -362,14 +362,14 @@ def dp_update(a):
     import torch.distributed as dist
     from tasks import EOS
     tr = object.__new__(fastrl.Trainer)
-    tr.a, tr.rank, tr.world = a, dist.get_rank(), dist.get_world_size()
+    tr.a, tr.rank, tr.world = argparse.Namespace(distill_loss="k1", off_policy_steps=0, **vars(a)), dist.get_rank(), dist.get_world_size()
+    tr.step = 1
     tr.hf, tr.synth, w = load_model(a.base)
     tr.data = Dataset(a.data)
     tr.r, tr.micro = tr.data.cfg["rl"], a.micro
     tr.n = tr.r["n"]
     tr.model = fastrl.Qwen2(tr.hf)
     tr.model.fast = getattr(a, "ops", False)
-    tr.exact = False
     tr.params = {k: v.requires_grad_() for k, v in w.items()}
     tr.opt = torch.optim.AdamW(tr.params.values(), lr=1e-3, betas=(0.9, 0.999), weight_decay=0.01)
     tr.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
