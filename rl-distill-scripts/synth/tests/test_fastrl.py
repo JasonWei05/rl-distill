@@ -27,7 +27,7 @@ def base(sudoku_data, tmp_path_factory):
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
                               lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, sort_rows=False, decode_rows=False, decode_admit=None, decode_kernel=False, fast_ops=False, fast=False, collapse=None, decode_mem_gb=None, refill_rows=None,
-                              teacher=None, distill_loss="k1", wandb_project="x", wandb_id="t")
+                              teacher=None, distill_loss="k1", off_policy_steps=0, wandb_project="x", wandb_id="t")
 
 
 @pytest.fixture(scope="module")
@@ -84,13 +84,16 @@ def test_train_logprobs_full_holds_the_sampled_ones(base, sudoku_data, tmp_path)
     assert torch.equal(full.gather(-1, tok[..., None]).squeeze(-1), tr.model.train_logprobs(w, prompts, tok, tr.n))
 
 
-def test_rkl_loss_is_the_exact_reverse_kl():
-    """rkl_loss: sum_v pi (log pi - log pi_teacher) per token, masked and divided by `tokens`; its gradient is the KL's."""
+@pytest.mark.parametrize("forward", [False, True])
+def test_kl_loss_is_the_exact_kl(forward):
+    """kl_loss: sum_v pi (log pi - log pi_teacher) per token (forward: teacher and student swapped), masked and divided by
+    `tokens`; its gradient is the KL's."""
     torch.manual_seed(0)
     s, t = torch.randn(3, 5, 7, requires_grad=True), torch.randn(3, 5, 7)
     mask = (torch.rand(3, 5) > 0.3).float()
-    loss, st = fastrl.rkl_loss(s.log_softmax(-1), t.log_softmax(-1), mask, 4.0)
-    ref = torch.distributions.kl_divergence(torch.distributions.Categorical(logits=s), torch.distributions.Categorical(logits=t))
+    loss, st = fastrl.kl_loss(s.log_softmax(-1), t.log_softmax(-1), mask, 4.0, forward)
+    student, teach = torch.distributions.Categorical(logits=s), torch.distributions.Categorical(logits=t)
+    ref = torch.distributions.kl_divergence(*((teach, student) if forward else (student, teach)))
     ref = (ref * mask).sum() / 4.0
     assert torch.allclose(loss, ref) and st[0] == loss.detach() and (st[1:] == 0).all()
     g, = torch.autograd.grad(loss, s)
@@ -112,6 +115,29 @@ def test_opd_rkl_moves_the_student_to_the_teacher(base, teacher, sudoku_data, tm
     with pytest.raises(AssertionError, match="--distill-loss"):
         fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 21)), "teacher": teacher, "lr": 1e-3,
                                              "patience": 1000}))
+
+
+def test_off_policy_steps_sample_from_the_teacher(base, teacher, sudoku_data, tmp_path):
+    """--off-policy-steps 10 --distill-loss fkl: steps 1-10 sample from the teacher's decoder, 11-12 from the student's;
+    the forward KL on the teacher's samples falls; --warmup-updates 2 ramps the lr at step 1 and again at step 11; a
+    resume needs the same switch."""
+    tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 12)), "teacher": teacher, "lr": 1e-3,
+                                              "patience": 1000, "distill_loss": "fkl", "off_policy_steps": 10, "warmup_updates": 2}))
+    tr.validate = lambda: {"val/score": 0.5}
+    sampled, kl, lrs = [], [], []
+    for name, d in (("teacher", tr.teacher_decoder), ("student", tr.decoder)):
+        gen = d.generate
+        d.generate = lambda *x, gen=gen, name=name, **k: (sampled.append(name), gen(*x, **k))[1]
+    step, opt_step = tr.train_step, tr.scaler.step
+    tr.train_step = lambda: (m := step(), kl.append(m["distill/fkl"]))[0]
+    tr.scaler.step = lambda opt: (lrs.append(opt.param_groups[0]["lr"]), opt_step(opt))[1]
+    tr.run()
+    assert sampled == ["teacher"] * 10 + ["student"] * 2
+    assert [round(x / 1e-3, 6) for x in lrs] == [0.5] + [1.0] * 9 + [0.5, 1.0]
+    assert kl[9] < 0.8 * kl[0], kl
+    with pytest.raises(AssertionError, match="--off-policy-steps"):
+        fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 13)), "teacher": teacher, "lr": 1e-3,
+                                             "patience": 1000, "distill_loss": "fkl", "warmup_updates": 2}))
 
 
 def test_train_and_resume(base, sudoku_data, tmp_path):
@@ -343,7 +369,7 @@ def dp_update(a):
     tr.n = tr.r["n"]
     tr.model = fastrl.Qwen2(tr.hf)
     tr.model.fast = getattr(a, "ops", False)
-    tr.rkl = False
+    tr.exact = False
     tr.params = {k: v.requires_grad_() for k, v in w.items()}
     tr.opt = torch.optim.AdamW(tr.params.values(), lr=1e-3, betas=(0.9, 0.999), weight_decay=0.01)
     tr.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
