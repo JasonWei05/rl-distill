@@ -47,9 +47,10 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   distribution read in the update's micro-batches; the states are the sampled ones, not differentiated), token-meaned
   over the mini-batch like the RL loss; no clip, no TIS. Logged as distill/rkl (the same token mean, before the update).
   --distill-loss fkl: the same with the exact forward KL, sum_v pi_teacher(v) (log pi_teacher(v) - log pi(v)); distill/fkl.
-  --off-policy-steps N (rkl / fkl): steps 1..N sample their rollouts from the teacher (its own model.Decoder) instead of
-  the student, and the KL is taken on the teacher's sequences; later steps are on-policy. With --warmup-updates W the lr
-  ramps again over the first W updates after the switch (the optimizer state carries over).
+  --off-policy-steps N: off-policy distillation first: steps 1..N sample their rollouts from the teacher (its own
+  model.Decoder) and minimise the exact forward KL on the teacher's sequences (distill/fkl); later steps sample from the
+  student and use --distill-loss. With --warmup-updates W the lr ramps again over the first W updates after the switch
+  (the optimizer state carries over).
 - --gpus K > 1: data parallel. Each rank samples, judges and updates on its 1/K of every mini-batch's prompts (and of
   the validation prompts) with its own sampling seed; gradients are averaged before each optimizer step, so the updates
   equal the one-GPU updates on the same samples. Rank 0 writes files.
@@ -168,9 +169,8 @@ class Trainer:
         self.n, self.micro = a.n or self.r["n"], a.micro or self.r["micro"][str(a.batch // a.minibatches)]
         self.model = Qwen2(self.hf)
         self.model.fast = a.fast_ops or a.fast
-        self.teacher, self.exact = None, a.distill_loss != "k1"
-        assert a.teacher or not self.exact, "--distill-loss rkl / fkl needs --teacher"
-        assert self.exact or not a.off_policy_steps, "--off-policy-steps needs --distill-loss rkl or fkl"
+        self.teacher = None
+        assert a.teacher or (a.distill_loss == "k1" and not a.off_policy_steps), "--distill-loss rkl / fkl and --off-policy-steps need --teacher"
         if a.teacher:
             self.teacher_hf, t_synth, t_weights = load_model(a.teacher)
             assert self.teacher_hf["vocab_size"] == self.hf["vocab_size"], "the teacher has another vocabulary"
@@ -235,6 +235,13 @@ class Trainer:
     def new_best(self):
         return {"metric": ES_METRIC, "best_value": None, "best_step": None, "since_best": 0, "history": [],
                 "val_n": self.r["val_n"]}
+
+    def off_policy(self):
+        return self.step <= self.a.off_policy_steps
+
+    def loss(self):
+        """This step's distillation loss: the forward KL off-policy, --distill-loss after."""
+        return "fkl" if self.off_policy() else self.a.distill_loss
 
     def weights16(self):
         """The fp16 compute copy of the fp32 master weights; differentiable, so gradients reach the masters in fp32."""
@@ -331,12 +338,12 @@ class Trainer:
             if not micro[j]:  # no trained row here: the loss scale is set on first use, which unscale_ needs
                 self.scaler.scale(torch.zeros((), device=tok.device))
             for s in micro[j]:
-                logp = logprobs(self.weights16(), s, full=self.exact)
+                logp = logprobs(self.weights16(), s, full=self.loss() != "k1")
                 r = logp.shape[1]
-                if self.exact:
+                if self.loss() != "k1":
                     with torch.no_grad():
                         teacher_logp = logprobs(self.teacher_w, s, self.teacher, True)
-                    loss, st_s = kl_loss(logp, teacher_logp, mask[s, :r].float(), tokens[j], self.a.distill_loss == "fkl")
+                    loss, st_s = kl_loss(logp, teacher_logp, mask[s, :r].float(), tokens[j], self.loss() == "fkl")
                 else:
                     loss, st_s = ppo_tis_loss(logp, old[s.start] if j else logp.detach(), rollout_logp[s, :r], adv[s, :r],
                                               mask[s, :r].float(), tokens[j], self.r["tis_cap"])
@@ -365,7 +372,7 @@ class Trainer:
         prompts = torch.from_numpy(self.train[mine]).cuda().long()
         parsed = self.task.parse(prompts)
         script = parsed.get("script")
-        sampler, w = (self.teacher_decoder, self.teacher_w) if self.step <= self.a.off_policy_steps else (self.decoder, half(self.params))
+        sampler, w = (self.teacher_decoder, self.teacher_w) if self.off_policy() else (self.decoder, half(self.params))
         tok, logp, ent = sampler.generate(w, prompts, n, **({"script": script} if script else {}))
         # the trained tokens: through EOS, or (scripted) the sampled ones (environment tokens are + ENV, done rows pad)
         mask = response_mask(tok) if script is None else (tok != self.hf["pad_token_id"]) & (tok < ENV)
@@ -376,7 +383,7 @@ class Trainer:
         plen = None if script is None else script["plen"]
         if self.teacher is None:
             adv = grpo_advantage(out["score"], n)[:, None] * mask
-        elif self.exact:  # the loss is the update's exact KL; a nonzero "advantage" only marks every row trained
+        elif self.loss() != "k1":  # the loss is the update's exact KL; a nonzero "advantage" only marks every row trained
             adv = mask.float()
         else:
             k1 = (logp - self.teacher_logprobs(prompts, tok, mask, plen)) * mask
@@ -422,9 +429,9 @@ class Trainer:
             "tflops/total": total,
             **{f"tflops/cumulative_{k}": x for k, x in self.flops.items()},
             "training/global_step": self.step, "perf/max_memory_allocated_gb": torch.cuda.max_memory_allocated() / 2 ** 30})
-        if self.exact:
-            metrics[f"distill/{self.a.distill_loss}"] = metrics["actor/pg_loss"]
-            metrics["distill/off_policy"] = float(self.step <= self.a.off_policy_steps)
+        if self.loss() != "k1":
+            metrics[f"distill/{self.loss()}"] = metrics["actor/pg_loss"]
+            metrics["distill/off_policy"] = float(self.off_policy())
         elif self.teacher is not None:  # token means of k1 (its mean estimates KL(pi || pi_teacher)) and of the clipped tokens
             kl = all_mean(torch.stack([k1.sum(), (k1.abs() > K1_CLIP).float().sum()])) / stats[1]
             metrics.update({"distill/k1": kl[0].item(), "distill/k1_clipfrac": kl[1].item()})

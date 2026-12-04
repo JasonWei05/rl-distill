@@ -118,26 +118,26 @@ def test_opd_rkl_moves_the_student_to_the_teacher(base, teacher, sudoku_data, tm
 
 
 def test_off_policy_steps_sample_from_the_teacher(base, teacher, sudoku_data, tmp_path):
-    """--off-policy-steps 10 --distill-loss fkl: steps 1-10 sample from the teacher's decoder, 11-12 from the student's;
-    the forward KL on the teacher's samples falls; --warmup-updates 2 ramps the lr at step 1 and again at step 11; a
-    resume needs the same switch."""
+    """--off-policy-steps 10 --distill-loss rkl: steps 1-10 sample from the teacher's decoder and minimise the forward KL
+    on them (it falls), 11-12 sample from the student's and minimise the reverse KL; --warmup-updates 2 ramps the lr at
+    step 1 and again at step 11; a resume needs the same switch."""
     tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 12)), "teacher": teacher, "lr": 1e-3,
-                                              "patience": 1000, "distill_loss": "fkl", "off_policy_steps": 10, "warmup_updates": 2}))
+                                              "patience": 1000, "distill_loss": "rkl", "off_policy_steps": 10, "warmup_updates": 2}))
     tr.validate = lambda: {"val/score": 0.5}
-    sampled, kl, lrs = [], [], []
+    sampled, kl, lrs, losses = [], [], [], []
     for name, d in (("teacher", tr.teacher_decoder), ("student", tr.decoder)):
         gen = d.generate
         d.generate = lambda *x, gen=gen, name=name, **k: (sampled.append(name), gen(*x, **k))[1]
     step, opt_step = tr.train_step, tr.scaler.step
-    tr.train_step = lambda: (m := step(), kl.append(m["distill/fkl"]))[0]
+    tr.train_step = lambda: (m := step(), kl.append(m.get("distill/fkl", m.get("distill/rkl"))), losses.append("distill/fkl" in m))[0]
     tr.scaler.step = lambda opt: (lrs.append(opt.param_groups[0]["lr"]), opt_step(opt))[1]
     tr.run()
-    assert sampled == ["teacher"] * 10 + ["student"] * 2
+    assert sampled == ["teacher"] * 10 + ["student"] * 2 and losses == [True] * 10 + [False] * 2
     assert [round(x / 1e-3, 6) for x in lrs] == [0.5] + [1.0] * 9 + [0.5, 1.0]
     assert kl[9] < 0.8 * kl[0], kl
     with pytest.raises(AssertionError, match="--off-policy-steps"):
         fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 13)), "teacher": teacher, "lr": 1e-3,
-                                             "patience": 1000, "distill_loss": "fkl", "warmup_updates": 2}))
+                                             "patience": 1000, "distill_loss": "rkl", "warmup_updates": 2}))
 
 
 def test_train_and_resume(base, sudoku_data, tmp_path):
