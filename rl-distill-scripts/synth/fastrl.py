@@ -42,6 +42,10 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   clip(log pi_teacher - log pi_rollout, -5, 5), the negative k1 estimate of KL(pi || pi_teacher): no reward, no group
   normalisation, every row trained. The loss, TIS, mini-batches and warmup are the RL ones above; the judge scores are
   logged only. The teacher's forward counts in the training TFLOPs (tflops/teacher) and its time in timing_s/reward.
+  --distill-loss rkl: instead of the policy gradient, each sampled token's loss is the exact reverse KL of the next-token
+  distributions there, sum_v pi(v) (log pi(v) - log pi_teacher(v)) over the whole vocabulary (the teacher's full
+  distribution read in the update's micro-batches; the states are the sampled ones, not differentiated), token-meaned
+  over the mini-batch like the RL loss; no clip, no TIS. Logged as distill/rkl (the same token mean, before the update).
 - --gpus K > 1: data parallel. Each rank samples, judges and updates on its 1/K of every mini-batch's prompts (and of
   the validation prompts) with its own sampling seed; gradients are averaged before each optimizer step, so the updates
   equal the one-GPU updates on the same samples. Rank 0 writes files.
@@ -102,6 +106,15 @@ def ppo_tis_loss(logp, old_logp, rollout_logp, adv, mask, tokens, cap):
                               total((is_log_ratio.exp() > cap).float()), total(is_log_ratio)])
 
 
+def rkl_loss(logp, teacher_logp, mask, tokens):
+    """--distill-loss rkl: the exact per-token reverse KL, sum_v pi(v) (log pi(v) - log pi_teacher(v)), of the full
+    next-token log-probs (rows, r, vocab), summed over the mask and divided by `tokens` (as ppo_tis_loss), and the STATS
+    on that scale (the KL in actor/pg_loss's place, the clip and TIS stats zero)."""
+    kl = (logp.exp() * (logp - teacher_logp)).sum(-1)
+    loss = (kl * mask).sum() / tokens
+    return loss, torch.cat([loss.detach()[None], loss.new_zeros(len(STATS) - 1)])
+
+
 class PromptOrder:
     """verl's train prompts per step: an epoch of RandomSampler(generator seeded with seed) is one torch.randperm, plus a
     second one it draws for the remainder slice [:0] when the epoch runs out; batches drop the remainder."""
@@ -149,7 +162,8 @@ class Trainer:
         self.n, self.micro = a.n or self.r["n"], a.micro or self.r["micro"][str(a.batch // a.minibatches)]
         self.model = Qwen2(self.hf)
         self.model.fast = a.fast_ops or a.fast
-        self.teacher = None
+        self.teacher, self.rkl = None, a.distill_loss == "rkl"
+        assert a.teacher or not self.rkl, "--distill-loss rkl needs --teacher"
         if a.teacher:
             self.teacher_hf, t_synth, t_weights = load_model(a.teacher)
             assert self.teacher_hf["vocab_size"] == self.hf["vocab_size"], "the teacher has another vocabulary"
@@ -190,8 +204,9 @@ class Trainer:
             self.scaler.load_state_dict(s["scaler"])
             assert len(s["rng"]) == self.world, "resume with the same number of GPUs"
             # checkpoints from before --minibatches / --lr / --n ran one mini-batch at rl.lr with rl.n samples
-            assert (s.get("minibatches", 1), s.get("lr", self.r["lr"]), s.get("n", self.r["n"]), s.get("teacher")) == \
-                (a.minibatches, self.lr, self.n, a.teacher), "resume with the same --minibatches / --lr / --n / --teacher"
+            assert (s.get("minibatches", 1), s.get("lr", self.r["lr"]), s.get("n", self.r["n"]), s.get("teacher"),
+                    s.get("distill_loss", "k1")) == (a.minibatches, self.lr, self.n, a.teacher, a.distill_loss), \
+                "resume with the same --minibatches / --lr / --n / --teacher / --distill-loss"
             torch.cuda.set_rng_state(s["rng"][self.rank])
             self.step, self.flops, self.best = s["step"], s["flops"], s["best"]
             self.decoder.held = s.get("held", [None] * self.world)[self.rank]  # the sampler's chunks as in the saved run
@@ -287,16 +302,16 @@ class Trainer:
             tok, rollout_logp, adv, mask, lens, of = tok[order], rollout_logp[order], adv[order], mask[order], lens[order], order // n
             micro, lens = self.micro_rows(bounds, ctx[order].tolist(), Lp, mask.shape[1]), lens.tolist()
 
-            def logprobs(w, s):
+            def logprobs(w, s, model=self.model, full=False):
                 g, each = of[s].unique(return_inverse=True)
-                return self.model.train_logprobs(w, prompts[g], tok[s, :max(lens[s])] % ENV, each, *(
-                    () if plen is None else (plen[g], torch.tensor(lens[s], device=tok.device))))
+                return model.train_logprobs(w, prompts[g], tok[s, :max(lens[s])] % ENV, each, *(
+                    () if plen is None else (plen[g], torch.tensor(lens[s], device=tok.device))), full=full)
         else:
             lens = lens.tolist()
             micro = self.micro_batches(bounds, lens, Lp, mask.shape[1])
             g = lambda s: slice(s.start // n, s.stop // n)
-            logprobs = lambda w, s: self.model.train_logprobs(  # >= 1 response query for train_logprobs
-                w, prompts[g(s)], tok[s, :max(lens[s])] % ENV, n, None if plen is None else plen[g(s)])
+            logprobs = lambda w, s, model=self.model, full=False: model.train_logprobs(  # >= 1 response query
+                w, prompts[g(s)], tok[s, :max(lens[s])] % ENV, n, None if plen is None else plen[g(s)], full=full)
         with torch.no_grad():  # pi_old of the later mini-batches (the first reads its own log-probs, before any update)
             w = self.weights16()
             old = {s.start: logprobs(w, s) for mb in micro[1:] for s in mb}
@@ -306,10 +321,15 @@ class Trainer:
             if not micro[j]:  # no trained row here: the loss scale is set on first use, which unscale_ needs
                 self.scaler.scale(torch.zeros((), device=tok.device))
             for s in micro[j]:
-                logp = logprobs(self.weights16(), s)
+                logp = logprobs(self.weights16(), s, full=self.rkl)
                 r = logp.shape[1]
-                loss, st_s = ppo_tis_loss(logp, old[s.start] if j else logp.detach(), rollout_logp[s, :r], adv[s, :r],
-                                          mask[s, :r].float(), tokens[j], self.r["tis_cap"])
+                if self.rkl:
+                    with torch.no_grad():
+                        teacher_logp = logprobs(self.teacher_w, s, self.teacher, True)
+                    loss, st_s = rkl_loss(logp, teacher_logp, mask[s, :r].float(), tokens[j])
+                else:
+                    loss, st_s = ppo_tis_loss(logp, old[s.start] if j else logp.detach(), rollout_logp[s, :r], adv[s, :r],
+                                              mask[s, :r].float(), tokens[j], self.r["tis_cap"])
                 self.scaler.scale(loss).backward()
                 st = st + st_s
             for p in self.params.values():
@@ -345,6 +365,8 @@ class Trainer:
         plen = None if script is None else script["plen"]
         if self.teacher is None:
             adv = grpo_advantage(out["score"], n)[:, None] * mask
+        elif self.rkl:  # the loss is the update's exact KL; a nonzero "advantage" only marks every row trained
+            adv = mask.float()
         else:
             k1 = (logp - self.teacher_logprobs(prompts, tok, mask, plen)) * mask
             adv = -k1.clamp(-K1_CLIP, K1_CLIP)
@@ -389,7 +411,9 @@ class Trainer:
             "tflops/total": total,
             **{f"tflops/cumulative_{k}": x for k, x in self.flops.items()},
             "training/global_step": self.step, "perf/max_memory_allocated_gb": torch.cuda.max_memory_allocated() / 2 ** 30})
-        if self.teacher is not None:  # token means of k1 (its mean estimates KL(pi || pi_teacher)) and of the clipped tokens
+        if self.rkl:
+            metrics["distill/rkl"] = metrics["actor/pg_loss"]
+        elif self.teacher is not None:  # token means of k1 (its mean estimates KL(pi || pi_teacher)) and of the clipped tokens
             kl = all_mean(torch.stack([k1.sum(), (k1.abs() > K1_CLIP).float().sum()])) / stats[1]
             metrics.update({"distill/k1": kl[0].item(), "distill/k1_clipfrac": kl[1].item()})
         return metrics
@@ -430,7 +454,8 @@ class Trainer:
             atomic(self.ckpt, lambda tmp: torch.save({
                 "params": {k: p.detach() for k, p in self.params.items()}, "opt": self.opt.state_dict(),
                 "scaler": self.scaler.state_dict(), "rng": rng, "held": held, "step": self.step, "flops": self.flops, "best": b,
-                "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n, "teacher": self.a.teacher}, tmp))
+                "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n, "teacher": self.a.teacher,
+                "distill_loss": self.a.distill_loss}, tmp))
         return self.stop_reason()
 
     def run(self):
@@ -473,6 +498,8 @@ def parser():
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--steps", type=int, default=10000)
     ap.add_argument("--teacher", help="on-policy distillation from this model dir instead of GRPO (module docstring)")
+    ap.add_argument("--distill-loss", choices=("k1", "rkl"), default="k1",
+                    help="--teacher's loss: the PG-k1 policy gradient, or the exact full-vocabulary reverse KL (module docstring)")
     ap.add_argument("--gpus", type=int, default=1, help="data-parallel ranks (the visible GPUs)")
     ap.add_argument("--minibatches", type=int, default=1, help="optimizer steps per batch (it splits into this many)")
     ap.add_argument("--lr", type=float, help="instead of the config's rl.lr")

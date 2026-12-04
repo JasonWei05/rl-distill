@@ -220,9 +220,10 @@ class Qwen2:
             return F.scaled_dot_product_attention(q, self.heads(k), self.heads(v), is_causal=True)
         return attend
 
-    def train_logprobs(self, w, prompts, resp, n, plen=None, lens=None):
+    def train_logprobs(self, w, prompts, resp, n, plen=None, lens=None, full=False):
         """log pi (float32, (rows, r)) of resp (rows, r) given the G prompts, n rows each: each prompt runs once, every row
         runs its response against its prompt's cache (verl actor/prefix_forward.py). The log-softmax is taken in fp32.
+        full: the whole next-token distribution at each response position instead, (rows, r, vocab).
         n may also be each row's prompt ((rows,) indices: any rows of the prompts, in any order).
         plen (G,): right-padded prompts of these lengths; the shared prefix is the shortest one, and each row's response
         follows the rest of its prompt. lens (rows,): with plen, the rows' response lengths (the forward is as wide as the
@@ -237,7 +238,8 @@ class Qwen2:
             cont = torch.where(j < tail[:, None], rows.gather(1, (Lc + j).clamp(max=rows.shape[1] - 1).expand(len(rows), -1)),
                                resp.gather(1, (j - tail[:, None]).clamp(0, r - 1)))
             at = (tail[:, None] + torch.arange(r, device=resp.device)).clamp(max=width - 1)
-            return self.train_logprobs(w, prompts[:, :Lc], cont, n).gather(1, at)
+            out = self.train_logprobs(w, prompts[:, :Lc], cont, n, full=full)
+            return out.gather(1, at[..., None].expand(-1, -1, out.shape[2]) if full else at)
         G, Lp = prompts.shape
         r = resp.shape[1]
         kv = []
@@ -252,7 +254,8 @@ class Qwen2:
 
         hidden = self.forward(w, resp[:, :-1], torch.arange(Lp, Lp + r - 1, device=prompts.device), attend, self.fast)
         logits = torch.cat([first, self.logits(w, hidden)], 1)
-        return logits.float().log_softmax(-1).gather(-1, resp[..., None]).squeeze(-1)
+        logp = logits.float().log_softmax(-1)
+        return logp if full else logp.gather(-1, resp[..., None]).squeeze(-1)
 
 
 @fused
