@@ -22,7 +22,8 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   gradient is -A min(pi / pi_rollout, cap) grad log pi. Master weights are fp32; the forward and
   backward run in fp16 under a dynamic loss scale (2^16, growth every 400 steps). Grad-norm clip 1.0, AdamW (0.9, 0.999),
   weight decay 0.01, lr (rl.lr, or --lr) * min(1, (step - 1) / rl.warmup) for every update of a step; with
-  --warmup-updates W instead lr * min(1, u / W) for the u-th optimizer update of the run (u = 1, 2, ...).
+  --warmup-updates W instead lr * min(1, u / W) for the u-th optimizer update of the run (u = 1, 2, ...); with also
+  --lr-decay F the lr then falls on a cosine from lr to F x lr at the run's last update (--steps).
 - Chess (a scripted multi-turn task, tasks.Chess): prompts from rl.split, rollouts with the environment's replies fed
   after each call (model.Decoder), the loss and the advantage on the sampled tokens only; --n overrides rl.n, --micro
   rl.micro, --decode-mem-gb decode.mem_gb, --refill-rows: the sampler's continuous refill, --decode-rows,
@@ -50,7 +51,7 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   --off-policy-steps N: off-policy distillation first: steps 1..N sample their rollouts from the teacher (its own
   model.Decoder) and minimise the exact forward KL on the teacher's sequences (distill/fkl); later steps sample from the
   student and use --distill-loss. With --warmup-updates W the lr ramps again over the first W updates after the switch
-  (the optimizer state carries over).
+  (the optimizer state carries over), and --lr-decay decays it over each phase.
 - --gpus K > 1: data parallel. Each rank samples, judges and updates on its 1/K of every mini-batch's prompts (and of
   the validation prompts) with its own sampling seed; gradients are averaged before each optimizer step, so the updates
   equal the one-GPU updates on the same samples. Rank 0 writes files.
@@ -59,6 +60,7 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
 """
 
 import argparse
+import math
 import os
 import tempfile
 import time
@@ -171,6 +173,7 @@ class Trainer:
         self.model.fast = a.fast_ops or a.fast
         self.teacher = None
         assert a.teacher or (a.distill_loss == "k1" and not a.off_policy_steps), "--distill-loss rkl / fkl and --off-policy-steps need --teacher"
+        assert a.lr_decay is None or a.warmup_updates, "--lr-decay needs --warmup-updates"
         if a.teacher:
             self.teacher_hf, t_synth, t_weights = load_model(a.teacher)
             assert self.teacher_hf["vocab_size"] == self.hf["vocab_size"], "the teacher has another vocabulary"
@@ -214,9 +217,9 @@ class Trainer:
             assert len(s["rng"]) == self.world, "resume with the same number of GPUs"
             # checkpoints from before --minibatches / --lr / --n ran one mini-batch at rl.lr with rl.n samples
             assert (s.get("minibatches", 1), s.get("lr", self.r["lr"]), s.get("n", self.r["n"]), s.get("teacher"),
-                    s.get("distill_loss", "k1"), s.get("off_policy_steps", 0)) == (
-                        a.minibatches, self.lr, self.n, a.teacher, a.distill_loss, a.off_policy_steps), \
-                "resume with the same --minibatches / --lr / --n / --teacher / --distill-loss / --off-policy-steps"
+                    s.get("distill_loss", "k1"), s.get("off_policy_steps", 0), s.get("lr_decay")) == (
+                        a.minibatches, self.lr, self.n, a.teacher, a.distill_loss, a.off_policy_steps, a.lr_decay), \
+                "resume with the same --minibatches / --lr / --n / --teacher / --distill-loss / --off-policy-steps / --lr-decay"
             torch.cuda.set_rng_state(s["rng"][self.rank])
             self.step, self.flops, self.best = s["step"], s["flops"], s["best"]
             self.decoder.held = s.get("held", [None] * self.world)[self.rank]  # the sampler's chunks as in the saved run
@@ -238,6 +241,14 @@ class Trainer:
 
     def off_policy(self):
         return self.step <= self.a.off_policy_steps
+
+    def lr_scale(self, u, updates):
+        """The lr multiplier of a phase's u-th of `updates` optimizer updates: the linear warmup over --warmup-updates, then
+        constant or, with --lr-decay F, a cosine from 1 down to F at the last update."""
+        w, f = self.a.warmup_updates, self.a.lr_decay
+        if u <= w or f is None:
+            return min(1.0, u / w)
+        return f + (1 - f) * (1 + math.cos(math.pi * (u - w) / (updates - w))) / 2
 
     def loss(self):
         """This step's distillation loss: the forward KL off-policy, --distill-loss after."""
@@ -355,10 +366,10 @@ class Trainer:
                 all_mean(p.grad)
             self.scaler.unscale_(self.opt)
             norms.append(torch.nn.utils.clip_grad_norm_(self.params.values(), 1.0))
-            if self.a.warmup_updates:  # the ramp per optimizer update, not per step, again from the on-policy switch
-                u = (self.step - 1 - (self.a.off_policy_steps if self.step > self.a.off_policy_steps else 0)) * k + j + 1
+            if self.a.warmup_updates:  # the schedule per optimizer update, not per step, again from the on-policy switch
+                start, end = (0, self.a.off_policy_steps) if self.off_policy() else (self.a.off_policy_steps, self.a.steps)
                 for group in self.opt.param_groups:
-                    group["lr"] = self.lr * min(1.0, u / self.a.warmup_updates)
+                    group["lr"] = self.lr * self.lr_scale((self.step - 1 - start) * k + j + 1, (end - start) * k)
             self.scaler.step(self.opt)
             self.scaler.update()
             self.opt.zero_grad(set_to_none=True)
@@ -419,7 +430,7 @@ class Trainer:
         stats = all_mean(torch.stack([(ent * maskf).sum(), maskf.sum(), clipped.float().mean(),
                                       *(x.mean() for x in out.values())]))
         metrics.update({
-            "actor/entropy": (stats[0] / stats[1]).item(), "actor/lr": lr,
+            "actor/entropy": (stats[0] / stats[1]).item(), "actor/lr": self.opt.param_groups[0]["lr"],
             "response_length/mean": (stats[1] / len(tok)).item(),
             "response_length/clip_ratio": stats[2].item(),
             **{f"train/{k}": x.item() for k, x in zip(out, stats[3:])},
@@ -474,7 +485,8 @@ class Trainer:
                 "params": {k: p.detach() for k, p in self.params.items()}, "opt": self.opt.state_dict(),
                 "scaler": self.scaler.state_dict(), "rng": rng, "held": held, "step": self.step, "flops": self.flops, "best": b,
                 "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n, "teacher": self.a.teacher,
-                "distill_loss": self.a.distill_loss, "off_policy_steps": self.a.off_policy_steps}, tmp))
+                "distill_loss": self.a.distill_loss, "off_policy_steps": self.a.off_policy_steps,
+                "lr_decay": self.a.lr_decay}, tmp))
         return self.stop_reason()
 
     def run(self):
@@ -534,6 +546,8 @@ def parser():
                     "(multiples of batch x n)")
     ap.add_argument("--warmup-updates", type=int, help="instead of rl.warmup steps: ramp the lr linearly over this many "
                     "optimizer updates")
+    ap.add_argument("--lr-decay", type=float, help="with --warmup-updates: after the warmup, a cosine decay of the lr to this "
+                    "fraction of it at --steps (module docstring)")
     ap.add_argument("--val-n", type=int, help="instead of rl.val_n: samples per validation puzzle")
     ap.add_argument("--save-val-ckpts", action="store_true", help="keep the weights of every validation in ckpts/r<rollouts>/")
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "

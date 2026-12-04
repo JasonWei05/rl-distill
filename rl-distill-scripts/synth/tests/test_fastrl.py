@@ -26,7 +26,7 @@ def base(sudoku_data, tmp_path_factory):
 
 def args(base, data, out, steps, minibatches=1):
     return argparse.Namespace(base=base, data=data, out=str(out), batch=4, seed=3, steps=steps, minibatches=minibatches,
-                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, sort_rows=False, decode_rows=False, decode_admit=None, decode_kernel=False, fast_ops=False, fast=False, collapse=None, decode_mem_gb=None, refill_rows=None,
+                              lr=None, patience=None, n=None, micro=None, val_rollouts=None, val_at=[], val_n=None, save_val_ckpts=False, warmup_updates=None, lr_decay=None, sort_rows=False, decode_rows=False, decode_admit=None, decode_kernel=False, fast_ops=False, fast=False, collapse=None, decode_mem_gb=None, refill_rows=None,
                               teacher=None, distill_loss="k1", off_policy_steps=0, wandb_project="x", wandb_id="t")
 
 
@@ -340,6 +340,18 @@ def test_warmup_updates(base, sudoku_data, tmp_path):
     assert [round(x / 1e-3, 6) for x in seen] == [round(u / 6, 6) for u in range(1, 6)] + [1.0] * 7
 
 
+def test_lr_decay(base, sudoku_data, tmp_path):
+    """--warmup-updates 2 --lr-decay 0.1 over 6 one-update steps: lr x 1/2, 1, then a cosine reaching 0.1 at step 6."""
+    tr = fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 6)), "lr": 1e-3,
+                                              "warmup_updates": 2, "lr_decay": 0.1, "patience": 1000}))
+    tr.validate = lambda: {"val/score": 0.5}
+    seen, step = [], tr.scaler.step
+    tr.scaler.step = lambda opt: (seen.append(opt.param_groups[0]["lr"]), step(opt))[1]
+    tr.run()
+    cosine = [0.1 + 0.9 * (1 + math.cos(math.pi * t / 4)) / 2 for t in range(1, 5)]
+    assert [round(x / 1e-3, 6) for x in seen] == [0.5, 1.0] + [round(c, 6) for c in cosine]
+
+
 def test_rejects_other_dataset(base, maze_data, tmp_path):
     with pytest.raises(AssertionError, match="another dataset config"):
         fastrl.Trainer(args(base, maze_data, tmp_path, 1))
@@ -362,7 +374,7 @@ def dp_update(a):
     import torch.distributed as dist
     from tasks import EOS
     tr = object.__new__(fastrl.Trainer)
-    tr.a, tr.rank, tr.world = argparse.Namespace(distill_loss="k1", off_policy_steps=0, **vars(a)), dist.get_rank(), dist.get_world_size()
+    tr.a, tr.rank, tr.world = argparse.Namespace(distill_loss="k1", off_policy_steps=0, lr_decay=None, **vars(a)), dist.get_rank(), dist.get_world_size()
     tr.step = 1
     tr.hf, tr.synth, w = load_model(a.base)
     tr.data = Dataset(a.data)
