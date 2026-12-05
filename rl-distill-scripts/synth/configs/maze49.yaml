@@ -1,5 +1,5 @@
 # 49x49 maze: depth-first + 0-20% wall knockout, eps 0.2 demonstrations (~23% of them shortest paths)
-# sft extended 11-15 from 40k to 120k max steps, stop once the median of 4 screens >= 12% (pass@1 was still rising at 40k)
+# sft: up to 120k steps, stopping once the median of 4 screens >= 12% (pass@1 was still rising at 40k steps)
 task: {name: maze, size: 49, eps: 0.2, k_min: 0.0, k_max: 0.2}
 max_response: 1280           # demonstrations (a self-avoiding walk visits at most ~1260 cells) and SFT sequences
 data: {n_train: 1300000, seed_base: 80000000}

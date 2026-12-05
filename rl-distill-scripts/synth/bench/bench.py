@@ -2,18 +2,21 @@
 one validation, and the peak GPU memory, for each number of prompts per step. Run several at once on one GPU to
 measure packing.
 
-    python bench.py --base <model dir> --data <dataset dir> --batches 16 64 256 1024 [fastrl args]
+    python bench/bench.py --base <model dir> --data <dataset dir> --batches 16 64 256 1024 [fastrl args]
 """
 
 import argparse
 import os
 import statistics
+import sys
 import tempfile
 import time
 
 import torch
 import torch.distributed as dist
 import wandb
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import fastrl
 

@@ -15,12 +15,12 @@ import statistics
 import subprocess
 import time
 
+from drivers.paths import S3
 from files import read_json
 from model import ARCH
 from plan import config, rl_name
 from tasks import make_task
 
-S3 = "s3://scale-ml/genai/rl-distill/synth"
 SIZES, SEEDS, LEVELS, POSITIONS = ("2XS", "XS", "S"), (0, 1, 2), ("p1", "p3", "p10"), range(4)
 TITLES = {"sudoku9": "Sudoku 9×9, 40–75 clues", "sudoku9hard": "Sudoku 9×9, 30–55 clues", "maze33": "Maze 33×33, ε 0.3",
           "maze49": "Maze 49×49, ε 0.2"}

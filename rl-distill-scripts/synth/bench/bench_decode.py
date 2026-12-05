@@ -1,17 +1,20 @@
 """Decoder throughput on a task's RL prompts: seconds per generate() of --prompts x --n rollouts from --base, with the
-response caches grown model.GROW slots at a time (--grow 1, the default layout) or allocated at full width up front
-(--grow 0, the layout before 2026-11-19); the sampled lengths, the peak memory, and the sampled tokens' log-probs
-against train_logprobs on the first 8 prompts.
+response caches grown model.GROW slots at a time (--grow 1, the decoder's layout) or allocated at full width up front
+(--grow 0); the sampled lengths, the peak memory, and the sampled tokens' log-probs against train_logprobs on the
+first 8 prompts.
 
-    python bench_decode.py --base chess/bases/model_20m_16B@384 --data data/chess --prompts 256 --n 16 --mem-gb 60
+    python bench/bench_decode.py --base chess/bases/model_20m_16B@384 --data data/chess --prompts 256 --n 16 --mem-gb 60
 """
 
 import argparse
 import os
 import statistics
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 import model
 from data import Dataset

@@ -6,17 +6,21 @@ Models: the pretrained 1B- and 5B-token runs of every size at the rate its sweep
 Scores: SFT models with CoT (eval_curve.py, B1-B5, 16 samples per puzzle, final step); pretrained models without CoT
 (pretrain_eval.py: greedy and sampled over the legal moves of each solver turn).
 
-    python hf_upload.py stage  --out /tmp/synth/hf_upload            # export + model cards, no network writes
+The cards' rates, step counts, sweep tables and CoT scores are read from the pretraining page (--report: what
+reports/chess_pretrain_report.py wrote).
+
+    python reports/chess_pretrain_report.py --html PAGE
+    python hf_upload.py stage  --report PAGE --out /tmp/synth/hf_upload      # export + model cards, no network writes
     python hf_upload.py upload --out /tmp/synth/hf_upload --owner JWei05 [--public]
 """
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 
-from chess_pretrain_report import PICKED, STEP_TOKENS, collect
 from files import read_json
 from pretrain import run_name
 from report import S3
@@ -29,16 +33,20 @@ COLLECTION = "Chess: pretraining from scratch and SFT (20M-410M)"
 
 
 def models():
-    """[(repo name, kind, size, tokens, pretrain run)]: the 13 pretrained and 12 SFT models."""
+    """[(repo name, kind, size, tokens)]: the 13 pretrained and 12 SFT models."""
     out = []
     for size in SIZES:
         for tokens in [1e9, 5e9] + ([10e9] if size == "410m" else []):
-            run = run_name(size, tokens, PICKED[size], 0)
             tag = f"{size}-{tokens / 1e9:g}b"
-            out.append((f"chess-{tag}-pretrain", "pretrain", size, tokens, run))
+            out.append((f"chess-{tag}-pretrain", "pretrain", size, tokens))
             if tokens <= 5e9:
-                out.append((f"chess-{tag}-sft", "sft", size, tokens, run))
+                out.append((f"chess-{tag}-sft", "sft", size, tokens))
     return out
+
+
+def page_data(page):
+    """The data in the page reports/chess_pretrain_report.py wrote."""
+    return json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', open(page).read(), re.S).group(1))
 
 
 def aws(*args):
@@ -70,12 +78,12 @@ def sweep_table(s):
 
 
 def card(repo, kind, size, tokens, run, s, owner, tmp):
-    """The model card (README.md) of one model."""
+    """The model card (README.md) of one model; s is its size's entry of the pretraining page's data."""
     lr = s["picked"]
-    grid = {r["budget"]: r for r in s["grid"]}
     budget = f"{tokens / 1e9:g}B"
-    final_val = grid[budget]["val"][-1][1] if budget in grid and grid[budget]["val"] else None
-    steps = int(tokens) // STEP_TOKENS
+    pretrained = next(r for r in s["grid"] if r["budget"] == budget)  # the size's run of this budget at its picked rate
+    final_val = pretrained["val"][-1][1] if pretrained["val"] else None
+    steps = pretrained["steps"]
     pre_repo = f"{owner}/chess-{size}-{tokens / 1e9:g}b-pretrain"
     arch = read_json(os.path.join(tmp, repo, "config.json"))
     lines = ["---", "library_name: transformers", "tags:", "- chess", "- qwen3",
@@ -161,12 +169,12 @@ def card(repo, kind, size, tokens, run, s, owner, tmp):
 
 
 def stage(a):
-    data = collect("/tmp/synth/pt_report_cache")
-    by_size = {s["key"]: s for s in data["sizes"]}
+    by_size = {s["key"]: s for s in page_data(a.report)["sizes"]}
     os.makedirs(a.out, exist_ok=True)
     work = os.path.join(a.out, "_work")
-    for repo, kind, size, tokens, run in models():
-        d = os.path.join(a.out, repo)
+    for repo, kind, size, tokens in models():
+        lr = float(by_size[size]["picked"])
+        run, d = run_name(size, tokens, lr, 0), os.path.join(a.out, repo)
         if not os.path.exists(os.path.join(d, "model.safetensors")):
             shutil.rmtree(d, ignore_errors=True)
             if kind == "pretrain":
@@ -175,7 +183,7 @@ def stage(a):
                     if f != "__pycache__":
                         shutil.copy(os.path.join(HERE, "chess_hf", f), d)
             else:
-                name = f"{run}_sftlr{float(PICKED[size]):g}"
+                name = f"{run}_sftlr{lr:g}"
                 rd = os.path.join(work, name)
                 aws("cp", f"{S3}/runs/chess_cot410_noinj/sft/{name}/run.json", f"{rd}/run.json")
                 aws("cp", f"{S3}/runs/chess_cot410_noinj/sft/{name}/ckpt/{SFT_STEP}.safetensors", f"{rd}/ckpt/{SFT_STEP}.safetensors")
@@ -189,9 +197,12 @@ def stage(a):
 
 
 def upload(a):
+    repos = [m[0] for m in models()]
+    missing = [repo for repo in repos if not os.path.exists(os.path.join(a.out, repo, "README.md"))]
+    if missing:  # before anything is created on the hub
+        sys.exit(f"not staged in {a.out}: {' '.join(missing)}")
     from huggingface_hub import HfApi
     api = HfApi()
-    repos = [m[0] for m in models()]
     coll = api.create_collection(COLLECTION, namespace=a.owner, private=not a.public, exists_ok=True,
                                  description="Qwen3 chess models trained from scratch on Lichess games (20M-410M; 1B / 5B "
                                              "tokens + the 410M 10B proposal model) and their SFT on search traces.")
@@ -207,8 +218,10 @@ def upload(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["stage", "upload"])
+    ap.add_argument("--report", help="stage: the pretraining page (reports/chess_pretrain_report.py --html)")
     ap.add_argument("--out", default="/tmp/synth/hf_upload")
     ap.add_argument("--owner", default="JWei05")
     ap.add_argument("--public", action="store_true", help="public repos and collection (default private)")
     a = ap.parse_args()
+    assert a.cmd == "upload" or a.report, "stage: --report"
     stage(a) if a.cmd == "stage" else upload(a)

@@ -29,8 +29,17 @@ def aws(*args, check=True):
     return subprocess.run(["aws", "s3", *args, "--only-show-errors"], check=check).returncode == 0
 
 
-def s3_exists(uri):
-    return subprocess.run(["aws", "s3", "ls", uri], stdout=subprocess.DEVNULL).returncode == 0
+def s3_exists(uri, tries=3):
+    """Whether the object uri is on S3. `aws s3 ls` lists every key that starts with uri (DONE.json for DONE) and the
+    prefixes under it, and exits 1 when there is none: only a listed key of that very name counts. Any other exit
+    (254, 255) is an AWS error (an expired token, no network): tried again, then raised, never read as "not there"."""
+    for i in range(tries):
+        if i:
+            time.sleep(30 * i)
+        r = subprocess.run(["aws", "s3", "ls", uri], capture_output=True, text=True)
+        if r.returncode in (0, 1):  # by the exit code alone: the CLI may warn on stderr with either
+            return any(line.split(None, 3)[3:] == [uri.rsplit("/", 1)[1]] for line in r.stdout.splitlines())
+    raise RuntimeError(f"aws s3 ls {uri}: exit {r.returncode}: {r.stderr.strip()}")
 
 
 class Packer:

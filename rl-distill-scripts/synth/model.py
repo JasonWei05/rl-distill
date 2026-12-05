@@ -17,6 +17,8 @@ from safetensors.torch import load_file, save_file
 from tokenizers import AddedToken, Tokenizer, models, pre_tokenizers
 from torch.nn.attention.bias import causal_lower_right
 
+import attn
+import ops
 from files import read_json, write_json
 from tasks import BOS, ENV, EOS, PAD, SPECIAL, make_task
 
@@ -44,6 +46,10 @@ SEG = 32  # decode tokens per CUDA-graph segment
 GROW = 8 * SEG  # response cache slots added at a time as the decode layout's responses grow
 SCRIPT = ("pos", "env", "env_len", "turns", "calls", "fpos", "fleft", "count")  # scripted rows' decode state
 COMPACT_KEEP_FRAC = 0.75  # compact the decode layout when the unfinished rows fit in this fraction of it
+ROWS_KEEP_FRAC = 0.9  # the row layout: when the unfinished rows are at most this fraction of it (a compaction copies the
+#                       caches once, about two decode steps' reads; a finished row is read every step until then)
+ADMIT_MARGIN = 1.05  # the row layout: a chunk's prompts fit at this many times the last chunk's most slots per row
+READ_KEEP_FRAC = 0.5  # the row layout with the read kernel (a finished row is not read; a compaction also captures a graph)
 
 
 def hf_config(arch, vocab_size, max_len, bos=BOS, eos=EOS, pad=PAD):
@@ -157,10 +163,13 @@ class Qwen2:
         self.d, self.rep = c.get("head_dim") or c["hidden_size"] // self.h, self.h // self.kvh
         inv_freq, self.att = rope(c, self.d)
         self.inv_freq = inv_freq.cuda()
+        self.fast = False  # train_logprobs runs forward with ops' kernels
 
-    def forward(self, w, ids, pos, attend):
+    def forward(self, w, ids, pos, attend, fast=False):
         """Final-norm hidden states (N, T, H) of ids (N, T) at positions pos (T,) (or (N, T): per row); attend(i, q, k, v)
-        is layer i's attention on the rotated q (N, h, T, d) and k, v (N, kvh, T, d), returning (N, h, T, d)."""
+        is layer i's attention on the rotated q (N, h, T, d) and k, v (N, kvh, T, d), returning (N, h, T, d).
+        fast (positions (T,)): the norms, the rotations and the MLP's gate by ops' one-pass kernels, for a training
+        batch's tensors (the same values up to rounding; q, k, v are then views of (N, T, heads, d))."""
         x = F.embedding(ids, w["model.embed_tokens.weight"])
         f = pos.float()[..., None] * self.inv_freq
         emb = torch.cat([f, f], -1)
@@ -168,23 +177,30 @@ class Qwen2:
         if self.att != 1.0:
             cos, sin = cos * self.att, sin * self.att
         cos, sin = cos.to(x.dtype), sin.to(x.dtype)
+        norm = ops.norm if fast else rms
         # per-row positions: (N, 1, T, d), expanded to each q / k (the fused kernels do not broadcast a size-1 dimension)
         rot = (lambda y: rotate(y, cos[:, None].expand_as(y), sin[:, None].expand_as(y))) if pos.ndim == 2 else \
             (lambda y: rotate(y, cos, sin))
         for i in range(self.nl):
             p = f"model.layers.{i}."
-            hs = rms(x, w[p + "input_layernorm.weight"], self.eps)
-            proj = lambda name, heads: F.linear(hs, w[p + f"self_attn.{name}.weight"], w.get(p + f"self_attn.{name}.bias")
-                                                ).unflatten(-1, (heads, self.d)).transpose(1, 2)
-            q, k, v = proj("q_proj", self.h), proj("k_proj", self.kvh), proj("v_proj", self.kvh)
-            if self.qk_norm:
-                q, k = rms(q, w[p + "self_attn.q_norm.weight"], self.eps), rms(k, w[p + "self_attn.k_norm.weight"], self.eps)
-            o = attend(i, rot(q), rot(k), v)
+            hs = norm(x, w[p + "input_layernorm.weight"], self.eps)
+            heads = lambda name, n: F.linear(hs, w[p + f"self_attn.{name}.weight"], w.get(p + f"self_attn.{name}.bias")
+                                             ).unflatten(-1, (n, self.d))  # (N, T, n, d)
+            if fast:
+                qk = lambda name, n: ops.norm_rotate(heads(name + "_proj", n), w[p + f"self_attn.{name}_norm.weight"] if self.qk_norm
+                                                     else None, self.eps, cos, sin).transpose(1, 2)
+                q, k, v = qk("q", self.h), qk("k", self.kvh), heads("v_proj", self.kvh).transpose(1, 2)
+            else:
+                q, k, v = (heads(name, n).transpose(1, 2) for name, n in (("q_proj", self.h), ("k_proj", self.kvh), ("v_proj", self.kvh)))
+                if self.qk_norm:
+                    q, k = rms(q, w[p + "self_attn.q_norm.weight"], self.eps), rms(k, w[p + "self_attn.k_norm.weight"], self.eps)
+                q, k = rot(q), rot(k)
+            o = attend(i, q, k, v)
             x = x + F.linear(o.transpose(1, 2).flatten(2), w[p + "self_attn.o_proj.weight"])
-            hs = rms(x, w[p + "post_attention_layernorm.weight"], self.eps)
-            x = x + F.linear(F.silu(F.linear(hs, w[p + "mlp.gate_proj.weight"])) * F.linear(hs, w[p + "mlp.up_proj.weight"]),
-                             w[p + "mlp.down_proj.weight"])
-        return rms(x, w["model.norm.weight"], self.eps)
+            hs = norm(x, w[p + "post_attention_layernorm.weight"], self.eps)
+            gate, up = F.linear(hs, w[p + "mlp.gate_proj.weight"]), F.linear(hs, w[p + "mlp.up_proj.weight"])
+            x = x + F.linear(ops.swiglu(gate, up) if fast else F.silu(gate) * up, w[p + "mlp.down_proj.weight"])
+        return norm(x, w["model.norm.weight"], self.eps)
 
     def logits(self, w, hidden):
         return F.linear(hidden, w["model.embed_tokens.weight"])
@@ -201,34 +217,42 @@ class Qwen2:
             return F.scaled_dot_product_attention(q, self.heads(k), self.heads(v), is_causal=True)
         return attend
 
-    def train_logprobs(self, w, prompts, resp, n, plen=None):
-        """log pi (float32, (G n, r)) of resp (G n, r) given the G prompts, n rows each: each prompt runs once, every row
+    def train_logprobs(self, w, prompts, resp, n, plen=None, lens=None, full=False):
+        """log pi (float32, (rows, r)) of resp (rows, r) given the G prompts, n rows each: each prompt runs once, every row
         runs its response against its prompt's cache (verl actor/prefix_forward.py). The log-softmax is taken in fp32.
+        full: the whole next-token distribution at each response position instead, (rows, r, vocab).
+        n may also be each row's prompt ((rows,) indices: any rows of the prompts, in any order).
         plen (G,): right-padded prompts of these lengths; the shared prefix is the shortest one, and each row's response
-        follows the rest of its prompt."""
+        follows the rest of its prompt. lens (rows,): with plen, the rows' response lengths (the forward is as wide as the
+        longest rest of a prompt and response; the log-probs past a row's length are not its own)."""
+        each = (lambda x: x.repeat_interleave(n, 0)) if isinstance(n, int) else (lambda x: x[n])
         if plen is not None:
             Lc, r = int(plen.min()), resp.shape[1]
-            tail = (plen - Lc).repeat_interleave(n)
-            j = torch.arange(int(tail.max()) + r, device=resp.device)[None]
-            rows = prompts.repeat_interleave(n, 0)
+            tail = each(plen - Lc)
+            width = int(tail.max()) + r if lens is None else int((tail + lens).max())
+            j = torch.arange(width, device=resp.device)[None]
+            rows = each(prompts)
             cont = torch.where(j < tail[:, None], rows.gather(1, (Lc + j).clamp(max=rows.shape[1] - 1).expand(len(rows), -1)),
                                resp.gather(1, (j - tail[:, None]).clamp(0, r - 1)))
-            return self.train_logprobs(w, prompts[:, :Lc], cont, n).gather(1, tail[:, None] + torch.arange(r, device=resp.device))
+            at = (tail[:, None] + torch.arange(r, device=resp.device)).clamp(max=width - 1)
+            out = self.train_logprobs(w, prompts[:, :Lc], cont, n, full=full)
+            return out.gather(1, at[..., None].expand(-1, -1, out.shape[2]) if full else at)
         G, Lp = prompts.shape
         r = resp.shape[1]
         kv = []
-        hidden = self.forward(w, prompts, torch.arange(Lp, device=prompts.device), self.causal(kv))
-        first = self.logits(w, hidden[:, -1:]).repeat_interleave(n, 0)  # predicts response token 0
+        hidden = self.forward(w, prompts, torch.arange(Lp, device=prompts.device), self.causal(kv), self.fast)
+        first = each(self.logits(w, hidden[:, -1:]))  # predicts response token 0
         mask = causal_lower_right(r - 1, Lp + r - 1)  # response token i sees the prompt and response tokens <= i
 
         def attend(i, q, k, v):
-            k = torch.cat([kv[i][0].repeat_interleave(n, 0), k], 2)
-            v = torch.cat([kv[i][1].repeat_interleave(n, 0), v], 2)
+            k = torch.cat([each(kv[i][0]), k], 2)
+            v = torch.cat([each(kv[i][1]), v], 2)
             return F.scaled_dot_product_attention(q, self.heads(k), self.heads(v), attn_mask=mask)
 
-        hidden = self.forward(w, resp[:, :-1], torch.arange(Lp, Lp + r - 1, device=prompts.device), attend)
+        hidden = self.forward(w, resp[:, :-1], torch.arange(Lp, Lp + r - 1, device=prompts.device), attend, self.fast)
         logits = torch.cat([first, self.logits(w, hidden)], 1)
-        return logits.float().log_softmax(-1).gather(-1, resp[..., None]).squeeze(-1)
+        logp = logits.float().log_softmax(-1)
+        return logp if full else logp.gather(-1, resp[..., None]).squeeze(-1)
 
 
 @fused
@@ -263,14 +287,34 @@ class Decoder:
     responses do, so every prompt decodes in one layout while the caches fit in mem_gb; when growing would pass it, the
     layout's last groups move to host memory and resume, from the same step, once the others finish.
 
+    rows (the row layout): every row has its own response cache, and the layout drops the finished rows at a segment
+    boundary once the unfinished ones are at most ROWS_KEEP_FRAC of it, and before every growth of the caches: the steps
+    read the unfinished rows' caches only (the grouped layout keeps as many rows of every group as its fullest group has
+    unfinished). The prompt part runs on a grid of the prompts by their most rows left. admit: the response width at
+    which the prompts of a chunk must fit in mem_gb. The grouped layout's default is the first width, GROW slots: every
+    prompt that fits when decoding starts, the later ones moved to host memory as the caches grow. The row layout's
+    default: the decoder's first chunk at the full width (it moves none), every later one (of this generate() and the
+    next ones) at the most slots per row the chunk before it held (held, from _peak): as many prompts as fit through
+    their decode, as long as their responses are (a chunk of longer ones moves its last prompts to host memory, as
+    above). The rows' distribution is the same for every layout and chunking; only the draws differ.
+
+    kernel: the caches are read by attn.read, one pass per layer over the prompts (each to its own length) and one over
+    the rows' own caches, each row to its own slot and a finished row not at all (the tensor operations read every row
+    of the layout to the segment's end, and every prompt to the longest's length), with float32 sums. The step then
+    depends on the layout only through its tensors, so its graph is captured when the layout changes (a compaction, a
+    growth) and replayed over the segments in between; the row layout then compacts between growths only once the
+    unfinished rows are at most READ_KEEP_FRAC of it.
+
     With a script (multi-turn tasks, see generate) prompts are right-padded to their lengths and every row follows
     verl's multi-turn rollout (generate_multi_turn_sequences): after each sampled call token (the config's env_token_id)
     the row is fed its next environment reply, one token per step, then samples again; it finishes at EOS, at its last
     call, at a sampled pad (dropped), or once its sampled tokens reach `budget` or its context (prompt and every response
     token) reaches `max_ctx`."""
 
-    def __init__(self, model, max_new, mem_gb, budget=None, max_ctx=None):
+    def __init__(self, model, max_new, mem_gb, budget=None, max_ctx=None, rows=False, admit=None, kernel=False):
         self.m, self.R, self.budget, self.max_ctx = model, max_new, budget, max_ctx
+        self.rows, self.admit, self.kernel = rows, admit, kernel
+        self.held = None  # the row layout: the slots per row its last chunk held at most (_peak)
         self.eos, self.pad, self.call = model.c["eos_token_id"], model.c["pad_token_id"], model.c.get("env_token_id")
         self.slots = -(-max_new // SEG) * SEG  # response cache slots: segments end on multiples of SEG (aligned widths)
         self.kv_bytes = 2 * 2 * model.nl * model.kvh * model.d  # fp16 K and V of one token, all layers
@@ -288,10 +332,27 @@ class Decoder:
         log-prob and entropy 0."""
         G = len(prompts)
         Lp = int(script["plen"].max()) if script else prompts.shape[1]
-        chunk = self._fit(Lp, n, min(GROW, self.slots), G)  # the prompts whose caches fit at the first width
-        cut = lambda i: None if script is None else {k: v[i:i + chunk] for k, v in script.items()}
-        parts = [self._generate(w, prompts[i:i + chunk], n, cut(i)) for i in range(0, G, chunk)]
+        parts, i = [], 0
+        while i < G:
+            admit = self.admit or (self.held or self.slots if self.rows else GROW)
+            chunk = self._fit(Lp, n, min(admit, self.slots), G - i)  # the prompts whose caches fit at that width
+            if self.rows or self.admit:  # the rest in chunks of like size (the grouped default: full chunks, as before)
+                chunk = -(-(G - i) // -(-(G - i) // chunk))
+            cut = None if script is None else {k: v[i:i + chunk] for k, v in script.items()}
+            parts.append(self._generate(w, prompts[i:i + chunk], n, cut))
+            i += chunk
+            if self.rows:
+                self.held = self._peak(parts[-1][0])
         return tuple(torch.cat(x) for x in zip(*parts))
+
+    def _peak(self, tok):
+        """The cache slots per row the row layout held at most while it decoded tok (a chunk's rows), with ADMIT_MARGIN:
+        the layout drops the finished rows before every growth, so after k growths it holds the rows longer than k GROW
+        slots at k + 1 of them."""
+        lens = (tok != self.pad).sum(1)
+        k = torch.arange(-(-self.slots // GROW), device=tok.device)
+        held = (lens[None] > k[:, None] * GROW).sum(1) * (k + 1) * GROW
+        return max(GROW, int(ADMIT_MARGIN * held.max() / len(tok)) + 1)
 
     def _generate(self, w, prompts, n, script):
         m = self.m
@@ -302,16 +363,22 @@ class Decoder:
         hidden = m.forward(w, prompts, torch.arange(Lp, device=dev), m.causal(kv))
         last = script["plen"] - 1 if script else torch.full((G,), Lp - 1, device=dev)
         width = min(GROW, self.slots)
-        zeros = lambda: torch.zeros(G, m.kvh, n, width, m.d, dtype=kv[0][0].dtype, device=dev)  # 0 x unfilled = 0
-        st = {"G": G, "n": n, "width": width, "rows": torch.arange(B, device=dev).view(G, n),
-              "done": torch.zeros(G, n, dtype=torch.bool, device=dev),
+        # the response side: g groups of r rows (the row layout: every row a group of its own; its prompt is grid // c)
+        g, r = (B, 1) if self.rows else (G, n)
+        zeros = lambda: torch.zeros(g, m.kvh, r, width, m.d, dtype=kv[0][0].dtype, device=dev)  # 0 x unfilled = 0
+        st = {"G": g, "n": r, "width": width, "rows": torch.arange(B, device=dev).view(g, r),
+              "done": torch.zeros(g, r, dtype=torch.bool, device=dev),
               "Kp": [k.contiguous() for k, _ in kv], "Vp": [v.contiguous() for _, v in kv],
               "Kr": [zeros() for _ in kv], "Vr": [zeros() for _ in kv], "t": torch.zeros(1, dtype=torch.long, device=dev),
               "logits": m.logits(w, hidden[torch.arange(G, device=dev), last]).float().repeat_interleave(n, 0)}
+        if self.rows:
+            st.update(c=n, grid=torch.arange(B, device=dev))
+        if self.kernel:  # the slots of each row's cache its step reads, and of each prompt's (its length)
+            st.update(lens=torch.zeros(B, dtype=torch.int32, device=dev), plen=(last + 1).int())
         del kv  # Kp / Vp hold contiguous copies
-        if script:  # per row (G, n, ...): position of the first response token, its replies, calls made, reply progress
-            rows = lambda x: x.repeat_interleave(n, 0).view(G, n, *x.shape[1:]).contiguous()
-            zero = lambda: torch.zeros(G, n, dtype=torch.long, device=dev)
+        if script:  # per row (g, r, ...): position of the first response token, its replies, calls made, reply progress
+            rows = lambda x: x.repeat_interleave(n, 0).view(g, r, *x.shape[1:]).contiguous()
+            zero = lambda: torch.zeros(g, r, dtype=torch.long, device=dev)
             st.update(pos=rows(script["plen"]), env=rows(script["env"]), env_len=rows(script["env_len"]),
                       turns=rows(script["turns"]), calls=zero(), fpos=zero(), fleft=zero(), count=zero(),
                       pmask=(torch.arange(Lp, device=dev) >= script["plen"][:, None])[:, None, None, :])
@@ -329,27 +396,51 @@ class Decoder:
     def _segment(self, w, st, out, t, Lp, step, queue):
         """Decode one segment of the layout st from step t (compacted, its caches grown to cover the segment, groups
         that would not fit moved to the queue); returns the step it reached."""
-        self._compact(st)
         W = (t // SEG + 1) * SEG  # the segment's end: response slots [0, W) cover its steps
+        self._compact(st, W > st["width"])
         if W > st["width"]:
             width = min(self.slots, st["width"] + GROW)
-            g = self._fit(Lp, st["n"], width, st["G"])
-            if g < st["G"]:
-                queue.append((self._split(st, g), t))
+            if "grid" in st:  # the first prompts whose caches (theirs and their rows' at this width) fit
+                P = len(st["Kp"][0])
+                rows = torch.bincount(st["grid"] // st["c"], minlength=P).cumsum(0)
+                need = self.kv_bytes * (torch.arange(1, P + 1, device=rows.device) * Lp + rows * width)
+                g = max(1, int((need <= self.mem).sum()))
+                if g < P:
+                    queue.append((self._split(st, g, int(rows[g - 1])), t))
+            else:
+                g = self._fit(Lp, st["n"], width, st["G"])
+                if g < st["G"]:
+                    queue.append((self._split(st, g, g), t))
             self._grow(st, width)
+        return self._run(w, st, out, t, min(W, self.R), W, Lp, step)
+
+    def _run(self, w, st, out, t, stop, W, Lp, step):
+        """Decode the layout st from step t to stop (earlier once every row is done), its attention reading response
+        slots [0, W) (see _attend); returns the step it reached."""
+        graph = st.get("graph")  # the read kernel: the graph of this layout's step, whatever the segment
+        if graph is None:
+            graph, t = self._capture(w, st, out, W, Lp, step), t + 1
+            if "lens" in st:
+                st["graph"] = graph
+        return self._replay(graph, st, t, stop)
+
+    def _capture(self, w, st, out, W, Lp, step):
+        """One step of the layout, then the graph of its step."""
         self.side.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(self.side):
             # the segment's first step eagerly, on the capture stream: compiles the kernels for the segment's shapes
             # (compaction can make a dimension 1, which recompiles) and warms up workspaces outside the capture
             step(w, st, out, W, Lp)
-            t += 1
             graph = torch.cuda.CUDAGraph()  # raw capture: torch.cuda.graph() would gc + empty_cache per segment
             graph.capture_begin(pool=self.pool, capture_error_mode="thread_local")
             step(w, st, out, W, Lp)
             graph.capture_end()
         torch.cuda.current_stream().wait_stream(self.side)
         self.graph = graph
-        while t < min(W, self.R):
+        return graph
+
+    def _replay(self, graph, st, t, stop):
+        while t < stop:
             graph.replay()
             t += 1
             if t % 8 == 0 and bool(st["done"].all()):
@@ -362,6 +453,7 @@ class Decoder:
 
     def _grow(self, st, width):
         """Widen the layout's response caches to width slots (a layer at a time)."""
+        st.pop("graph", None)
         for key in ("Kr", "Vr"):
             for i, x in enumerate(st[key]):
                 y = x.new_zeros(*x.shape[:3], width, x.shape[4])
@@ -369,19 +461,26 @@ class Decoder:
                 st[key][i] = y
         st["width"] = width
 
-    def _split(self, st, g):
-        """Move the layout's groups from g on into a new layout (its caches in host memory); st keeps the first g."""
+    def _split(self, st, p, g):
+        """Move the layout's prompts from p on, its groups from g on (the grouped layout: p), into a new layout (its
+        caches in host memory); st keeps the first ones."""
         n, out = st["n"], {"G": st["G"] - g, "n": st["n"], "width": st["width"], "t": st["t"].clone()}
+        st.pop("graph", None)
         for key, x in st.items():
+            cut = p if key in ("Kp", "Vp", "pmask", "plen") else g
             if key in ("Kp", "Vp", "Kr", "Vr"):  # a layer at a time: each old one is freed before the next copy
                 out[key] = []
                 for i, y in enumerate(x):
-                    out[key].append(y[g:].cpu())
-                    x[i] = y[:g].clone()
-            elif key == "logits":
+                    out[key].append(y[cut:].cpu())
+                    x[i] = y[:cut].clone()
+            elif key in ("logits", "lens"):
                 out[key], st[key] = x[g * n:], x[:g * n]
-            elif torch.is_tensor(x) and key != "t":  # (G, n, ...) row state, pmask (G, ...)
-                out[key], st[key] = x[g:], x[:g]
+            elif key == "grid":
+                out[key], st[key] = x[g:] - p * st["c"], x[:g]
+            elif torch.is_tensor(x) and key != "t":  # (G, n, ...) row state, pmask (prompts, ...)
+                out[key], st[key] = x[cut:], x[:cut]
+        if "grid" in st:
+            out["c"] = st["c"]
         st["G"] = g
         return out
 
@@ -390,15 +489,19 @@ class Decoder:
             st[key] = [x.to(dev) for x in st[key]]
 
     def _step(self, w, st, out, W, Lp):
-        """Sample every row's token at slot t from the current logits, record it, then compute the logits after it."""
+        """Sample every row's token at its slot (the step t) from the current logits, record it, then compute the logits
+        after it."""
         t, rows, done = st["t"], st["rows"].view(-1), st["done"].view(-1)
+        sr = t.expand(len(rows))
         tok, logp, ent = sample(st["logits"], torch.empty_like(st["logits"]).exponential_(), done, self.pad)
-        idx = (rows, t.expand_as(rows))
+        idx = (rows, sr)
         out["tok"].index_put_(idx, tok)
         out["logp"].index_put_(idx, logp)
         out["ent"].index_put_(idx, ent)
         done |= tok == self.eos
-        hidden = self.m.forward(w, tok[:, None], Lp + t, self._attend(st, t, W))
+        if "lens" in st:
+            st["lens"].copy_(torch.where(done, 0, sr + 1))
+        hidden = self.m.forward(w, tok[:, None], (Lp + sr)[:, None], self._attend(st, W))
         st["logits"].copy_(self.m.logits(w, hidden[:, 0]).float())
         t += 1
 
@@ -407,10 +510,11 @@ class Decoder:
         update is in place: the step is replayed as a graph)."""
         t, rows, done = st["t"], st["rows"].view(-1), st["done"].view(-1)
         pos, env, env_len, turns, calls, fpos, fleft, count = (st[k].flatten(0, 1) for k in SCRIPT)
+        sr = t.expand(len(rows))
         r, K, F = torch.arange(len(rows), device=t.device), env.shape[1], env.shape[2]
         forcing = ~done & (fleft > 0)
         forced = env[r, (calls - 1).clamp(0, K - 1), fpos.clamp(max=F - 1)]  # the reply being fed
-        done |= ~forcing & ((count >= self.budget) | (pos + t >= self.max_ctx))
+        done |= ~forcing & ((count >= self.budget) | (pos + sr >= self.max_ctx))
         tok, logp, ent = sample(st["logits"], torch.empty_like(st["logits"]).exponential_(), done | forcing, self.pad)
         live = ~done & ~forcing & (tok != self.pad)
         done |= ~forcing & (tok == self.pad)
@@ -422,53 +526,99 @@ class Decoder:
         fpos.copy_(torch.where(inject, 0, fpos + forcing.long()))
         count += live
         done |= (live & (tok == self.eos)) | last
-        idx = (rows, t.expand_as(rows))
+        idx = (rows, sr)
         out["tok"].index_put_(idx, torch.where(forcing, forced + ENV, tok))  # tok is the pad where not live
         out["logp"].index_put_(idx, torch.where(live, logp, 0.0))
         out["ent"].index_put_(idx, torch.where(live, ent, 0.0))
-        hidden = self.m.forward(w, torch.where(forcing, forced, tok)[:, None], (pos + t)[:, None], self._attend(st, t, W))
+        if "lens" in st:
+            st["lens"].copy_(torch.where(done, 0, sr + 1))
+        hidden = self.m.forward(w, torch.where(forcing, forced, tok)[:, None], (pos + sr)[:, None], self._attend(st, W))
         st["logits"].copy_(self.m.logits(w, hidden[:, 0]).float())
         t += 1
 
-    def _attend(self, st, t, W):
+    def _attend(self, st, W):
+        """Attention of the layout's rows at their slot (the step t), written to the response caches first; the response
+        part reads slots [0, W), up to the row's own."""
         m, G, n = self.m, st["G"], st["n"]
-        future = torch.arange(W, device=t.device) > t
+        # the slot per group, (G, 1, 1, 1, 1), not one broadcast value: the compiled merge_scores gives other last bits
+        # for a mask of another layout
+        at = st["t"].expand(G)[:, None, None, None, None]
+        slot = at.expand(G, m.kvh, n, 1, m.d)
+        grid = st.get("grid")  # the row layout: row j of prompt p is at p c + j of the (prompts, c) grid
 
         def attend(i, q, k, v):  # q (G n, h, 1, d); k, v (G n, kvh, 1, d); query head j reads kv head j // rep
-            Kp, Vp, Kr, Vr = st["Kp"][i], st["Vp"][i], st["Kr"][i], st["Vr"][i]
-            Kr.index_copy_(3, t, k.reshape(G, n, m.kvh, 1, m.d).transpose(1, 2))
-            Vr.index_copy_(3, t, v.reshape(G, n, m.kvh, 1, m.d).transpose(1, 2))
-            qg = (q * m.d ** -0.5).reshape(G, n, m.kvh, m.rep, m.d).transpose(1, 2)  # (G, kvh, n, rep, d)
-            qp = qg.reshape(G, m.kvh, n * m.rep, m.d)
-            if "pmask" in st:  # right-padded prompts: the scores of each group's padding masked out
+            Kp, Vp, Kr, Vr = (st[key][i] for key in ("Kp", "Vp", "Kr", "Vr"))
+            Kr.scatter_(3, slot, k.reshape(G, n, m.kvh, 1, m.d).transpose(1, 2))
+            Vr.scatter_(3, slot, v.reshape(G, n, m.kvh, 1, m.d).transpose(1, 2))
+            qs = (q * m.d ** -0.5).reshape(G, n, m.kvh, m.rep, m.d).transpose(1, 2)  # (G, kvh, n, rep, d)
+            if grid is None:
+                qp, c = qs.reshape(G, m.kvh, n * m.rep, m.d), n
+            else:  # the rows' queries on the grid (the free places 0), prompt by prompt
+                c = st["c"]
+                qp = qs.new_zeros(len(Kp) * c, m.kvh, m.rep, m.d).index_copy_(0, grid, qs.reshape(G, m.kvh, m.rep, m.d))
+                qp = qp.view(len(Kp), c, m.kvh, m.rep, m.d).transpose(1, 2).reshape(len(Kp), m.kvh, c * m.rep, m.d)
+            if "lens" in st:  # prompt part: a prompt's c * rep queries over its own tokens, one pass
+                op, lse_p = (x.squeeze(2) for x in attn.read(qp.unsqueeze(2), Kp.unsqueeze(2), Vp.unsqueeze(2), st["plen"]))
+            elif "pmask" in st:  # right-padded prompts: the scores of each group's padding masked out
                 sp = (qp @ Kp.transpose(-1, -2)).float().masked_fill(st["pmask"], float("-inf"))
                 lse_p = sp.logsumexp(-1)
                 op = (sp - lse_p[..., None]).exp().to(Vp.dtype) @ Vp
             else:  # prompt part: a group's n * rep queries against its prompt keys, fused, with the log-sum-exp of the scores
                 op, lse_p = torch.ops.aten._scaled_dot_product_flash_attention(qp, Kp, Vp, scale=1.0)[:2]
-            lse_p = lse_p.view(G, m.kvh, n, m.rep)
-            # response part: each row's own tokens up to slot t; the two parts merge into one softmax (fp32)
-            pr, share = merge_scores(qg @ Kr[..., :W, :].transpose(-1, -2), lse_p, future)  # (G, kvh, n, rep, W)
-            o = merge_outputs(op.view(G, m.kvh, n, m.rep, m.d), share, pr @ Vr[..., :W, :])
+            op, lse_p = op.unflatten(2, (c, m.rep)), lse_p.unflatten(2, (c, m.rep))  # (prompts, kvh, c, rep[, d])
+            if grid is not None:  # back to the rows: (G, kvh, 1, rep[, d])
+                op, lse_p = (x.transpose(1, 2).flatten(0, 1)[grid].unsqueeze(2) for x in (op, lse_p))
+            if "lens" in st:  # response part: each row's own tokens, continuing the prompt part's softmax
+                o = attn.read(qs, Kr, Vr, st["lens"], op, lse_p)[0]
+            else:  # response part: each row's own tokens up to its slot; the two parts merge into one softmax (fp32)
+                sr = qs @ Kr[..., :W, :].transpose(-1, -2)  # (G, kvh, n, rep, W)
+                pr, share = merge_scores(sr, lse_p, (torch.arange(W, device=at.device) > at).expand_as(sr))
+                o = merge_outputs(op, share, pr @ Vr[..., :W, :])
             return o.transpose(1, 2).reshape(G * n, m.h, 1, m.d)
         return attend
 
-    def _compact(self, st):
-        """Keep the unfinished rows (and as few finished ones as fill the layout) of the groups that have any."""
+    def _compact(self, st, force=False):
+        """Keep the unfinished rows (and as few finished ones as fill the layout) of the groups that have any; the row
+        layout: the unfinished rows, and the prompts that have any (force: whenever a row has finished)."""
         done, G, n = st["done"], st["G"], st["n"]
+        if "grid" in st:
+            idx = (~done.view(-1)).nonzero().squeeze(1)
+            if idx.numel() == G or not force and idx.numel() > (READ_KEEP_FRAC if "lens" in st else ROWS_KEEP_FRAC) * G:
+                return
+            st.pop("graph", None)
+            keep, inv, counts = torch.unique_consecutive(st["grid"][idx] // st["c"], return_inverse=True, return_counts=True)
+            st["c"] = int(counts.max())  # the grid: the kept prompts by their most rows left, each prompt's rows in order
+            if "lens" in st:  # the kernel is compiled for the grid's width: powers of 2 only
+                st["c"] = 1 << (st["c"] - 1).bit_length()
+            st["grid"] = inv * st["c"] + torch.arange(len(idx), device=idx.device) - (counts.cumsum(0) - counts)[inv]
+            for key in ("rows", "done", "logits", *(SCRIPT if "pmask" in st else ()), *(("lens",) if "lens" in st else ())):
+                st[key] = st[key][idx]
+            for key, sel in (("Kp", keep), ("Vp", keep), ("Kr", idx), ("Vr", idx)):  # a layer at a time, as below
+                for i, x in enumerate(st[key]):
+                    st[key][i] = x[sel]
+            for key in ("pmask", "plen"):
+                if key in st:
+                    st[key] = st[key][keep]
+            st["G"] = len(idx)
+            return
         left = (~done).sum(1)
         keep = (left > 0).nonzero().squeeze(1)
         n_new = int(left.max())
         if keep.numel() * n_new > COMPACT_KEEP_FRAC * G * n:
             return
+        st.pop("graph", None)
         sel = torch.argsort(done.int(), dim=1, stable=True)[keep, :n_new]  # unfinished rows first
         gi = keep[:, None]
         st["rows"], st["done"] = st["rows"][gi, sel], done[gi, sel]
         st["logits"] = st["logits"].view(G, n, -1)[gi, sel].flatten(0, 1)
+        if "lens" in st:
+            st["lens"] = st["lens"].view(G, n)[gi, sel].flatten()
         st["Kp"], st["Vp"] = [x[keep] for x in st["Kp"]], [x[keep] for x in st["Vp"]]
         for key in ("Kr", "Vr"):  # (G, kvh, n, slots, d), a layer at a time (each old one is freed before the next copy)
             for i, x in enumerate(st[key]):
                 st[key][i] = x.transpose(1, 2)[gi, sel].transpose(1, 2).contiguous()
+        if "plen" in st:
+            st["plen"] = st["plen"][keep]
         if "pmask" in st:
             st["pmask"] = st["pmask"][keep]
             st.update({k: st[k][gi, sel] for k in SCRIPT})

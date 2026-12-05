@@ -113,7 +113,7 @@ class Supervised:
         self.step, self.records = 0, {name: [] for name in records}
         self.fresh = not os.path.exists(self.state_path)
         if not self.fresh:
-            st = torch.load(self.state_path)
+            st = torch.load(self.state_path, map_location="cpu")  # every rank reads it; load_state_dict moves the optimizer's to its GPU
             assert self.same_run(st["run"]), "resuming another run"
             with torch.no_grad():
                 for k, p in self.params.items():

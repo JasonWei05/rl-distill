@@ -13,13 +13,14 @@ model size, token budget, peak lr and init seed per run.
   to pretrain.min_lr x --lr at the last step. AdamW (0.9, 0.95), weight decay pretrain.weight_decay (not on the norms),
   grad-norm clip 1.0. fp32 master weights, bf16 compute (the forward is compiled), --chunk rows per forward (gradient
   accumulation: the same update for any chunk). On several visible GPUs, data parallel: one process per GPU, each
-  taking its share of every batch's rows (supervised.py), the same updates.
+  taking its share of every batch's rows (supervised.py), the same updates. CUDA_VISIBLE_DEVICES names the GPUs (pack.py
+  sets a job's; required, so that a run by hand does not take every GPU of a machine).
 - The validation loss (the same loss over the corpus's validation games, packed likewise) before the first step, every
   pretrain.val_every steps and at the last (val.jsonl); a checkpoint at step 0, every 1 / pretrain.saves of the steps
   and at the last, and with --state-minutes the resumable state alone that often in between (supervised.py: a
   preempted run resumes from it). export.py turns a checkpoint into an HF model directory (sft.py --init).
 
-    python pretrain.py --data /tmp/synth/data/chess_pretrain --size 100m --tokens 1e9 --lr 1e-3 --seed 0 --chunk 32 \
+    CUDA_VISIBLE_DEVICES=0 python pretrain.py --data /tmp/synth/data/chess_pretrain --size 100m --tokens 1e9 --lr 1e-3 --seed 0 --chunk 32 \
         --out /tmp/synth/runs/chess_pretrain/pretrain/100m_1B_lr0.001_s0 --wandb-project synth-chess-pretrain --wandb-id x
 """
 
@@ -171,8 +172,10 @@ def worker(r, n, port, a):
         dist.destroy_process_group()
 
 
-if __name__ == "__main__":
-    a, n = parser().parse_args(), torch.cuda.device_count()
+def main(argv=None):
+    a = parser().parse_args(argv)
+    assert os.environ.get("CUDA_VISIBLE_DEVICES"), "set CUDA_VISIBLE_DEVICES: pretrain.py runs a process on every visible GPU"
+    n = torch.cuda.device_count()
     if n > 1:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -180,3 +183,7 @@ if __name__ == "__main__":
         torch.multiprocessing.spawn(worker, args=(n, port, a), nprocs=n)
     else:
         Pretrain(a).run()
+
+
+if __name__ == "__main__":
+    main()

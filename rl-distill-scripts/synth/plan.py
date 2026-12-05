@@ -159,7 +159,7 @@ if __name__ == "__main__":
     ap.add_argument("--split", default="test", help="eval: the dataset split")
     ap.add_argument("--n", type=int, default=64, help="eval: samples per prompt")
     ap.add_argument("--gpus", type=int, default=4, help="theirs: GPUs per run (their DDP; 4 as in the paper)")
-    ap.add_argument("--levels", nargs="+", default=["p1", "p3", "p10"])
+    ap.add_argument("--levels", nargs="+", default=["p1", "p3", "p10"], help="rl: the tuned bases to start from (tune/<level>)")
     ap.add_argument("--steps", type=int, default=10000)
     ap.add_argument("--positions", type=int, nargs="+", default=[0, 1, 2, 3], help="rl: which of each size's rl.batches")
     ap.add_argument("--minibatches", type=int, default=1, help="rl: sample k x the batch, k updates per step (name x<k>)")

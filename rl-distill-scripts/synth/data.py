@@ -135,6 +135,11 @@ class Dataset:
         """The first n prompts of a split as a (n, prompt_len) int64 tensor."""
         return torch.from_numpy(np.ascontiguousarray(self.split(name)[:n, :self.prompt_len])).long()
 
+    def val_prompts(self):
+        """The RL validation prompts: the first rl.val_prompts of rl.val_split (dev), every rl.val_stride-th (1)."""
+        r = self.cfg["rl"]
+        return self.prompts(r.get("val_split", "dev"))[::r.get("val_stride", 1)][:r["val_prompts"]]
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
