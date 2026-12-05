@@ -17,7 +17,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+import fastrl
 import sft
+from conftest import gpus
 from data import Dataset
 from model import Decoder, Qwen2, half, judged, load_model
 from tasks import ENV, Chess
@@ -154,6 +156,7 @@ def test_trace_rows_are_their_sft_examples(d, tok):
         assert ((mine[1:] < ENV) & (np.arange(1, len(seq)) >= p)).tolist() == (labels != -100).tolist()
 
 
+@gpus(1)
 def test_qwen3_forward_matches_hf():
     """The functional forward (Qwen3: q/k norms, head_dim 128, YaRN) against HF Qwen3ForCausalLM in fp32, and per-row
     positions against shared ones."""
@@ -171,6 +174,7 @@ def test_qwen3_forward_matches_hf():
     assert torch.equal(m.forward(w, ids, pos.expand(3, -1), m.causal()), m.forward(w, ids, pos, m.causal()))
 
 
+@gpus(1)
 def test_scripted_decoder_follows_their_rollout(d):
     """Sampled answers of the released 20m model on test prompts: after each sampled <call_env> but the last, the next
     tokens are exactly the script's reply (+ ENV, log-prob 0); a row ends at EOS, at its H-th call, or at the budget /
@@ -219,6 +223,7 @@ def test_scripted_decoder_follows_their_rollout(d):
         assert diff.mean() < 4e-3 and diff.max() < 0.5
 
 
+@gpus(1)
 def test_released_model_scores_on_the_benchmark(d):
     """The released 20m model's pass@1 on B1 (their protocol) is in the range a CPU re-implementation of their rollout
     measured (0.18-0.20 on the first 200 B1 puzzles)."""
@@ -229,6 +234,7 @@ def test_released_model_scores_on_the_benchmark(d):
     assert 0.13 < out["score"].mean().item() < 0.26 and out["closed_think"].mean() > 0.85
 
 
+@gpus(1)
 def test_sft_loss_matches_hf(d):
     """The fp32 joined loss (per-row sums and counts of the trained tokens) against HF Qwen3 cross entropy with the
     same mask."""
@@ -247,6 +253,23 @@ def test_sft_loss_matches_hf(d):
     assert torch.equal(count, mask.sum(1)) and ((nll - ref).abs() / ref).max() < 1e-4
 
 
+@gpus(1)
+def test_teacher_scores_the_sampled_tokens(d):
+    """fastrl --teacher on chess rows (right-padded prompts, the environment's tokens as context, micro-batches of one
+    prompt): a teacher equal to the policy gives the sampler's log-probs on the sampled tokens (k1 ~ 0)."""
+    c, _, w = load_model(MODEL)
+    tr = object.__new__(fastrl.Trainer)
+    tr.n, tr.micro, tr.teacher, tr.teacher_w = 4, 4, Qwen2(c), half(w)
+    prompts = d.prompts("rl")[:6].cuda()
+    sc = d.task.parse(prompts)["script"]
+    torch.manual_seed(1)
+    tok, logp, _ = Decoder(tr.teacher, 2624, 8.0, budget=2560, max_ctx=3072).generate(tr.teacher_w, prompts, 4, sc)
+    mask = (tok != 0) & (tok < ENV)
+    diff = (logp - tr.teacher_logprobs(prompts, tok, mask, sc["plen"])).abs()[mask]
+    assert diff.mean() < 4e-3 and diff.max() < 0.5
+
+
+@gpus(1)
 def test_rl_logprobs_match_the_decoder(d):
     """fastrl's update path on chess rows: train_logprobs with right-padded prompts (plen) on the decoder's tokens (the
     environment's fed as their ids) gives the sampled tokens' log-probs (fp16); the trained mask is the sampled tokens."""

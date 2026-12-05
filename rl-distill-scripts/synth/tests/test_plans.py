@@ -1,0 +1,388 @@
+"""The plan builders (plans/*.py): every family's runs, budgets, flags, GPU needs and gates, and the generated plans
+themselves, which launched published runs and which the live drivers build again on every pass. No S3, no GPU:
+pytest --noconftest tests/test_plans.py runs it on a machine without one."""
+
+import collections
+import hashlib
+import json
+import os
+import re
+import runpy
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SYNTH = os.path.dirname(HERE)
+sys.path.insert(0, SYNTH)
+
+from plans import opd_plan as O, rl_band_plan as B, rl_scale_plan as P  # noqa: E402
+
+# the fastrl flags plans may emit (live pods run pinned code refs that know these and no others); --gpus: the 20m and 100m
+# first grids only
+FLAGS = set("--base --data --out --batch --minibatches --n --micro --lr --seed --steps --val-rollouts --val-at --val-n "
+            "--save-val-ckpts --warmup-updates --patience --collapse --fast --decode-mem-gb --wandb-project --wandb-id "
+            "--teacher --distill-loss --off-policy-steps --lr-decay".split())
+# the test-name fragments the gates select by (tests/test_fastrl.py, tests/test_chess.py)
+GATE_WORDS = {"val_n_and_val_ckpts", "val_at", "val_rollouts_and_collapse", "leaves_out", "train_and_resume", "two_rank",
+              "warmup_updates", "teacher", "opd"}
+TEACHERS_200M = [["BASE", 0, 0.0, 80.3], ["200m_5B_noinj_b4x4_n16_lr5.66e-05_lv", 4096, 11210.7, 84.4],
+                 ["200m_5B_noinj_b8x4_n16_lr5.66e-05_lv", 32768, 75002.9, 87.9], ["200m_5B_noinj_b32x4_n16_lr4e-05_lv", 2097152, 3008240.0, 93.5]]
+
+
+def families(tmp):
+    """family -> {pod: plan} of every generator, at the arguments the launches used."""
+    with open(f"{tmp}/teachers.json", "w") as f:
+        json.dump(TEACHERS_200M, f)
+    one = lambda jobs: {"all": {"data": [P.DATA], "jobs": jobs}}
+    return {"plans": P.plans(), "redo": P.redo_plans(), "cont": P.cont_plans(), "mid": P.mid_plans(), "wide": P.wide_plans(),
+            "b5": P.b5_plans(), "big": P.big_plans(), "big_extra": P.big_extra_plans(), "lv": P.lv_plans(),
+            "giant_a": P.giant_a_plans(), "giant_b": P.giant_b_plans(P.G_LRS),
+            **{f"five_a_{s}": P.five_a_plans(s) for s in P.FIVE_B_MICRO},
+            **{f"five_b_{s}": P.five_b_plans(s, P.BAND_LRS[s]) for s in P.FIVE_B_MICRO},  # the rates phase A picked
+            "ext": P.ext_plans(), **{f"band_{b}": P.band_plans(b) for b in ("b2", "b3", "b4")},
+            "ev_s0": one(P.ev_jobs(0)), "ev_s1": one(P.ev_jobs(1)),
+            "opd": O.opd_plans(), "opd_node": {"node": O.node_plan()[0]}, "opd_node1": {"node1": O.node1_plan()},
+            "opd_node2": {"node2": O.node2_plan(f"{tmp}/teachers.json")[0]},
+            "rl_band": {f"{s}-{b}": B.plan(s, b) for s in B.PROMPTS for b in B.BANDS}}
+
+
+# family: (pods, runs, GPUs of a pod, most GPU shares planned on one pod, {rollout budget: runs}, sha256[:12] of the plans)
+# A pod with more shares than GPUs queues the rest (pack.py). ev: no pods here (drivers/ev_sweep.py packs the jobs).
+EXPECT = {
+    "plans": (12, 40, 4, 5.5, {2 ** 15: 6, 2 ** 19: 5, 2 ** 20: 7, 2 ** 21: 22}, "89bf76aed625"),
+    "redo": (15, 46, 2, 2.0, {16384: 5, 32768: 5, 65536: 5, 131072: 11, 229376: 5, 425984: 5, 819200: 5, 1638400: 5}, "cb9cc31bb426"),
+    "cont": (15, 40, 2, 2.0, {2 ** 19: 5, 2 ** 20: 10, 2 ** 21: 25}, "010fd487b921"),
+    "mid": (14, 32, 2, 2.0, {2 ** 19: 4, 2 ** 20: 12, 2 ** 21: 16}, "34351e0cb94c"),
+    "wide": (8, 17, 2, 4.0, {2 ** 20: 12, 2 ** 21: 4}, "df0320ebe773"),
+    "b5": (15, 40, 2, 2.0, {2 ** 19: 5, 2 ** 20: 10, 2 ** 21: 25}, "a02bef176d27"),
+    "big": (16, 32, 2, 2.0, {2 ** 19: 4, 2 ** 20: 12, 2 ** 21: 16}, "7460ec0361f2"),
+    "big_extra": (8, 16, 2, 2.0, {2 ** 19: 1, 2 ** 20: 1, 2 ** 21: 14}, "a41f87922c2d"),
+    "lv": (33, 105, 2, 2.0, {2 ** 19: 105}, "1ac764b7926e"),
+    "giant_a": (13, 25, 2, 2.0, {2 ** 18: 25}, "3f8a92afa93f"),
+    "giant_b": (8, 16, 2, 2.0, {2 ** 19: 2, 2 ** 20: 2, 2 ** 21: 12}, "a38a051b4895"),
+    "five_a_50m": (13, 25, 1, 2.0, {2 ** 18: 25}, "7e90966ef6a1"),
+    "five_a_100m": (13, 25, 1, 2.0, {2 ** 18: 25}, "5d137f9a85e7"),
+    "five_a_200m": (13, 25, 1, 2.0, {2 ** 18: 25}, "fbd79ea23a55"),
+    "five_b_50m": (16, 16, 1, 1.0, {2 ** 19: 2, 2 ** 20: 2, 2 ** 21: 12}, "53fc8ce3398a"),
+    "five_b_100m": (16, 16, 1, 1.0, {2 ** 19: 2, 2 ** 20: 2, 2 ** 21: 12}, "367bd32c8c6a"),
+    "five_b_200m": (16, 16, 1, 1.0, {2 ** 19: 2, 2 ** 20: 2, 2 ** 21: 12}, "bb410d6d276d"),
+    "ext": (16, 16, 1, 1.0, {2 ** 23: 16}, "a348d6491ec0"),
+    "band_b2": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "d4382ffddbf5"),
+    "band_b3": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "44400214adda"),
+    "band_b4": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "4cab738bd263"),
+    "ev_s0": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "18084626421e"),
+    "ev_s1": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "9cc35e94e2eb"),
+    "opd": (52, 52, 1, 1.0, {8000: 26, 32000: 26}, "9b07353b843c"),
+    "opd_node": (1, 52, 8, 52 / 6, {8000: 26, 32000: 26}, "5bbda3302a85"),
+    "opd_node1": (1, 16, 4, 4.0, {8000: 6, 32000: 6, 256000: 4}, "bad759603d97"),
+    "opd_node2": (1, 24, 8, 4.0, {8000: 12, 32000: 12}, "a8ea7251dbbf"),
+    "rl_band": (8, 32, 4, 4.0, {512000: 8, 1024000: 8, 2048000: 8, 4096000: 8}, "2ea4dfa9e8be"),
+}
+
+
+@pytest.fixture(scope="module")
+def fam(tmp_path_factory):
+    return families(tmp_path_factory.mktemp("plans"))
+
+
+def value(cmd, flag):
+    return cmd[cmd.index(flag) + 1]
+
+
+def jobs_of(plans):
+    return [j for plan in plans.values() for j in plan["jobs"]]
+
+
+def trainers(plans):
+    """The fastrl.py commands of a family (a job's last command; the ones before it are gates)."""
+    return [j["cmds"][-1] for j in jobs_of(plans) if j["cmds"][-1][0] == "fastrl.py"]
+
+
+def rollouts(cmd):
+    return int(value(cmd, "--steps")) * int(value(cmd, "--batch")) * int(value(cmd, "--n"))
+
+
+def val_at(cmd):
+    """The --val-at budgets of a fastrl command."""
+    rest = cmd[cmd.index("--val-at") + 1:] if "--val-at" in cmd else []
+    return [int(x) for x in rest[:next((i for i, x in enumerate(rest) if x.startswith("--")), len(rest))]]
+
+
+def test_every_family_is_covered(fam):
+    assert set(fam) == set(EXPECT)
+    builders = {n for n in vars(P) if n.endswith("_plans") or n in ("plans", "ev_jobs")}
+    assert builders == {"plans", "redo_plans", "cont_plans", "mid_plans", "wide_plans", "b5_plans", "big_plans", "big_extra_plans",
+                        "lv_plans", "giant_a_plans", "giant_b_plans", "five_a_plans", "five_b_plans", "ext_plans", "band_plans", "ev_jobs"}
+
+
+@pytest.mark.parametrize("name", sorted(EXPECT))
+def test_family(fam, name):
+    """Pods, runs, budgets and GPU needs; every job is a pack.py job whose trainer writes the run dir the job names."""
+    plans, (pods, runs, gpus, load, budgets, _) = fam[name], EXPECT[name]
+    jobs = jobs_of(plans)
+    assert (len(plans), len(jobs)) == (pods, runs)
+    assert len({j["run"] for j in jobs}) == len(jobs)  # one job per run dir
+    assert dict(collections.Counter(rollouts(c) for c in trainers(plans))) == budgets
+    if gpus:
+        assert max(j["gpus"] for j in jobs) <= gpus
+        assert max(sum(j["share"] * j["gpus"] for j in plan["jobs"]) for plan in plans.values()) == pytest.approx(load)
+    for plan in plans.values():
+        assert set(plan) == {"data", "jobs"}
+        for j in plan["jobs"]:
+            assert set(j) == {"run", "done", "inputs", "share", "gpus", "cmds"} and 0 < j["share"] <= 1 and j["gpus"] >= 1
+            c = j["cmds"][-1]
+            if c[0] != "fastrl.py":  # the 100m wide grid's test job
+                assert c[0] == "tests/run.py" and j["done"] == "DONE"
+                continue
+            data, kind, run = j["run"].split("/")[1:]
+            assert j["done"] == "COMPLETE.json" and j["run"].startswith("runs/") and kind in ("rls", "opd", "rl2")
+            assert plan["data"] == [data] and value(c, "--data") == f"data/{data}" and value(c, "--out") == j["run"]
+            assert value(c, "--wandb-id") in (run, f"rls-{run}", f"rls-{run}-r2", f"rlb2-{data[-2:]}-{run}")
+            assert j["inputs"] == [value(c, "--base")] + ([value(c, "--teacher")] if "--teacher" in c else [])
+            assert int(value(c, "--gpus")) == j["gpus"] if "--gpus" in c else j["gpus"] == 1
+            per_step = int(value(c, "--batch")) * int(value(c, "--n"))
+            at = val_at(c)  # validation budgets: on a step boundary, below the last one
+            assert all(x % per_step == 0 and x < rollouts(c) for x in at) and at == sorted(set(at))
+            assert all(g[0] == "tests/run.py" for g in j["cmds"][:-1])
+
+
+@pytest.mark.parametrize("name", sorted(EXPECT))
+def test_plans_are_the_launched_ones(fam, name):
+    """The plans byte for byte (as sorted JSON). Published runs were launched from them and the sweep driver rebuilds its
+    jobs on every pass: a changed digest means a changed run, which needs a new run name, not a new digest."""
+    digest = hashlib.sha256(json.dumps(fam[name], sort_keys=True).encode()).hexdigest()[:12]
+    assert digest == EXPECT[name][5]
+
+
+def test_flags_are_the_frozen_ones(fam):
+    """Plans emit only the frozen fastrl flags, each one this checkout's fastrl.py still declares."""
+    with open(os.path.join(SYNTH, "fastrl.py")) as f:
+        declared = set(re.findall(r'add_argument\("(--[a-z0-9-]+)"', f.read()))
+    for name, plans in fam.items():
+        used = {x for c in trainers(plans) for x in c if x.startswith("--")}
+        assert used <= FLAGS | ({"--gpus"} if name in ("plans", "wide") else set()), name
+        assert used <= declared, name
+    assert {"--teacher"} <= {x for c in trainers(fam["opd"]) for x in c}
+
+
+def selects(expr, test):
+    """pytest -k: a name fragment selects the tests whose name contains it."""
+    return eval(re.sub(r"\b(?!and\b|or\b|not\b)(\w+)\b", lambda m: str(m.group(1) in test), expr))
+
+
+def test_gates_name_existing_tests(fam):
+    """Each gate (tests/run.py ... <file> -k <expression>) names a test file of this checkout and fragments of its tests'
+    names; the RL gate runs the one-rank resume test and not the two-rank one."""
+    gates = {tuple(g) for plans in fam.values() for j in jobs_of(plans) for g in j["cmds"][:-1]}
+    gates |= {tuple(j["cmds"][-1]) for j in jobs_of(fam["wide"]) if j["cmds"][-1][0] == "tests/run.py"}
+    assert len(gates) == 4 and tuple(P.GATE_WU) in gates and {tuple(g) for g in O.GATE_OPD} <= gates
+    words = set()
+    for g in gates:
+        file = next(x for x in g if x.endswith(".py") and x != "tests/run.py")
+        with open(os.path.join(HERE, file)) as f:
+            tests = re.findall(r"^def (test_\w+)", f.read(), re.M)
+        if "-k" not in g:
+            continue
+        expr = g[g.index("-k") + 1]
+        mine = set(re.findall(r"\w+", expr)) - {"and", "or", "not"}
+        words |= mine
+        assert all(any(w in t for t in tests) for w in mine), (file, expr)
+        assert any(selects(expr, t) for t in tests)
+        if file == "test_fastrl.py":
+            assert selects(expr, "test_train_and_resume") and not selects(expr, "test_two_rank_train_and_resume")
+            assert all(selects(expr, t) for t in ("test_val_at", "test_val_n_and_val_ckpts", "test_val_rollouts_and_collapse"))
+    assert words == GATE_WORDS
+    assert selects(P.GATE_WU[-1], "test_warmup_updates") and not selects(P.GATE[-1], "test_warmup_updates")
+    opd = O.GATE_OPD[0][-1]
+    assert selects(opd, "test_opd_moves_the_student_to_the_teacher") and selects(opd, "test_teacher_logprobs_are_the_sampled_tokens")
+    assert [len(j["cmds"]) for j in fam["opd_node"]["node"]["jobs"]] == [3] + [1] * 51  # the node runs the gate once
+
+
+def test_continuations_keep_their_run_dirs(fam):
+    """A continuation is its run's job again with a larger budget: the same run dir and W&B id."""
+    ident = lambda plans: {(j["run"], value(j["cmds"][-1], "--wandb-id")) for j in jobs_of(plans) if j["cmds"][-1][0] == "fastrl.py"}
+    assert ident(fam["cont"]) < ident(fam["redo"])
+    assert ident(fam["ext"]) < ident(fam["cont"]) | ident(fam["b5"])
+    assert len(ident(fam["big_extra"]) & ident(fam["big"])) == 8 and len(ident(fam["giant_b"]) & ident(fam["giant_a"])) == 10
+    for s in P.FIVE_B_MICRO:
+        assert len(ident(fam[f"five_b_{s}"]) & ident(fam[f"five_a_{s}"])) == 10
+    node0 = {j["run"]: j for j in jobs_of(fam["opd"])}
+    exts = [j for j in jobs_of(fam["opd_node1"]) if j["run"] in node0]
+    assert len(exts) == 4 and all(value(j["cmds"][-1], "--steps") == str(O.EXT_STEPS) for j in exts)
+
+
+def test_run_name_suffixes():
+    assert P.run_name(8, 8e-5) == "20m_1B_noinj_b8x4_n16_lr8e-05" and P.run_name(8, 8e-5, "50m").endswith("_wu10")
+    assert P.redo_job(8, 8e-5, 2 ** 17)["run"].endswith("lr8e-05_wu10") and P.job(4, 4e-5, early=True)["run"].endswith("_early")
+    assert P.b5_name(8, 8e-5) == "20m_5B_noinj_b8x4_n16_lr8e-05_wu10" and P.big_name(8, 8e-5).endswith("_fast")
+    assert P.lv_name("20m-5b", 8, 8e-5) == "20m_5B_noinj_b8x4_n16_lr8e-05_lv" and P.g_name(8, 8e-5) == "200m_1B_noinj_b8x4_n16_lr8e-05_lv"
+    assert P.f_name("100m", 8, 8e-5) == "100m_5B_noinj_b8x4_n16_lr8e-05_lv" and P.f_base("100m") == "chess/bases/cot410noinj_100m_5B@1875"
+    assert P.band_name("20m", "b3", 8, 1.13e-4) == "20m_5B_B3_b8x4_n16_lr0.000113_lv"
+    assert P.ev_name("50m", 8, 2.83e-5, 1) == "50m_5B_B1_b8x4_n16_lr2.83e-05_s1_ev"
+    assert [P.wandb_id(n) for n in ("x", *sorted(P.RENAMED))] == ["rls-x", "rls-100m_1B_noinj_b64x4_n16_lr4e-05-r2", "rls-100m_1B_noinj_b64x4_n16_lr8e-05-r2"]
+
+
+def test_redo_budget():
+    """The first validation budget of at least 400 x rollouts per update, never below the EARLY ones."""
+    assert [P.redo_budget(p) for p in (2, 4, 8, 16, 32, 64, 128, 256)] == [16384, 32768, 65536, 131072, 229376, 425984, 819200, 1638400]
+
+
+def test_ev_schedule():
+    """37 budgets from 4,096 to 2^21, four per doubling; a run validates at each one rounded to its step."""
+    assert len(P.EV_AT) == 37 and P.EV_AT[0] == 4096 and P.EV_AT[-1] == 2 ** 21 and list(P.EV_AT) == sorted(set(P.EV_AT))
+    assert P.EV_AT[:5] == (4096, 4864, 5888, 6912, 8192) and all(P.EV_AT[k] == 4096 * 2 ** (k // 4) for k in range(0, 37, 4))
+    assert all(abs(a / t - 1) < 0.04 for a, t in zip(P.EV_AT, P.EV_T))
+    assert P.ev_val_at(1, 2 ** 18)[:3] == [4096, 4864, 5888] and P.ev_val_at(1, 2 ** 18)[-1] == 221184
+    assert P.ev_val_at(256, 2 ** 21) == [16384, 32768, 49152, 65536, 81920, 98304, 114688, 131072, 163840, 196608, 229376, 262144,
+                                         311296, 376832, 442368, 524288, 622592, 753664, 884736, 1048576, 1245184, 1507328, 1769472]
+    for p in P.EV_PROMPTS:
+        at = P.ev_val_at(p, P.ev_budget(p))
+        assert all(x % (64 * p) == 0 for x in at) and at[-1] < P.ev_budget(p)
+    assert [P.ev_budget(p) for p in P.EV_PROMPTS] == [2 ** 18] + [2 ** 21] * 8
+
+
+def test_ev_job():
+    """A sweep cell's job, spelled out: the driver and the pods' pinned code depend on every field."""
+    assert P.ev_job("20m", 32, 8e-5, 0) == {
+        "run": "runs/chess_rlb_b1full/rls/20m_5B_B1_b32x4_n16_lr8e-05_s0_ev", "done": "COMPLETE.json",
+        "inputs": ["chess/bases/cot410noinj_20m_5B@1875"], "share": 0.5, "gpus": 1, "cmds": [[
+            "fastrl.py", "--base", "chess/bases/cot410noinj_20m_5B@1875", "--data", "data/chess_rlb_b1full", "--out",
+            "runs/chess_rlb_b1full/rls/20m_5B_B1_b32x4_n16_lr8e-05_s0_ev", "--batch", "128", "--minibatches", "4", "--n", "16",
+            "--micro", "32", "--lr", "8e-05", "--seed", "0", "--steps", "1024", "--val-rollouts", "2097152", "--val-at",
+            *map(str, P.ev_val_at(32, 2 ** 21)), "--val-n", "32", "--save-val-ckpts", "--warmup-updates", "10", "--patience", "1000000",
+            "--collapse", "0.5", "--fast", "--decode-mem-gb", "24", "--wandb-project", "synth-chess-rls", "--wandb-id",
+            "rls-20m_5B_B1_b32x4_n16_lr8e-05_s0_ev"]]}
+    # a seed-1 run to a smaller budget: fewer steps and validations, the rest as the cell's seed-0 job
+    full, part = P.ev_job("50m", 4, 5.66e-5, 1)["cmds"][0], P.ev_job("50m", 4, 5.66e-5, 1, 2 ** 17)["cmds"][0]
+    assert (value(part, "--steps"), value(part, "--val-rollouts"), value(part, "--seed")) == ("512", "131072", "1")
+    assert val_at(part) == [x for x in val_at(full) if x < 2 ** 17] and part[:part.index("--steps")] == full[:full.index("--steps")]
+    assert part[part.index("--val-n"):] == full[full.index("--val-n"):]
+
+
+def test_ev_jobs():
+    for seed in (0, 1):
+        jobs = P.ev_jobs(seed)
+        names = [j["run"].rsplit("/", 1)[1] for j in jobs]
+        assert len(set(names)) == 108 and all(n.endswith(f"_s{seed}_ev") for n in names)
+        assert names == [P.ev_name(s, p, lr, seed) for s in P.EV_LRS for p in P.EV_PROMPTS for lr in P.EV_LRS[s]]
+        for j in jobs:
+            c, size = j["cmds"][0], j["run"].rsplit("/", 1)[1].split("_")[0]
+            assert len(j["cmds"]) == 1  # no gate
+            assert (int(value(c, "--micro")), int(value(c, "--decode-mem-gb"))) == P.EV_MEM[size, round(1 / j["share"])]
+    assert collections.Counter(round(1 / j["share"]) for j in P.ev_jobs(0)) == {4: 12, 3: 24, 2: 42, 1: 30}
+
+
+def test_band_plans():
+    """A band's ladder: 4 sizes x 2 rates x 8 batch sizes, one plan per run, keyed by the run name."""
+    for band in ("b2", "B3"):
+        plans = P.band_plans(band)
+        assert list(plans) == [P.band_name(s, band, p, lr) for s, lrs in P.BAND_LRS.items() for lr in lrs for p in sorted(P.MID)]
+        assert all(pl["data"] == [f"chess_rlb_{band.lower()}full"] and len(pl["jobs"]) == 1 for pl in plans.values())
+        for name, pl in plans.items():
+            c, size, p = pl["jobs"][0]["cmds"][1], name.split("_")[0], int(name.split("_b")[1].split("x")[0])
+            assert rollouts(c) == int(value(c, "--val-rollouts")) == P.band_budget(size, p) == min(P.BAND_BUDGET[size], 2 ** 18 * p)
+            assert int(value(c, "--steps")) <= 4096 and pl["jobs"][0]["cmds"][0] == P.GATE_WU
+    assert P.band_job("200m", "b4", 256, 4e-5) == {
+        "run": "runs/chess_rlb_b4full/rls/200m_5B_B4_b256x4_n16_lr4e-05_lv", "done": "COMPLETE.json",
+        "inputs": ["chess/bases/cot410noinj_200m_5B@1875"], "share": 1.0, "gpus": 1, "cmds": [P.GATE_WU, [
+            "fastrl.py", "--base", "chess/bases/cot410noinj_200m_5B@1875", "--data", "data/chess_rlb_b4full", "--out",
+            "runs/chess_rlb_b4full/rls/200m_5B_B4_b256x4_n16_lr4e-05_lv", "--batch", "1024", "--minibatches", "4", "--n", "16",
+            "--micro", "16", "--lr", "4e-05", "--seed", "0", "--steps", "64", "--val-rollouts", "1048576", "--val-at",
+            *[str(x) for x in P.F_AT if x % 16384 == 0 and x < 2 ** 20], "--val-n", "32", "--save-val-ckpts", "--warmup-updates", "10",
+            "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", "60", "--wandb-project", "synth-chess-rls",
+            "--wandb-id", "rls-200m_5B_B4_b256x4_n16_lr4e-05_lv"]]}
+    assert P.F_AT[:6] == (4096, 5120, 6144, 7168, 8192, 10240) and len(P.F_AT) == 48
+
+
+def test_choose_giant_lrs(tmp_path):
+    """Phase B's rates: the adjacent pair with the best mean score over the 64k .. 256k budgets."""
+    for i, lr in enumerate(P.LRS):
+        for p in P.G_A_PROMPTS:
+            d = tmp_path / P.g_name(p, lr)
+            d.mkdir()
+            score = 0.5 + (0.2, 0.3, 0.35, 0.1, 0.0)[i] - 0.1 * (p != 2)  # the smallest batch, which validates at every budget, is best
+            (d / "best.json").write_text(json.dumps({"history": [[k, score] for k in range(1, 2 ** 18 // (64 * p) + 1)]}))
+    lrs, means = P.choose_giant_lrs(str(tmp_path))
+    assert lrs == (P.LRS[1], P.LRS[2]) and means[P.LRS[2]] == pytest.approx(85) and means[P.LRS[4]] == pytest.approx(50)
+    assert P.choose_giant_lrs(str(tmp_path / "none"))[1] == {lr: float("-inf") for lr in P.LRS}
+
+
+def test_opd_plans(fam):
+    """Every (teacher checkpoint, student, mb): the teacher is a validation's weights of an RL run, the rate 2x the
+    student's RL rate at both mbs, one optimizer step per batch."""
+    jobs = jobs_of(fam["opd"])
+    assert len(jobs) == sum(len(ts) * len(O.STUDENTS[t]) * len(O.MBS) for t, ts in O.TEACHERS.items()) == 52
+    for j in jobs:
+        c = j["cmds"][-1]
+        student = value(c, "--base").split("_")[1]
+        assert re.fullmatch(r"runs/chess_rlb_b1full/rls/\w+5B_noinj_[\w.-]+_lv/ckpts/r\d{8}", value(c, "--teacher"))
+        assert float(value(c, "--lr")) == O.OPD_LR[student] == pytest.approx(2 * O.STUDENT_LR[student], rel=0.01)
+        assert (value(c, "--minibatches"), value(c, "--n"), value(c, "--steps")) == ("1", "1", "250")
+        assert int(value(c, "--val-rollouts")) == 25 * int(value(c, "--batch")) and j["cmds"][:-1] == O.GATE_OPD
+    assert O.opd_name("100m", "100m_5B_noinj_b2x4_n16_lr8e-05_lv", 6144, "20m", 32) == "opd_100m5B_b2x4_lr8e-05_r00006144_to_20m5B_mb32"
+    node2 = jobs_of(fam["opd_node2"])  # the base as a teacher: the teacher size's base dir, named ..._base_to_...
+    base = [j for j in node2 if "_base_to_" in j["run"]]
+    assert len(base) == 6 and all(value(j["cmds"][-1], "--teacher") == P.f_base("200m") and j["inputs"][1] == P.f_base("200m") for j in base)
+    assert all(j["share"] == 1 / 6 for j in node2) and {value(j["cmds"][-1], "--base") for j in node2} == {P.f_base(s) for s in ("20m", "50m", "100m")}
+
+
+def test_chess_rl_plan(monkeypatch):
+    """The first chess grid: runs done or stopped on S3 are left out; each pod's jobs are its own."""
+    from plans import chess_rl_plan as C
+    done = {"runs/chess/rl/20m_16B_s0_b16x4_n4_lr5e-05/COMPLETE.json", "runs/chess/rl/50m_1.1B_s0_b8x4_n16_lr2.5e-05/STOPPED.json"}
+    monkeypatch.setattr(C, "s3_keys", lambda configs: set())
+    all1, all2 = C.jobs("chess-rl1"), C.jobs("chess-rl2")
+    assert (len(all1), len(all2)) == (19, 9) and not {j["run"] for j in all1} & {j["run"] for j in all2}
+    assert all(value(j["cmds"][0], "--lr") == "2.5e-05" and value(j["cmds"][0], "--n") == "16" for j in all2)
+    assert {x for j in all1 + all2 for x in j["cmds"][0] if x.startswith("--")} <= FLAGS
+    monkeypatch.setattr(C, "s3_keys", lambda configs: done)
+    assert (len(C.jobs("chess-rl1")), len(C.jobs("chess-rl2"))) == (18, 8)
+
+
+def script(path, argv, monkeypatch, env=()):
+    for k, v in env:
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(sys, "argv", [path, *argv])
+    runpy.run_path(os.path.join(SYNTH, path), run_name="__main__")
+
+
+def test_scripts_write_their_plans(tmp_path, monkeypatch, capsys):
+    """The builders as commands: the plan files they write."""
+    files = lambda d: sorted(os.listdir(d))
+    for d in ("rls", "band", "sft"):
+        (tmp_path / d).mkdir()
+    script("plans/rl_scale_plan.py", [str(tmp_path / "rls")], monkeypatch)
+    names = files(tmp_path / "rls")
+    assert collections.Counter(n.split("-")[0] for n in names) == {"rls20r": 15, "rls50m": 14, "rls100m": 8, "rls2": 12}
+    assert json.load(open(tmp_path / "rls" / "rls2-big.json")) == P.plans()["big"]
+    script("plans/opd_plan.py", [str(tmp_path / "opd")], monkeypatch)
+    script("plans/opd_plan.py", [str(tmp_path / "opd"), "node"], monkeypatch)
+    assert len(files(tmp_path / "opd")) == 53 and json.load(open(tmp_path / "opd" / "opd-node.json")) == O.node_plan()[0]
+    script("plans/rl_band_plan.py", [str(tmp_path / "band")], monkeypatch)
+    assert files(tmp_path / "band") == sorted(f"rlb-{s}-{b}.json" for s in B.PROMPTS for b in B.BANDS)
+    script("plans/sft_plan_cot410.py", [str(tmp_path / "sft"), "20m_5B_lr0.003_s0", "410m_1B_lr1e-3_s0"], monkeypatch)
+    assert files(tmp_path / "sft") == ["cot410-20m-5B.json", "cot410-410m-1B.json"]
+    plan = json.load(open(tmp_path / "sft" / "cot410-410m-1B.json"))
+    assert plan["data"] == ["chess_cot410_inj", "chess_cot410_noinj"] and [j["cmds"][0][0] for j in plan["jobs"]] == ["sft.py"] * 2 + ["eval_curve.py"] * 2
+    sft, ev = plan["jobs"][1], plan["jobs"][3]
+    assert sft["run"] == "runs/chess_cot410_noinj/sft/410m_1B_lr1e-3_s0_sftlr0.001" and ev["inputs"] == [sft["run"]]
+    assert sft["inputs"] == ["chess/bases_pt/410m_1B_lr1e-3_s0"] and sft["cmds"][0][sft["cmds"][0].index("--chunk") + 1] == "4"
+    script("plans/sft_plan_cot410.py", [str(tmp_path / "sft"), "20m_5B_lr0.003_s0"], monkeypatch, env=[("VARIANTS", "noinj")])
+    assert [j["run"].split("/")[1:3] for j in json.load(open(tmp_path / "sft" / "cot410-20m-5B.json"))["jobs"]] == [
+        ["chess_cot410_noinj", "sft"], ["chess_cot410_noinj", "sft_eval"]]
+
+
+@pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py"])
+@pytest.mark.parametrize("argv", [[], ["--help"], ["-h", "node"]])
+def test_plan_scripts_print_usage(path, argv, tmp_path, monkeypatch):
+    """Without an out dir, or with an option for one, a plan script prints its docstring and writes nothing (--help made a
+    directory of that name with the plans in it)."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as e:
+        script(path, argv, monkeypatch)
+    assert e.value.code == open(os.path.join(SYNTH, path)).read().split('"""')[1] and os.listdir(tmp_path) == []
+    if path.endswith("sft_plan_cot410.py"):  # an out dir alone names no run
+        with pytest.raises(SystemExit):
+            script(path, [str(tmp_path)], monkeypatch)
+        assert os.listdir(tmp_path) == []

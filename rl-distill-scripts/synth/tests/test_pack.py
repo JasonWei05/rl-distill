@@ -1,4 +1,5 @@
-"""pack.py end to end on a scratch S3 prefix with tests/fake_job.py jobs (needs S3 write access: AWS_PROFILE=ml-worker)."""
+"""pack.py end to end with tests/fake_job.py jobs: on conftest's local stand-in for S3, and with SYNTH_TEST_S3=1 also on
+a scratch prefix of the real bucket (needs S3 write access: AWS_PROFILE=ml-worker)."""
 
 import json
 import os
@@ -8,12 +9,17 @@ import uuid
 
 import pytest
 
+from conftest import S3
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PACK = os.path.join(os.path.dirname(HERE), "pack.py")
 
 
-@pytest.fixture()
-def s3():
+@pytest.fixture(params=["fake", pytest.param("real", marks=S3)])
+def s3(request):
+    if request.param == "fake":
+        yield request.getfixturevalue("fake_s3")
+        return
     uri = f"s3://scale-ml/genai/rl-distill/synth_test/{uuid.uuid4().hex[:12]}"
     yield uri
     subprocess.run(["aws", "s3", "rm", "--recursive", "--only-show-errors", uri], check=True)

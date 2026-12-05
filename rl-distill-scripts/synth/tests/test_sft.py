@@ -1,6 +1,5 @@
 """sft.py: the batches, the loss against HF, training, resume and the stop rule."""
 
-import argparse
 import json
 import os
 import shutil
@@ -12,13 +11,18 @@ from safetensors.torch import load_file
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
 import sft
+from conftest import gpus
 from data import Dataset
 from tasks import PAD
 
+pytestmark = gpus(1)
+
 
 def run(data, out, seed=0, **sft_cfg):
-    """An SFT on the dataset, with its sft settings overridden by sft_cfg for this process only."""
-    t = sft.SFT(argparse.Namespace(data=data, size="2XS", seed=seed, out=str(out), init=None, chunk=None, wandb_project="x", wandb_id="x"))
+    """An SFT on the dataset (sft.py's arguments at their defaults), with its sft settings overridden by sft_cfg for
+    this process only."""
+    t = sft.SFT(sft.parser().parse_args(["--data", data, "--size", "2XS", "--seed", str(seed), "--out", str(out),
+                                         "--wandb-project", "x", "--wandb-id", "x"]))
     t.s = {**t.s, **sft_cfg}
     return t
 

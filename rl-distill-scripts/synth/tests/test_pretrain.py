@@ -17,6 +17,7 @@ from transformers import AutoModelForCausalLM, Qwen3Config, Qwen3ForCausalLM
 
 import pretrain
 import sft
+from conftest import gpus
 from corpus import Corpus, build, games, packed
 from data import load_config
 from model import Qwen2, hf_config, init_weights, load_model
@@ -110,6 +111,7 @@ def test_games_packed_into_rows():
         packed(seqs, 64, 4, 0)
 
 
+@gpus(1)
 def test_batches_walk_the_games_once_in_a_fixed_order(toy):
     """The batches walk the parts in order, each part's games once in a permutation that depends only on the data seed
     and the part; a step takes the games beginning in its 1,900 tokens of that order, packed whole into its 32 rows of
@@ -134,6 +136,7 @@ def test_batches_walk_the_games_once_in_a_fixed_order(toy):
     assert pretrain.Games(c, 1).index(1) != index[1]  # another data seed
 
 
+@gpus(1)
 def test_qwen3_init_and_loss_match_hf():
     """A pre2post-chess size from scratch: the init loads into HF Qwen3ForCausalLM as it is (their parameter count), and
     the compiled bf16 loss is HF's fp32 cross entropy of every token after its game's <bos> (none on the padding)."""
@@ -154,6 +157,7 @@ def test_qwen3_init_and_loss_match_hf():
     assert (target != 0).sum() == len(tokens) - len(games(tokens, 0)[0]) and abs(got.item() - want.item()) < 2e-3 * want.item()
 
 
+@gpus(1)
 def test_update_does_not_depend_on_the_chunk(toy, tmp_path):
     """One step's loss and gradient with the batch in one forward or in chunks of 8 rows (up to bf16 rounding)."""
     grads = []
@@ -176,6 +180,7 @@ def test_schedule():
     assert all(lr(k) > lr(k + 1) for k in range(5, 100)) and lr(100) == lr(300) == 1e-4
 
 
+@gpus(1)
 def test_train_and_resume(toy, tmp_path):
     """40 steps in one go, and as 20 + a resumed 20: the validation loss at step 0 and every 10 steps; checkpoints at
     half and the last; the resume restores the weights, optimizer and records, and both runs end
@@ -203,6 +208,56 @@ def test_train_and_resume(toy, tmp_path):
     assert json.load(open(tmp_path / "a" / "run.json"))["tokens"] == 40 * 1900
 
 
+def pretrain_args(data, out):
+    """pretrain.py's arguments for the run of trainer(data, out)."""
+    return ["--data", data, "--size", "3XS", "--tokens", str(40 * 1900), "--lr", "3e-3", "--seed", "0", "--out", str(out),
+            "--wandb-project", "x", "--wandb-id", "x"]
+
+
+def run_pretrain(data, out, env):
+    """pretrain.py as a process."""
+    return subprocess.run([sys.executable, os.path.join(SYNTH, "pretrain.py"), *pretrain_args(data, out)], env=env,
+                          capture_output=True, text=True)
+
+
+def test_needs_its_gpus_named(tmp_path, monkeypatch):
+    """pretrain.py starts a process on every visible GPU: with CUDA_VISIBLE_DEVICES empty or unset (pack.py sets a job's)
+    it refuses to start, before it reads anything. Neither call could start a run if the refusal were gone: the process
+    gets the empty value, with which it sees no GPU, and the unset case is main() called here, where it counts no GPU
+    and its trainer is replaced."""
+    data, out = str(tmp_path / "no_corpus"), tmp_path / "run"
+    r = run_pretrain(data, out, {**os.environ, "CUDA_VISIBLE_DEVICES": ""})
+    assert r.returncode != 0 and "set CUDA_VISIBLE_DEVICES" in r.stderr
+    started = []
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)
+    monkeypatch.setattr(pretrain, "Pretrain", started.append)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    with pytest.raises(AssertionError, match="set CUDA_VISIBLE_DEVICES"):
+        pretrain.main(pretrain_args(data, out))
+    assert not started and not out.exists()
+
+
+@gpus(2)
+def test_two_gpus_finish_a_one_gpu_run(toy, tmp_path):
+    """Data parallel: a run cut off at step 20 on one GPU and finished by pretrain.py on two (a process each, half of
+    every batch's rows; both load the state the one-GPU run saved) has the records and checkpoints of the run that was
+    never interrupted and ends equal up to run-to-run noise."""
+    trainer(toy, tmp_path / "a").run()
+    b = trainer(toy, tmp_path / "b")
+    b.s = {**b.s, "max_steps": 20}
+    b.run()
+    os.remove(tmp_path / "b" / "DONE")
+    two = ",".join((os.environ.get("CUDA_VISIBLE_DEVICES") or "0,1").split(",")[:2])
+    done = run_pretrain(toy, tmp_path / "b", {**os.environ, "CUDA_VISIBLE_DEVICES": two, "NCCL_P2P_DISABLE": "1"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    va, vb = ([json.loads(line) for line in open(tmp_path / name / "val.jsonl")] for name in "ab")
+    assert [(v["step"], v["tokens"]) for v in vb] == [(k, k * 1900) for k in (0, 10, 20, 30, 40)]
+    assert sorted(os.listdir(tmp_path / "b" / "ckpt")) == ["0.safetensors", "20.safetensors", "40.safetensors"]
+    assert json.load(open(tmp_path / "b" / "DONE")) == {"step": 40, "reason": "max_steps"}
+    assert vb[-1]["val_loss"] < 0.8 * vb[0]["val_loss"] and abs(va[-1]["val_loss"] / vb[-1]["val_loss"] - 1) < 0.03
+
+
+@gpus(1)
 def test_a_killed_run_resumes_from_its_last_state(toy, tmp_path):
     """--state-minutes: the resumable state is also saved between checkpoints (here after every step), without a
     checkpoint file; a run killed in step 15 resumes from step 14 and ends with the records and checkpoints of a run
@@ -226,6 +281,7 @@ def test_a_killed_run_resumes_from_its_last_state(toy, tmp_path):
     assert sorted(os.listdir(tmp_path / "ckpt")) == ["0.safetensors", "20.safetensors", "40.safetensors"]
 
 
+@gpus(1)
 def test_a_diverged_run_stops(toy, tmp_path):
     """A run whose loss stops being finite (here: an absurd lr) ends at the next logged step, marked diverged."""
     trainer(toy, tmp_path, lr=1e6).run()
@@ -233,6 +289,7 @@ def test_a_diverged_run_stops(toy, tmp_path):
     assert done["reason"] == "diverged" and done["step"] < 40 and done["step"] % 5 == 0
 
 
+@gpus(1)
 def test_another_run_is_not_resumed(toy, tmp_path):
     """A run dir holding another run's state (here: another lr) is refused."""
     t = trainer(toy, tmp_path)
@@ -241,6 +298,7 @@ def test_another_run_is_not_resumed(toy, tmp_path):
         trainer(toy, tmp_path, lr=1e-3)
 
 
+@gpus(1)
 def test_export_is_an_hf_model(toy, tmp_path):
     """export.py on a run's checkpoint: an HF model directory that transformers loads, with the checkpoint's weights
     and the logits of our forward; and that the chess SFT starts from (sft.py --init: the 4 trace words added, YaRN to
@@ -265,6 +323,7 @@ def test_export_is_an_hf_model(toy, tmp_path):
     Qwen2(c)
 
 
+@gpus(1)
 @pytest.mark.skipif(not all(map(os.path.exists, (REAL, RELEASED))), reason="needs the devbox corpus and a released checkpoint")
 def test_released_checkpoint_on_our_validation_games():
     """Their 100M model pretrained on 1.07B tokens (HF chess-pre-to-post/C6p5e18_100m_alpha0.100) on our validation

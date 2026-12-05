@@ -12,9 +12,11 @@ from data import Dataset, build
 from tasks import EOS, PAD, PEERS, UNITS, Maze, Sudoku, solve
 from conftest import small_config
 
-SUDOKU_REF = os.environ.get("SUDOKU_REF", "/mnt/efs/jasonwei/sudoku-transfomer/data/val_9x9_100k.jsonl")
+SUDOKU_REF = os.environ.get("SUDOKU_REF", "")  # sudoku-transfomer's data/val_9x9_100k.jsonl
+DEV = "cuda" if torch.cuda.is_available() else "cpu"  # the judges run where their inputs are
 
 
+@pytest.mark.skipif(not os.path.isfile(SUDOKU_REF), reason="needs sudoku-transfomer's data/val_9x9_100k.jsonl: set SUDOKU_REF to it")
 def test_sudoku_solver_matches_reference():
     """The trace of sudoku-transfomer's solve_step_by_step, on 2000 of its 9x9 validation puzzles."""
     n = 0
@@ -27,6 +29,7 @@ def test_sudoku_solver_matches_reference():
                 n += 1
                 if n == 2000:
                     break
+    assert n == 2000
 
 
 def grid_ok(grid):
@@ -125,7 +128,7 @@ def sudoku_responses(task, n_puzzles, R):
     for j, c in enumerate(rows):
         c = c[:R]
         tok[j, :len(c)] = torch.tensor(c)
-    return torch.tensor(prompts).cuda(), tok.cuda(), torch.tensor(which).cuda()
+    return torch.tensor(prompts).to(DEV), tok.to(DEV), torch.tensor(which).to(DEV)
 
 
 def test_sudoku_judge_matches_reference():
@@ -146,12 +149,12 @@ def test_maze_parse_and_lstar():
     """Parsed grid, start, goal and BFS L* against the generator's grid and its walk's L*."""
     task = Maze(25, 0.5)
     ex = [task.example(s) for s in range(200)]
-    st = task.parse(torch.tensor([e[1] for e in ex]).cuda())
+    st = task.parse(torch.tensor([e[1] for e in ex]).to(DEV))
     assert st["lstar"].tolist() == [e[3]["lstar"] for e in ex]
-    walls = torch.tensor(np.frombuffer(b"".join(e[0] for e in ex), dtype=np.uint8).reshape(200, 25, 25)).cuda()
+    walls = torch.tensor(np.frombuffer(b"".join(e[0] for e in ex), dtype=np.uint8).reshape(200, 25, 25)).to(DEV)
     assert torch.equal(st["free"], walls == 0)
     assert (st["start"] == 1).all() and (st["goal"] == 23).all()
-    out = task.judge(torch.tensor([e[2] + [PAD] * (300 - len(e[2])) for e in ex]).cuda(), st, torch.arange(200).cuda())
+    out = task.judge(torch.tensor([e[2] + [PAD] * (300 - len(e[2])) for e in ex]).to(DEV), st, torch.arange(200).to(DEV))
     assert out["goal_reached"].all()
     assert out["is_shortest"].tolist() == [float(e[3]["optimal"]) for e in ex]
 

@@ -1,4 +1,5 @@
-"""report.py renderers and plan.py --pods splitting, on hand-made inputs."""
+"""report.py renderers on hand-made inputs, and plan.py --pods splitting on conftest's local stand-in for S3 (with
+SYNTH_TEST_S3=1 also against the real bucket, which plan.py lists recursively)."""
 
 import json
 import os
@@ -8,6 +9,7 @@ import sys
 import pytest
 
 import report
+from conftest import S3
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -56,13 +58,27 @@ def test_step_flops():
     assert report.step_flops("2XS", 20, 1126, 114, 64, 16, 4) == pytest.approx(64 * 4 * f["2XS"] * (4 + 3 / 4) / 4)
 
 
-def test_plan_pods_split(tmp_path):
-    # seeds no study uses, so none of the runs is done on S3
+@pytest.fixture(params=["fake", pytest.param("real", marks=S3)])
+def done_on_s3(request, tmp_path):
+    """The runs of test_plan_pods_split's plan that S3 holds as done: on the stand-in the 2XS seed 7, on the real bucket
+    none (seeds no study uses)."""
+    if request.param == "real":
+        return []
+    request.getfixturevalue("fake_s3")
+    run = "runs/maze33/sft/2XS_s7"
+    done = tmp_path / "fake_s3" / report.S3[len("s3://"):] / run / "TUNED"
+    done.parent.mkdir(parents=True)
+    done.touch()
+    return [run]
+
+
+def test_plan_pods_split(tmp_path, done_on_s3):
     out = str(tmp_path / "sft")
     subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "plan.py"), "sft", "--configs", "maze33",
                     "--sizes", "2XS", "XS", "S", "--seeds", "7", "8", "9", "--pods", "2", "--out", out], check=True)
     plans = [json.load(open(f"{out}-{i}.json")) for i in range(2)]
     runs = [j["run"] for p in plans for j in p["jobs"]]
-    assert len(runs) == len(set(runs)) == 9 and all(p["data"] == ["maze33"] for p in plans)
+    assert len(runs) == len(set(runs)) == 9 - len(done_on_s3) and all(p["data"] == ["maze33"] for p in plans)
+    assert not set(runs) & set(done_on_s3)  # a run done on S3 is left out
     loads = [sum(j["share"] * j["gpus"] for j in p["jobs"]) for p in plans]
     assert abs(loads[0] - loads[1]) <= 0.34 + 1e-9

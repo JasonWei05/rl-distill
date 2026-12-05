@@ -8,8 +8,11 @@ import torch
 from safetensors.torch import save_file
 
 import tune
+from conftest import gpus
 from data import Dataset
 from model import hf_config, init_weights, load_model
+
+pytestmark = gpus(1)
 
 STEPS = range(0, 3001, 10)
 KEY = "model.norm.weight"

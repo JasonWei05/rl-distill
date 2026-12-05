@@ -1,0 +1,523 @@
+"""The distillation launch drivers (drivers/: pick_teachers, opd_waves, racer on a wave's pairs) and the launch ledgers
+(ledgers/) against fakes. subprocess is stubbed for every test (test_drivers_rl.py's World), so no launcher, aws,
+kubectl, tmux or scale-train command leaves it; state, supervisor and mirror dirs are tmp dirs. No GPU: pytest
+--noconftest tests/test_drivers_opd.py runs it on a machine without one."""
+
+import ast
+import glob
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tokenize
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SYNTH = os.path.dirname(HERE)
+sys.path.insert(0, SYNTH)
+
+from drivers import opd_waves as W, paths, pick_teachers as T, racer as R  # noqa: E402
+from plans import opd_plan  # noqa: E402
+from test_drivers_rl import CODE, d, world  # noqa: E402, F401  (the fixtures: every test here runs in the fake World)
+
+LEDGERS = os.path.join(SYNTH, "ledgers")
+OPD = "runs/chess_rlb_b3full/opd"
+# A B3 ladder's 50m runs with 4, 128, 64 and 8 prompts per update (a step is 256, 8,192, 4,096 and 512 rollouts) and
+# their validations as (step, pass@1, RL TFLOPs).
+A, B, C, D = (f"50m_5B_B3_b{p}x4_n16_lr8e-05_lv" for p in (4, 128, 64, 8))
+A_PTS = [(0, .40, 0), (16, .50, 3000.0), (32, .60, 6000.0), (64, .58, 12000.0), (128, .70, 24000.0)]
+B_PTS = [(0, .41, 0), (1, .52, 9000.0), (2, .80, 18000.0)]
+C_PTS = [(0, .42, 0), (1, .55, 4000.0), (2, .50, 8000.0), (4, .66, 16000.0)]
+BASE, FIRST = ("BASE", 0, 0.0, 41.0, True), (C, 4096, 4000.0, 55.0, True)
+
+
+def rl(root, name, points, complete=False):
+    """An RL run's records in a mirror: best.json of its validations so far, COMPLETE.json."""
+    shutil.rmtree(f"{root}/{name}", ignore_errors=True)
+    os.makedirs(f"{root}/{name}")
+    with open(f"{root}/{name}/best.json", "w") as f:
+        json.dump({"history": [[s, v] for s, v, _ in points], "tflops": [[s, t] for s, _, t in points if s]}, f)
+    if complete:
+        open(f"{root}/{name}/COMPLETE.json", "w").close()
+
+
+@pytest.fixture()
+def ladder(tmp_path):
+    """A B3 ladder while it trains: its launch ledger and the mirror of its records, A and C validating, B still queued,
+    the 100m's run without a validation. Returns (the ledger's path, the mirror's --cache, the dir of the run dirs)."""
+    runs, cache = str(tmp_path / "runs_b3.json"), str(tmp_path / "cache")
+    with open(runs, "w") as f:
+        json.dump({"band": "B3", "runs": [{"run": r, "size": r.split("_")[0]} for r in (A, B, C, A.replace("50m", "100m"), A.replace("50m", "20m"))]}, f)
+    root = f"{cache}/chess_rlb_b3full/rls"
+    rl(root, A, A_PTS)
+    rl(root, C, C_PTS)
+    return runs, cache, root
+
+
+def read(*path):
+    with open(os.path.join(*path)) as f:
+        return json.load(f)
+
+
+def files(top):
+    """Every file under `top`: its content and modification time."""
+    return {os.path.join(p, f): (open(os.path.join(p, f), "rb").read(), os.stat(os.path.join(p, f)).st_mtime_ns)
+            for p, _, fs in os.walk(top) for f in fs}
+
+
+def arg(job, flag):
+    c = job["cmds"][0]
+    return c[c.index(flag) + 1]
+
+
+# ---- pick_teachers ----
+
+def test_a_queued_run_holds_every_bin_open(tmp_path):
+    """The base and the first checkpoint are final early; a bin of RL TFLOPs only once every planned run is past it."""
+    root = str(tmp_path)
+    assert T.picks([A, B, C], root) == []  # no validation yet
+    rl(root, A, A_PTS)
+    rl(root, C, C_PTS)
+    open_bins = [(C, 8192, 8000.0, 57.0, False), (A, 16384, 12000.0, 62.7, False)]  # the bins ending at 1e4 and 2e4 TFLOPs
+    assert T.picks([A, B, C], root) == [BASE, FIRST] + open_bins  # B is queued: no record
+    # counting only the runs with a record, the first bin was called final (the teachers of 2026-12-02 that were beaten later)
+    assert T.picks([A, C], root) == [BASE, FIRST, (C, 8192, 8000.0, 57.0, True), open_bins[1]]
+    rl(root, B, B_PTS)  # B starts, beats C in the first bin and is past its end
+    assert T.picks([A, B, C], root) == [BASE, FIRST, (B, 8192, 9000.0, 57.7, True), open_bins[1]]
+    rl(root, B, B_PTS, complete=True)  # a complete run's last validation counts; C (at 16,000 TFLOPs) is not past 2e4
+    assert T.picks([A, B, C], root)[3:] == [(B, 16384, 18000.0, 66.0, False)]
+    rl(root, C, C_PTS, complete=True)
+    assert T.picks([A, B, C], root)[3:] == [(B, 16384, 18000.0, 66.0, True)]
+    rl(root, A, A_PTS, complete=True)
+    assert T.picks([A, B, C], root) == [BASE, FIRST, (B, 8192, 9000.0, 57.7, True), (B, 16384, 18000.0, 66.0, True), (A, 32768, 24000.0, 64.0, True)]
+
+
+def test_the_first_checkpoint_waits_for_the_runs_that_save_it(tmp_path):
+    """4,096 rollouts: final once every run of at most 64 prompts has validated at 8,192 or is complete."""
+    root = str(tmp_path)
+    rl(root, A, A_PTS)
+    rl(root, C, C_PTS[:2])  # C's validation at 4,096 is its last so far: not counted yet, and it may beat A's
+    assert T.picks([A, B, C], root)[1] == (A, 4096, 3000.0, 50.0, False)
+    rl(root, C, C_PTS[:3])
+    assert T.picks([A, B, C], root)[1] == FIRST  # B (128 prompts: a step is 8,192 rollouts) has no such checkpoint
+    assert T.picks([A, B, C, D], root)[1] == FIRST[:4] + (False,)  # D (8 prompts) is queued
+    rl(root, C, C_PTS[:2], complete=True)  # a run that ended at 4,096
+    assert T.picks([A, B, C], root)[1] == FIRST
+
+
+def test_pick_teachers_writes_final_picks_only(ladder, tmp_path, world, capsys):
+    """The script: one size's picks as plans/opd_plan.py's node2_plan reads them, once all are final."""
+    runs, _, root = ladder
+    out = str(tmp_path / "teachers_50m.json")
+    T.main(["50m", "--runs", runs, "--rls", root])
+    assert capsys.readouterr().out.splitlines() == [
+        "  50m FINAL BASE                         r0                 0 TF  41.0", f"  50m FINAL {C[-28:]} r4096           4000 TF  55.0",
+        f"  50m open  {C[-28:]} r8192           8000 TF  57.0", f"  50m open  {A[-28:]} r16384         12000 TF  62.7"]
+    with pytest.raises(SystemExit, match="the 50m's picks are not final"):
+        T.main(["50m", "--runs", runs, "--rls", root, "--out", out])
+    for name, pts in ((A, A_PTS), (B, B_PTS), (C, C_PTS)):
+        rl(root, name, pts, complete=True)
+    T.main(["50m", "--runs", runs, "--rls", root, "--out", out])
+    assert read(out) == [["BASE", 0, 0.0, 41.0], [C, 4096, 4000.0, 55.0], [B, 8192, 9000.0, 57.7], [B, 16384, 18000.0, 66.0], [A, 32768, 24000.0, 64.0]]
+    assert world.calls == []
+    plan, _ = opd_plan.node2_plan(os.path.join(LEDGERS, "opd", "teachers_200m.json"))  # the list node 2 was built from
+    assert len(read(LEDGERS, "opd", "teachers_200m.json")) == 11 and len(plan["jobs"]) == 66
+
+
+# ---- opd_waves: jobs, selection, packing ----
+
+def test_job_is_the_b1_recipe_on_the_bands_data():
+    j = W.job("b3", "100m5B", "100m_5B_B3_b8x4_n16_lr5.66e-05_lv", 327680, "50m5B", 128)
+    name = "opd_b3_100m5B_b8x4_lr5.66e-05_r00327680_to_50m5B_mb128"
+    teacher = "runs/chess_rlb_b3full/rls/100m_5B_B3_b8x4_n16_lr5.66e-05_lv/ckpts/r00327680"
+    assert {k: v for k, v in j.items() if k != "cmds"} == {"run": f"{OPD}/{name}", "done": "COMPLETE.json", "share": 1.0, "gpus": 1,
+                                                          "inputs": ["chess/bases/cot410noinj_50m_5B@1875", teacher]}
+    b1 = opd_plan.opd_job("100m", "100m_5B_noinj_b8x4_n16_lr5.66e-05_lv", 327680, "50m", 128, gate=False, kv=opd_plan.KV_GB, micro=opd_plan.NODE_MICRO["50m"])
+    c, c1 = j["cmds"][0], b1["cmds"][0]
+    assert len(j["cmds"]) == 1 and len(c) == len(c1) and {c[i - 1] for i, (x, y) in enumerate(zip(c, c1)) if x != y} == {"--teacher", "--data", "--out", "--steps", "--wandb-id"}
+    assert [arg(j, f) for f in ("--teacher", "--data", "--out", "--steps", "--wandb-id", "--lr", "--val-rollouts")] == [
+        teacher, "data/chess_rlb_b3full", f"{OPD}/{name}", "500", name, "0.000113", "3200"]
+    f = W.job("b3fkl", "200mfkl", "BASE", 0, "100mfkl", 32)  # the forward-KL students: the teacher's start, into a student
+    assert f["run"] == f"{OPD}/opd_b3fkl_200mfkl_base_to_100mfkl_mb32" and f["inputs"] == ["chess/bases/fkl20m_100m_5B", "chess/bases/fkl20m_200m_5B"]
+    assert [arg(f, x) for x in ("--base", "--teacher", "--lr", "--micro")] == f["inputs"] + ["0.000113", "8"]
+    assert W.job("b4", "50m5B", "BASE", 0, "20m5B", 32)["run"] == "runs/chess_rlb_b4full/opd/opd_b4_50m5B_base_to_20m5B_mb32"
+
+
+def test_variant():
+    o = W.job("b3same", "50m5B", "BASE", 0, "50mfkl", 128)
+    v = W.variant(o, "rkl_lr4x", {"--distill-loss": "rkl", "--lr": 4})
+    name = "opd_b3fkl_50m5B_base_to_50mfkl_mb128_rkl_lr4x"
+    assert v["run"] == f"{OPD}/{name}" == arg(v, "--out") and arg(v, "--wandb-id") == name
+    assert arg(v, "--lr") == "0.000452" and v["cmds"][0][-2:] == ["--distill-loss", "rkl"]  # 4x the run's rate; a new flag is added
+    assert arg(o, "--lr") == "0.000113" and "--distill-loss" not in o["cmds"][0]  # the original job is not changed
+    assert {k: x for k, x in v.items() if k not in ("run", "cmds")} == {k: x for k, x in o.items() if k not in ("run", "cmds")}
+    assert arg(W.variant(o, "s2000", {"--steps": "2000"}), "--steps") == "2000"
+    fastrl = open(os.path.join(SYNTH, "fastrl.py")).read()  # this checkout's trainer knows every flag of the ablations
+    assert all(f'"{flag}"' in fastrl for variants in W.ABLATIONS.values() for _, flags in variants for flag in flags)
+
+
+ABLATED = {size: [(run, r, True) for run, r in ts] for size, ts in W.ABLATED.items()}
+# kind: (the picks the runs were launched from, the ledger, runs, sha256[:12] of their jobs as sorted JSON: the jobs of the
+# plan files launched as chess-opd-<kind>w*, compared with the figs plan files when this file was written)
+RAN = {"b2": ("opd_b2/teachers.json", "opd_b2/launched.json", 138, "1158b1158001"),
+       "b3": ("opd_b3/teachers.json", "opd_b3/launched.json", 138, "eec6b00eaab3"),
+       "b3fkl": ("fkl_b3/teachers.json", "fkl_b3/launched.json", 138, "60024fad454c"),
+       "b3same": ("opd_b3/teachers.json", "fkl_b3/launched_same.json", 48, "5cfd2a7aa965"),
+       "b3long": (None, "fkl_b3/launched_ablation.json", 6, "e29f1c56dcff"), "b3rkl": (None, "fkl_b3/launched_ablation.json", 6, "0b45bb741a72"),
+       "b3hyb": (None, "fkl_b3/launched_ablation.json", 12, "405f0f5b57ab"), "b3cos": (None, "fkl_b3/launched_ablation.json", 6, "0bb75fda040b"),
+       "b3lr": (None, "fkl_b3/launched_ablation.json", 24, "f7c3d39bbea9")}
+
+
+def table(kind):
+    return read(LEDGERS, RAN[kind][0]) if RAN[kind][0] else ABLATED
+
+
+@pytest.mark.parametrize("kind", sorted(RAN))
+def test_new_runs_are_the_runs_launched(kind):
+    """From the picks and an empty ledger: the jobs that were launched. From the ledger: nothing; without two of its runs:
+    those two."""
+    _, ledger, n, digest = RAN[kind]
+    launched, jobs = read(LEDGERS, ledger)["runs"], W.new_runs(kind, table(kind), [])
+    names = [j["run"] for j in jobs]
+    assert len(set(names)) == len(jobs) == n and set(names) <= set(launched)
+    assert hashlib.sha256(json.dumps(sorted(jobs, key=lambda j: j["run"]), sort_keys=True).encode()).hexdigest()[:12] == digest
+    assert W.new_runs(kind, table(kind), launched) == []
+    assert [j["run"] for j in W.new_runs(kind, table(kind), [r for r in launched if r not in (names[1], names[-1])])] == [names[1], names[-1]]
+    if kind in W.ABLATIONS:
+        waves = [w for w in read(LEDGERS, ledger)["waves"] if w["prefix"].startswith(f"chess-opd-{kind}w") and "cancelled" not in w]
+        assert sum(w["runs"] for w in waves) == n and len(W.groups(jobs, W.KINDS[kind].per)) == sum(w["pods"] for w in waves)  # two runs per GPU
+
+
+def test_ledger_runs_that_are_not_new_runs():
+    """B3's distillations of teachers that were beaten later, and the ablations' cancelled wave, are in the ledgers only."""
+    b3 = {j["run"] for j in W.new_runs("b3", table("b3"), [])}
+    assert len(set(read(LEDGERS, "opd_b3/launched.json")["runs"]) - b3) == 12
+    abl = read(LEDGERS, "fkl_b3/launched_ablation.json")
+    today = {j["run"] for kind in W.ABLATIONS for j in W.new_runs(kind, ABLATED, [])}
+    cancelled = [w for w in abl["waves"] if "cancelled" in w]
+    assert len(today) == 54 and today <= set(abl["runs"]) and [(w["prefix"], w["runs"]) for w in cancelled] == [("chess-opd-b3hybw2-", 24)]
+    assert len(set(abl["runs"]) - today) == 24 and all(re.search(r"_(fkl|rkl)_off\d+$", r) for r in set(abl["runs"]) - today)
+
+
+def test_only_final_teachers_are_distilled():
+    picks = {"50m": [BASE, FIRST, (C, 8192, 8000.0, 57.0, False), (A, 16384, 12000.0, 62.7, False)], "100m": [], "200m": []}
+    assert [j["run"] for j in W.new_runs("b3", picks, [])] == [f"{OPD}/opd_b3_50m5B_{cell}_to_20m5B_mb{mb}" for cell in ("base", "b64x4_lr8e-05_r00004096") for mb in (32, 128)]
+    assert [j["run"] for j in W.new_runs("b3same", picks, [])] == [f"{OPD}/opd_b3fkl_50m5B_{cell}_to_50mfkl_mb{mb}" for cell in ("base", "b64x4_lr8e-05_r00004096") for mb in (32, 128)]
+    assert W.new_runs("b3", {t: [p[:4] + (False,) for p in ps] for t, ps in picks.items()}, []) == []
+    full = table("b3fkl")
+    held = {**full, "200m": [p[:4] + [i != 5] for i, p in enumerate(full["200m"])]}  # one of the 200m's picks still open
+    gone = {j["run"] for j in W.new_runs("b3fkl", full, [])} - {j["run"] for j in W.new_runs("b3fkl", held, [])}
+    cell = "{}_lr{}_r{:08d}".format(*re.search(r"_(b\d+x4)_n16_lr([0-9.e-]+)_lv$", full["200m"][5][0]).groups(), full["200m"][5][1])
+    assert gone == {f"{OPD}/opd_b3fkl_200mfkl_{cell}_to_{s}_mb{mb}" for s in ("20m5B", "50mfkl", "100mfkl") for mb in (32, 128)}
+
+
+def test_groups():
+    """Runs with a 200m teacher three per GPU, the others five; one 100m student per GPU at most; each GPU shared evenly."""
+    jobs = W.new_runs("b3fkl", table("b3fkl"), [])
+    G = W.groups(jobs, 5)
+    sizes = lambda j: re.search(r"opd_b3fkl_(\d+m)fkl_.*_to_(\d+m)", j["run"]).groups()
+    assert sorted(j["run"] for g in G for j in g) == sorted(j["run"] for j in jobs) and len(G) == 22 + 15  # 66 runs by threes, 72 by fives
+    for g in G:
+        heavy = {sizes(j)[0] == "200m" for j in g}
+        assert len(heavy) == 1 and len(g) <= (3 if heavy == {True} else 5) and sum(sizes(j)[1] == "100m" for j in g) <= 1
+        assert all(j["share"] == 1 / len(g) for j in g)
+    same = W.groups(W.new_runs("b3same", table("b3same"), []), 5)  # 24 of its 48 runs have a 100m student: 24 one-GPU pods
+    assert len(same) == 24 == read(LEDGERS, "fkl_b3/launched_same.json")["waves"][0]["pods"] and {len(g) for g in same} == {2}
+    assert W.groups([], 5) == []
+
+
+# ---- opd_waves: the script ----
+
+def wave_args(d, ladder, *more, kind="b3"):
+    return [kind, "--state-dir", d, "--code-ref", CODE, "--runs", ladder[0], "--cache", ladder[1], *more]
+
+
+def test_a_dry_run_touches_nothing(d, ladder, tmp_path, world, capsys):
+    with open(f"{d}/launched.json", "w") as f:
+        json.dump({"runs": [f"{OPD}/opd_b3_50m5B_base_to_20m5B_mb32"], "waves": [{"wave": 0}]}, f)
+    before = files(tmp_path)
+    W.main(wave_args(d, ladder))
+    assert capsys.readouterr().out.splitlines() == [
+        "  50m FINAL BASE                         r0                 0 TF  41.0", f"  50m FINAL {C[-28:]} r4096           4000 TF  55.0",
+        f"  50m open  {C[-28:]} r8192           8000 TF  57.0", f"  50m open  {A[-28:]} r16384         12000 TF  62.7", "new runs: 3 in 1 one-GPU groups"]
+    assert world.calls == [] and world.spawned == [] and files(tmp_path) == before and os.listdir(d) == ["launched.json"]
+    W.main(wave_args(d, ladder, "--sync"))  # refreshes the mirror from S3, and nothing else
+    assert world.synced == [(f"{paths.S3}/runs/chess_rlb_b3full/rls", ladder[2], ["--exclude", "*", "--include", "*_5B_B3_*/best.json", "--include", "*_5B_B3_*/COMPLETE.json"], None)]
+    assert len(world.calls) == 1 and files(tmp_path) == before
+    os.remove(f"{d}/launched.json")
+    W.main(wave_args(d, ladder, "--init"))  # what a new ledger's first wave would be
+    assert capsys.readouterr().out.splitlines()[-1] == "new runs: 4 in 1 one-GPU groups" and os.listdir(d) == [] and len(world.calls) == 1
+
+
+def test_a_missing_ledger_is_not_an_empty_one(d, ladder, world):
+    """Without its ledger a kind would launch every run again: it refuses, with and without --launch."""
+    for more in ([], ["--launch"]):
+        with pytest.raises(SystemExit, match="no .*/launched.json: without the ledger every run would be launched again"):
+            W.main(wave_args(d, ladder, *more))
+    with pytest.raises(SystemExit, match="no .*/launched_same.json"):  # another kind's ledger does not count
+        open(f"{d}/launched.json", "w").close()
+        W.main(wave_args(d, ladder, "--launch", kind="b3same"))
+    with pytest.raises(SystemExit, match="no .*/launched_ablation.json"):
+        W.main(["b3lr", "--state-dir", d, "--code-ref", CODE, "--launch"])
+    assert world.calls == [] and world.spawned == [] and os.listdir(d) == ["launched.json"]
+    with pytest.raises(SystemExit, match="launched.json exists: --init would start it over"):
+        W.main(wave_args(d, ladder, "--init", "--launch"))
+    assert world.calls == [] and os.path.getsize(f"{d}/launched.json") == 0
+
+
+def test_launch_waves(d, ladder, world, capsys):
+    W.main(wave_args(d, ladder, "--init", "--launch"))
+    prefix, plan = "chess-opd-b3w0-", f"{d}/plans/chess-opd-b3w0-p0.json"
+    runs = [f"{OPD}/opd_b3_50m5B_{cell}_to_20m5B_mb{mb}" for cell in ("base", "b64x4_lr8e-05_r00004096") for mb in (32, 128)]
+    assert sorted(os.listdir(d)) == ["launched.json", "plans", "race_chess-opd-b3w0.out", "teachers.json"] and os.listdir(f"{d}/plans") == [os.path.basename(plan)]
+    assert read(plan)["data"] == ["chess_rlb_b3full"] and [(j["run"], j["share"]) for j in read(plan)["jobs"]] == [(runs[i], 0.25) for i in (1, 3, 0, 2)]
+    assert world.launched == [{"CODE_REF": CODE, "TAG": f"{prefix}{side}0", "GPUS": "1", "PLAN": plan, "ALLOW_BORROWING": borrow, "DEADLINE_HOURS": None}
+                              for side, borrow in (("g", "true"), ("d", "false"))]
+    assert world.spawned == [["setsid", "nohup", sys.executable, os.path.join(SYNTH, "drivers", "racer.py"), "--state-dir", d, "--prefix", prefix, "--pairs", "1", "--launch"]]
+    led = read(d, "launched.json")
+    assert led == {"runs": runs, "waves": [{"wave": 0, "prefix": prefix, "pods": 1, "runs": 4, "code": CODE, "time": led["waves"][0]["time"]}]}
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ", led["waves"][0]["time"])
+    picks = [list(BASE), list(FIRST), [C, 8192, 8000.0, 57.0, False], [A, 16384, 12000.0, 62.7, False]]
+    assert read(d, "teachers.json") == {"50m": picks, "100m": [], "200m": []}
+    assert len(world.synced) == 1 and world.calls[0][:3] == ["aws", "s3", "sync"]  # the mirror is refreshed before the picks
+    out = capsys.readouterr().out.splitlines()
+    assert out[4:] == ["new runs: 4 in 1 one-GPU groups", f"  started supervisor rl-{prefix}g0 (state {world.sup}/{prefix}g0-20261204, code {CODE})"[:92],
+                       f"  started supervisor rl-{prefix}d0 (state {world.sup}/{prefix}d0-20261204, code {CODE})"[:92], "wave 0: 4 runs in 1 one-GPU pods"]
+
+    before = files(d)
+    W.main(wave_args(d, ladder, "--launch"))  # nothing became final: no wave
+    assert capsys.readouterr().out.splitlines()[-1] == "new runs: 0 in 0 one-GPU groups" and len(world.launched) == 2 and len(world.spawned) == 1
+    assert {f: x[0] for f, x in files(d).items()} == {f: x[0] for f, x in before.items()}
+
+    rl(ladder[2], B, B_PTS)  # the queued run starts and passes the first bin: its teacher goes out, in a wave of its own
+    W.main(wave_args(d, ladder, "--launch"))
+    new = [f"{OPD}/opd_b3_50m5B_b128x4_lr8e-05_r00008192_to_20m5B_mb{mb}" for mb in (32, 128)]
+    led = read(d, "launched.json")
+    assert led["runs"] == runs + new and [(w["wave"], w["prefix"], w["pods"], w["runs"]) for w in led["waves"]] == [(0, prefix, 1, 4), (1, "chess-opd-b3w1-", 1, 2)]
+    assert [j["run"] for j in read(d, "plans", "chess-opd-b3w1-p0.json")["jobs"]] == new[::-1] and read(d, "teachers.json")["50m"][2] == [B, 8192, 9000.0, 57.7, True]
+    assert [x["TAG"] for x in world.launched[2:]] == ["chess-opd-b3w1-g0", "chess-opd-b3w1-d0"] and world.spawned[1][-4:] == ["chess-opd-b3w1-", "--pairs", "1", "--launch"]
+
+    W.main(wave_args(d, ladder, "--init", "--launch", kind="b3same"))  # the same ladder's teachers into the same-size students
+    assert read(d, "launched_same.json")["waves"][0]["prefix"] == "chess-opd-b3samew0-" and read(d, "teachers_same.json") == {"50m": read(d, "teachers.json")["50m"], "100m": []}
+    assert read(d, "launched_same.json")["runs"][:2] == [f"{OPD}/opd_b3fkl_50m5B_base_to_50mfkl_mb{mb}" for mb in (32, 128)] and read(d, "launched.json") == led
+
+
+def test_an_interrupted_wave_is_not_launched_again(d, ladder, world):
+    """Plans of a wave the ledger does not record: its pods may be running, and the launcher would replace their supervisors."""
+    W.main(wave_args(d, ladder, "--init", "--launch"))
+    with open(f"{d}/launched.json", "w") as f:  # as if the first call had died before recording the wave
+        json.dump({"runs": [], "waves": []}, f)
+    with pytest.raises(SystemExit, match="chess-opd-b3w0-p0.json exists and .*launched.json has no wave 0: its launch was interrupted"):
+        W.main(wave_args(d, ladder, "--launch"))
+    assert len(world.launched) == 2 and len(world.spawned) == 1 and read(d, "launched.json") == {"runs": [], "waves": []}
+
+
+def test_the_ladder_must_be_the_kinds(d, ladder, world, capsys):
+    with pytest.raises(SystemExit, match=r"runs_b3.json is not the ledger of the <size>_fkl_B3_\* ladder"):  # the forward-KL students' ladder is another
+        W.main(wave_args(d, ladder, "--init", "--launch", kind="b3fkl"))
+    with pytest.raises(SystemExit, match=r"is not the ledger of the <size>_5B_B2_\* ladder"):
+        W.main(wave_args(d, ladder, "--init", "--launch", kind="b2"))
+    for args in (["b3", "--state-dir", d, "--code-ref", CODE, "--init"], [*wave_args(d, ladder)[:-2], "--init"],  # no mirror by default
+                 wave_args(d + "/none", ladder), ["b3", "--state-dir", d, "--runs", ladder[0]], ["b5", *wave_args(d, ladder)[1:]]):
+        with pytest.raises(SystemExit):
+            W.main(args)
+    assert capsys.readouterr().err.count("b3 needs --runs and --cache") == 2 and world.calls == [] and os.listdir(d) == []
+
+
+def test_the_ledger_must_be_the_kinds(d, ladder, world):
+    """b2, b3, b4 and b3fkl all call their ledger launched.json: in another kind's state dir every run would be new."""
+    for other in ("opd_b2", "fkl_b3", "opd_b4"):
+        shutil.copy(os.path.join(LEDGERS, other, "launched.json"), f"{d}/launched.json")
+        before = files(d)
+        for more in ([], ["--launch"]):
+            with pytest.raises(SystemExit, match=r"launched.json is another kind's ledger: its runs are not all opd_b3_\* of chess_rlb_b3full"):
+                W.main(wave_args(d, ladder, *more))
+        assert world.calls == [] and files(d) == before
+    shutil.copy(os.path.join(LEDGERS, "opd_b3", "launched.json"), f"{d}/launched.json")  # its own
+    W.main(wave_args(d, ladder))
+    shutil.copy(os.path.join(LEDGERS, "fkl_b3", "launched_same.json"), f"{d}/launched_ablation.json")  # the ablations vary these runs
+    W.main(["b3lr", "--state-dir", d, "--code-ref", CODE])
+    assert world.calls == []
+
+
+def test_ablation_waves(d, world, capsys):
+    """The ablations share a ledger and take no ladder; the long variant first copies the runs it continues on S3."""
+    W.main(["b3long", "--state-dir", d, "--code-ref", CODE, "--init", "--launch"])
+    runs = [j["run"] for j in W.new_runs("b3long", ABLATED, [])]
+    copies = [(f"{paths.S3}/{r[:-len('_s2000')]}", f"{paths.S3}/{r}", ["--exclude", "COMPLETE.json", "--exclude", "wandb/*", "--exclude", "job.log", "--exclude", "ckpts/*"], "ml-worker") for r in runs]
+    assert world.synced == copies and len(runs) == 6 and all(c[:3] == ["aws", "s3", "sync"] for c in world.calls[:6])  # before any pod
+    assert [x["TAG"] for x in world.launched] == [f"chess-opd-b3longw0-{side}{k}" for k in range(3) for side in "gd"]
+    plans = [read(d, "plans", f"chess-opd-b3longw0-p{k}.json")["jobs"] for k in range(3)]  # two per GPU, one 100m student each
+    assert all([j["share"] for j in g] == [0.5, 0.5] and ["_to_100mfkl_" in j["run"] for j in g] == [True, False] for g in plans)
+    assert all(arg(j, "--steps") == "2000" for g in plans for j in g)
+    W.main(["b3lr", "--state-dir", d, "--code-ref", "89abcdef", "--launch"])  # the next wave of the same ledger
+    led = read(d, "launched_ablation.json")
+    assert [(w["wave"], w["prefix"], w["pods"], w["runs"], w["code"]) for w in led["waves"]] == [(0, "chess-opd-b3longw0-", 3, 6, CODE), (1, "chess-opd-b3lrw1-", 12, 24, "89abcdef")]
+    assert led["runs"] == runs + [j["run"] for j in W.new_runs("b3lr", ABLATED, [])] and len(world.synced) == 6 and world.launched[-1]["CODE_REF"] == "89abcdef"
+    assert sorted(os.listdir(d)) == ["launched_ablation.json", "plans", "race_chess-opd-b3longw0.out", "race_chess-opd-b3lrw1.out"]
+    jobs = [j for k in range(12) for j in read(d, "plans", f"chess-opd-b3lrw1-p{k}.json")["jobs"]]
+    assert sorted({(arg(j, "--lr"), arg(j, "--distill-loss")) for j in jobs}) == [("0.000226", "rkl"), ("0.000452", "rkl"), ("0.000904", "rkl"), ("0.001695", "rkl")]
+
+    shutil.copy(os.path.join(LEDGERS, "fkl_b3", "launched_ablation.json"), f"{d}/launched_ablation.json")  # what ran: nothing is new
+    capsys.readouterr()
+    for kind in W.ABLATIONS:
+        W.main([kind, "--state-dir", d, "--code-ref", CODE, "--launch"])
+    assert capsys.readouterr().out == "new runs: 0 in 0 one-GPU groups\n" * 5 and len(world.launched) == 30
+
+
+def test_a_wave_records_only_the_groups_the_launcher_accepted(d, world, capsys):
+    """A refused tag is named and the call fails. A group with one copy submitted is launched; a group with none is not
+    recorded, so its runs are new for the next wave."""
+    world.fail |= {"chess-opd-b3rklw0-g0", "chess-opd-b3rklw0-g1", "chess-opd-b3rklw0-d1"}
+    with pytest.raises(SystemExit, match="^wave 0: not submitted: chess-opd-b3rklw0-g0 chess-opd-b3rklw0-g1 chess-opd-b3rklw0-d1$"):
+        W.main(["b3rkl", "--state-dir", d, "--code-ref", CODE, "--init", "--launch"])
+    plans = [read(d, "plans", f"chess-opd-b3rklw0-p{k}.json")["jobs"] for k in range(3)]
+    led = read(d, "launched_ablation.json")
+    assert sorted(led["runs"]) == sorted(j["run"] for k in (0, 2) for j in plans[k]) and len(world.launched) == 6
+    assert [(w["prefix"], w["pods"], w["runs"]) for w in led["waves"]] == [("chess-opd-b3rklw0-", 2, 4)]
+    assert world.spawned[0][-5:] == ["--prefix", "chess-opd-b3rklw0-", "--pairs", "3", "--launch"]  # the watcher leaves pair 1 out
+    assert capsys.readouterr().out.splitlines()[-1] == "wave 0: 4 runs in 2 one-GPU pods"
+    world.fail = {f"chess-opd-b3rklw1-{side}0" for side in "gd"}  # the next wave is group 1's runs; nothing of it is submitted
+    with pytest.raises(SystemExit, match="^wave 1: no pod was submitted \\(chess-opd-b3rklw1-g0 chess-opd-b3rklw1-d0\\)$"):
+        W.main(["b3rkl", "--state-dir", d, "--code-ref", CODE, "--launch"])
+    assert read(d, "launched_ablation.json") == led and len(world.spawned) == 1 and not os.path.exists(f"{d}/plans/chess-opd-b3rklw1-p0.json")
+    world.fail = set()
+    W.main(["b3rkl", "--state-dir", d, "--code-ref", CODE, "--launch"])  # the same wave again
+    led = read(d, "launched_ablation.json")
+    assert sorted(led["runs"]) == sorted(j["run"] for g in plans for j in g) and [w["runs"] for w in led["waves"]] == [4, 2]
+    assert [j["run"] for j in read(d, "plans", "chess-opd-b3rklw1-p0.json")["jobs"]] == [j["run"] for j in plans[1]]
+
+
+def test_a_ledger_behind_does_not_replace_live_supervisors(d, world):
+    """The ablation ledger as it stood two waves back, in a state dir without their plans: the next wave's tags are those
+    of wave 6, three of whose supervisors are up and one of whose pairs was cancelled (STOP in its state dir, no session).
+    The launcher would kill the sessions and submit second jobs, and clear the STOP file: the call names the tags and
+    stops before it writes a plan or runs the launcher. The same for a new ledger: the long variant does not copy the
+    finished runs over the run dirs of the wave that continued them."""
+    led = read(LEDGERS, "fkl_b3", "launched_ablation.json")
+    late = [r for r in led["runs"] if r.endswith(("_rkl_lr8x", "_rkl_lr15x"))]
+    with open(f"{d}/launched_ablation.json", "w") as f:
+        json.dump({"runs": [r for r in led["runs"] if r not in late], "waves": led["waves"][:6]}, f)
+    live = [f"chess-opd-b3lrw6-d{k}" for k in range(3)]
+    world.sessions |= {f"rl-{t}" for t in live}
+    for t in live + ["chess-opd-b3lrw6-g3", "chess-opd-b3longw0-d1"]:
+        (world.sup / f"{t}-20261204").mkdir()
+    (world.sup / "chess-opd-b3lrw6-g3-20261204" / "STOP").touch()
+    before = files(d)
+    with pytest.raises(SystemExit, match=f"^wave 6: {' '.join(live)} chess-opd-b3lrw6-g3 were launched before .*launched_ablation.json is behind its pods$"):
+        W.main(["b3lr", "--state-dir", d, "--code-ref", CODE, "--launch"])
+    assert len(late) == 12 and world.launched == [] and files(d) == before
+    assert world.sessions >= {f"rl-{t}" for t in live} and os.path.exists(world.sup / "chess-opd-b3lrw6-g3-20261204" / "STOP")
+    os.remove(f"{d}/launched_ablation.json")
+    with pytest.raises(SystemExit, match="^wave 0: chess-opd-b3longw0-d1 were launched before"):
+        W.main(["b3long", "--state-dir", d, "--code-ref", CODE, "--init", "--launch"])
+    assert world.synced == [] and world.launched == [] and world.spawned == [] and not os.path.exists(f"{d}/plans")
+
+
+# ---- the race of a wave's pairs ----
+
+def test_the_race_of_a_waves_pairs(d, world, monkeypatch):
+    """racer.py as a wave starts it: of each pair the copy that starts second is cancelled; a copy still being submitted
+    (no job id) is waited for."""
+    W.main(["b3rkl", "--state-dir", d, "--code-ref", CODE, "--init", "--launch"])
+    g, dd = ([f"chess-opd-b3rklw0-{side}{k}" for k in range(3)] for side in "gd")
+    assert R.decide(g[0], dd[0], (None, None, None, "/sup"), (None, None, None, "/sup"), set()) is None  # neither has started
+    world.started(dd[0], "2026-12-04T21:00:00.000001")  # pair 0: both started, the dedicated copy first
+    world.started(g[0], "2026-12-04T21:00:09.000001")
+    world.up.add(g[1])  # pair 1: the borrowing copy's pod runs
+    os.remove(world.sup / f"{g[2]}-20261204" / "launch.log")  # pair 2: the dedicated copy starts while the other is being submitted
+    polls = []
+
+    def sleep(seconds):
+        polls.append(seconds)
+        if len(polls) == 1:
+            world.up.add(dd[2])
+        elif len(polls) == 3:
+            (world.sup / f"{g[2]}-20261204" / "launch.log").write_text("submitted job_id=job_late\n")
+
+    monkeypatch.setattr(R.time, "sleep", sleep)
+    R.main(world.spawned[0][4:])
+    assert polls == [30] * 4 and world.cancelled == ["job_x1", "job_x4", "job_late"]
+    assert sorted(t for t in g + dd if os.path.exists(world.sup / f"{t}-20261204" / "STOP")) == sorted([g[0], dd[1], g[2]])
+    log = [x.split(" ", 1)[1] for x in open(f"{d}/race_chess-opd-b3rklw0.log").read().splitlines()]
+    assert log == ["start, 3 pairs", f"cancel {g[0]} (job_x1): both started; keeping the earlier copy, {dd[0]} -> True",
+                   f"cancel {dd[1]} (job_x4): {g[1]} started first -> True", f"cancel {g[2]} (job_late): {dd[2]} started first -> True", "all pairs decided"]
+
+
+def newer_fstrings(src):
+    """The lines of f-strings only Python 3.12 parses: the string's own quote, a backslash or a comment inside a field."""
+    lines, quotes = [], []
+    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+        if tok.type == tokenize.FSTRING_START:
+            quote = tok.string.lstrip("rRfF")
+            if any(q in quote for q in quotes):
+                lines.append(tok.start[0])
+            quotes.append(quote)
+        elif tok.type == tokenize.FSTRING_END:
+            quotes.pop()
+        elif quotes and tok.type != tokenize.FSTRING_MIDDLE and (tok.type == tokenize.COMMENT or "\\" in tok.string or any(q in tok.string for q in quotes)):
+            lines.append(tok.start[0])
+    return lines
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="older interpreters refuse the newer syntax themselves")
+@pytest.mark.parametrize("path", sorted(os.path.relpath(f, SYNTH) for f in glob.glob(os.path.join(SYNTH, "drivers", "*.py")) + glob.glob(os.path.join(SYNTH, "plans", "*.py")))
+                         + ["files.py", "reports/curves.py"])
+def test_the_drivers_run_on_python_3_10(path):
+    """The devbox's python3 is 3.10: a watcher that needs 3.12 dies at once when started with it, and both copies of
+    every pair run (a double quote inside a double-quoted f-string did that). Every driver, and what the drivers import."""
+    assert newer_fstrings('LOG = f"race_{PREFIX.rstrip("-")}.log"\nOK = f"race_{PREFIX.rstrip(\'-\')}.log"\n') == [1]
+    src = open(os.path.join(SYNTH, path)).read()
+    ast.parse(src, feature_version=(3, 10))
+    assert newer_fstrings(src) == []
+
+
+def test_the_package_docstring_lists_every_driver():
+    import drivers
+    listed = re.findall(r"^  (\w+\.py) ", drivers.__doc__, re.M)
+    assert sorted(listed) == sorted(set(os.listdir(os.path.join(SYNTH, "drivers"))) - {"__init__.py", "__pycache__"})
+    launchers = [f for f in listed if '"--launch"' in open(os.path.join(SYNTH, "drivers", f)).read()]
+    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 5
+
+
+@pytest.mark.parametrize("mod", ["opd_waves", "pick_teachers"])
+def test_import_does_nothing(mod, world, tmp_path, monkeypatch):
+    """Importing a driver runs no command and writes nothing, the scripts only run under __main__, and none names a
+    checkout: the synth dir is the file's own."""
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.chdir(tmp_path)
+    spec = importlib.util.spec_from_file_location(f"again_{mod}", os.path.join(SYNTH, "drivers", f"{mod}.py"))
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    assert world.calls == [] and world.spawned == [] and os.listdir(tmp_path) == ["supervisors"]
+    src = open(os.path.join(SYNTH, "drivers", f"{mod}.py")).read()
+    assert "/mnt/" not in src and "/home/" not in src and src.endswith('\n\nif __name__ == "__main__":\n    main()\n')
+
+
+# ---- ledgers ----
+
+def runs_in(path, x):
+    """The runs a ledger file records, as its README row counts them."""
+    if isinstance(x, list):  # one size's picks
+        return len(x)
+    if "continue" in x:  # the 500-step continuation: runs continued and runs started
+        return len(x["continue"]) + len(x["fresh"])
+    if "pods" in x:  # the sweep driver's state: the runs of its pods
+        return len({r for pod in x["pods"].values() for r in pod["runs"]})
+    return len(x["runs"]) if "runs" in x else sum(map(len, x.values()))  # a launch ledger; every size's picks
+
+
+def test_ledgers_are_small_json_without_secrets_and_listed():
+    """ledgers/README.md has one row per file, with the file's run count."""
+    found = sorted(os.path.relpath(os.path.join(p, f), LEDGERS) for p, _, fs in os.walk(LEDGERS) for f in fs if f != "README.md")
+    rows = dict(re.findall(r"^\| `([^`]+)` \|[^|]*\| ([\d,]+) ", open(os.path.join(LEDGERS, "README.md")).read(), re.M))
+    assert sorted(rows) == found and len(found) == 18
+    for f in found:
+        raw = open(os.path.join(LEDGERS, f)).read()
+        assert len(raw) < 2 ** 20 and not re.search(r"hf_[A-Za-z0-9]{20,}|wandb_v1_|AKIA|sk-[A-Za-z0-9]{16,}|ghp_|PRIVATE KEY", raw), f
+        assert "/mnt/" not in raw and "/home/" not in raw, f  # no devbox path: they hold a login
+        assert runs_in(f, json.loads(raw)) == int(rows[f].replace(",", "")), f
