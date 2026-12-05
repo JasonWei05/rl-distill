@@ -170,6 +170,13 @@ print(schema)
             fi
             PREFLIGHT_SCRIPT="${PROJECT_ROOT}/rl-distill-scripts/data/preflight_gemma4_distill_training_view.py"
             ;;
+        distill-training-view-union-v1)
+            if [ -n "${SOURCE_DATASET_INDEX:-}${PREFLIGHT_RECEIPT_CACHE}${TRAINING_ENGINE_AUDIT_RECEIPT}" ]; then
+                echo "Overlay inputs are not valid for a training-view union" >&2
+                exit 2
+            fi
+            PREFLIGHT_SCRIPT="${PROJECT_ROOT}/rl-distill-scripts/data/preflight_distill_view_union.py"
+            ;;
         *)
             echo "Unsupported DATASET_INDEX schema_version: ${DATASET_SCHEMA_VERSION}" >&2
             exit 2

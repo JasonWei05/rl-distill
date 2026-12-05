@@ -21,7 +21,23 @@ GEMMA4_CUDA_VARIANT="${GEMMA4_CUDA_VARIANT:-cu130}"
 PT_INDEX="https://download.pytorch.org/whl/${GEMMA4_CUDA_VARIANT}"
 VLLM_SPEC="vllm==0.25.1"
 if [ "${GEMMA4_CUDA_VARIANT}" = "cu129" ]; then
-  VLLM_SPEC="https://github.com/vllm-project/vllm/releases/download/v0.25.1/vllm-0.25.1+cu129-cp38-abi3-manylinux_2_28_$(uname -m).whl"
+  VLLM_SPEC="https://github.com/vllm-project/vllm/releases/download/v0.25.1/vllm-0.25.1%2Bcu129-cp38-abi3-manylinux_2_28_$(uname -m).whl"
+fi
+# ScaleTrain can install the identical pinned wheel from a verified internal mirror
+# when GitHub's release download endpoint is unavailable.
+if [ -n "${GEMMA4_VLLM_WHEEL_S3_URI:-}" ]; then
+  [[ "${GEMMA4_CUDA_VARIANT}" = cu129 && "$(uname -m)" = x86_64 ]] || {
+    echo "The mirrored vLLM wheel requires cu129 on x86_64." >&2; exit 2;
+  }
+  : "${GEMMA4_VLLM_WHEEL_SHA256:?Set the official SHA-256 for the mirrored wheel}"
+  VLLM_WHEEL_DIR="${TMPDIR:-/tmp}/rl-distill-wheels"
+  mkdir -p "${VLLM_WHEEL_DIR}"
+  VLLM_SPEC="${VLLM_WHEEL_DIR}/vllm-0.25.1+cu129-cp38-abi3-manylinux_2_28_x86_64.whl"
+  "${PROJECT_ROOT}/.venv/bin/aws" s3 cp --only-show-errors \
+    "${GEMMA4_VLLM_WHEEL_S3_URI}" "${VLLM_SPEC}.partial"
+  printf '%s  %s\n' "${GEMMA4_VLLM_WHEEL_SHA256}" "${VLLM_SPEC}.partial" | sha256sum --check --status
+  mv "${VLLM_SPEC}.partial" "${VLLM_SPEC}"
+  echo "VLLM_WHEEL_MIRROR_READY sha256=${GEMMA4_VLLM_WHEEL_SHA256}"
 fi
 
 echo "### [$(date +%H:%M:%S)] create venv ${VENV} (variant ${GEMMA4_CUDA_VARIANT})"

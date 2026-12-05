@@ -565,6 +565,24 @@ class RayDAPOTrainer(RayPPOTrainer):
     def compute_kl_related_metrics(self, batch: DataProto, metrics: dict, timing_raw: dict):
         batch.batch["response_mask"] = compute_response_mask(batch)
 
+        rollout_corr_config = self.config.algorithm.get("rollout_correction", None)
+        if rollout_corr_config is not None and rollout_corr_config.get("bypass_mode", False):
+            # Bypass mode (IcePop RL without an old-policy pass, as in INTELLECT-3 / single-rollout async RL):
+            # old_log_probs := vLLM rollout_log_probs; the actor's bypass_mode loss forms w = pi_train/pi_vLLM from
+            # the training forward pass itself. The workers' policy_loss config is set at launch (run-file), since
+            # workers hold their own config copy.
+            from verl.trainer.ppo.rollout_corr_helper import apply_bypass_mode
+
+            actor_policy_loss = self.config.actor_rollout_ref.actor.policy_loss
+            if actor_policy_loss.get("loss_mode") != "bypass_mode":
+                raise ValueError("rollout_correction.bypass_mode=True requires actor.policy_loss.loss_mode=bypass_mode")
+            apply_bypass_mode(batch=batch, rollout_corr_config=rollout_corr_config, policy_loss_config=actor_policy_loss)
+            if self.use_reference_policy:
+                with marked_timer("ref", timing_raw, "olive"):
+                    ref_log_prob = self._compute_ref_log_prob(batch)
+                    batch = batch.union(ref_log_prob)
+            return batch
+
         # recompute old_log_probs
         with marked_timer("old_log_prob", timing_raw, "blue"):
             old_log_prob, old_log_prob_mfu = self._compute_old_log_prob(batch)
@@ -964,7 +982,13 @@ class RayDAPOTrainer(RayPPOTrainer):
                     from verl.trainer.ppo.rollout_corr_helper import compute_rollout_correction_and_add_to_batch
 
                     rollout_corr_config = self.config.algorithm.get("rollout_correction", None)
-                    if rollout_corr_config is not None and "rollout_log_probs" in batch.batch:
+                    # Decoupled mode only: in bypass mode the actor computes IS weights / masks / metrics in its loss
+                    # from the evolving pi_theta vs pi_rollout (upstream RayPPOTrainer does the same).
+                    if (
+                        rollout_corr_config is not None
+                        and "rollout_log_probs" in batch.batch
+                        and not rollout_corr_config.get("bypass_mode", False)
+                    ):
                         batch, is_metrics = compute_rollout_correction_and_add_to_batch(batch, rollout_corr_config)
                         # IS and off-policy metrics already have rollout_corr/ prefix
                         metrics.update(is_metrics)

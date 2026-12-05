@@ -43,6 +43,7 @@ case "${GEMMA4_MODEL}" in
   Qwen/Qwen3-30B-A3B-Base) MODEL_TAG=qwen3-30b-a3b-base; WRAP_LAYER_CLS_DEFAULT=Qwen3MoeDecoderLayer ;;
   Qwen/Qwen3-4B-Base) MODEL_TAG=qwen3-4b-base; WRAP_LAYER_CLS_DEFAULT=Qwen3DecoderLayer ;;
   Qwen/Qwen3-1.7B-Base) MODEL_TAG=qwen3-1.7b-base; WRAP_LAYER_CLS_DEFAULT=Qwen3DecoderLayer ;;
+  Qwen/Qwen3-0.6B-Base) MODEL_TAG=qwen3-0.6b-base; WRAP_LAYER_CLS_DEFAULT=Qwen3DecoderLayer ;;
   Qwen/Qwen3-8B-Base) MODEL_TAG=qwen3-8b-base; WRAP_LAYER_CLS_DEFAULT=Qwen3DecoderLayer ;;
   Qwen/Qwen3-14B-Base) MODEL_TAG=qwen3-14b-base; WRAP_LAYER_CLS_DEFAULT=Qwen3DecoderLayer ;;
   *)
@@ -68,7 +69,16 @@ fi
 
 DIFFICULTY_DATASET_SOURCE="${DIFFICULTY_DATASET_SOURCE:-legacy}"
 DIFFICULTY_DATASET="${DIFFICULTY_DATASET:-strict4of4}"
-if [ "${DIFFICULTY_DATASET_SOURCE}" = qwen3_30b_bands ]; then
+if [ "${DIFFICULTY_DATASET_SOURCE}" = qwen3_30b_bands_v2 ]; then
+  case "${DIFFICULTY_DATASET}" in
+    easy|medium|hard|very_hard|extreme|veryhard)
+      DATASET_TAG="qwen30b-v2-${DIFFICULTY_DATASET}"
+      TRAIN_BASENAME="deepscaler_qwen3_30b_v2_${DIFFICULTY_DATASET}_train.parquet"
+      IN_DIST_VAL_BASENAME="deepscaler_qwen3_30b_v2_${DIFFICULTY_DATASET}_val300_x${VALIDATION_REPEATS:-16}.parquet"
+      ;;
+    *) echo "FATAL: unsupported v2 difficulty ${DIFFICULTY_DATASET}" >&2; exit 2 ;;
+  esac
+elif [ "${DIFFICULTY_DATASET_SOURCE}" = qwen3_30b_bands ]; then
   case "${DIFFICULTY_DATASET}" in
     easy|medium|hard|very_hard)
       DATASET_TAG="qwen30b-${DIFFICULTY_DATASET}"
@@ -422,6 +432,24 @@ fi
 # on-policy update. The current recipe (PG-k1: LOSS_MODE=k1 + USE_POLICY_GRADIENT=True) is set by
 # scale_train/launch_qwen3_onpolicy_distill.sh; see docs/RECIPES.md §3.
 ONPOLICY_DISTILL_ENABLE="${ONPOLICY_DISTILL_ENABLE:-False}"
+# ROLLOUT_CORR_BYPASS=True (INTELLECT-3 / single-rollout-async style IcePop RL, no old-policy pass): the driver
+# reuses vLLM's rollout_log_probs as old_log_probs and skips the old log-prob forward pass; each actor worker's loss is
+# verl's bypass_mode with ROLLOUT_CORR_LOSS_TYPE (reinforce: -sg(w)*A*log pi, w = pi_train/pi_vLLM from the training
+# forward pass, zeroed outside ROLLOUT_IS_THRESHOLD "lower_upper"; no PPO clip). Workers hold their own config copy,
+# so the actor's policy_loss must be set here, not by the driver. Defaults keep the decoupled PPO + token-TIS contract.
+BYPASS_POLICY_LOSS_OVERRIDES=()
+if [ "${ROLLOUT_CORR_BYPASS:-False}" = True ]; then
+  BYPASS_POLICY_LOSS_OVERRIDES=(
+    actor_rollout_ref.actor.policy_loss.loss_mode=bypass_mode
+    ++actor_rollout_ref.actor.policy_loss.rollout_correction.bypass_mode=True
+    ++actor_rollout_ref.actor.policy_loss.rollout_correction.loss_type="${ROLLOUT_CORR_LOSS_TYPE:-reinforce}"
+    ++actor_rollout_ref.actor.policy_loss.rollout_correction.rollout_is=token
+    ++actor_rollout_ref.actor.policy_loss.rollout_correction.rollout_is_threshold="${ROLLOUT_IS_THRESHOLD:-0.5_5.0}"
+    ++actor_rollout_ref.actor.policy_loss.rollout_correction.rollout_is_batch_normalize=False
+    ++actor_rollout_ref.actor.policy_loss.rollout_correction.rollout_rs="${ROLLOUT_RS:-null}"
+    ++actor_rollout_ref.actor.policy_loss.rollout_correction.rollout_rs_threshold="${ROLLOUT_RS_THRESHOLD:-null}"
+  )
+fi
 DISTILL_OVERRIDES=()
 case "${ONPOLICY_DISTILL_ENABLE,,}" in
   1|true|yes|on)
@@ -510,7 +538,11 @@ PY
     echo "ONPOLICY_DISTILL teacher=${ONPOLICY_DISTILL_TEACHER_S3_URI:-${ONPOLICY_DISTILL_TEACHER_REPO}@${ONPOLICY_DISTILL_TEACHER_REVISION:-main}} path=${TEACHER_LOCAL_PATH} loss=${ONPOLICY_DISTILL_LOSS_MODE} topk=${ONPOLICY_DISTILL_TOPK} teacher_tp=${ONPOLICY_DISTILL_TEACHER_TP} teacher_util=${ONPOLICY_DISTILL_TEACHER_GPU_MEM_UTIL} sleep=${ONPOLICY_DISTILL_TEACHER_SLEEP} task_rewards=${ONPOLICY_DISTILL_USE_TASK_REWARDS} policy_gradient=${ONPOLICY_DISTILL_USE_POLICY_GRADIENT}"
     ;;
 esac
-if [ "${DIFFICULTY_DATASET_SOURCE}" = qwen3_30b_bands ]; then
+if [ "${DIFFICULTY_DATASET_SOURCE}" = qwen3_30b_bands_v2 ]; then
+  "${VENV}/bin/python" rl-distill-scripts/data/prepare_deepscaler_qwen3_30b_difficulty_v2_rl_data.py \
+    --data-dir "${DATA_DIR}" --band "${DIFFICULTY_DATASET}" --validation-repeats "${VALIDATION_REPEATS:-16}"
+  DEFAULT_VAL_FILES="['${DATA_DIR}/${IN_DIST_VAL_BASENAME}']"
+elif [ "${DIFFICULTY_DATASET_SOURCE}" = qwen3_30b_bands ]; then
   "${VENV}/bin/python" rl-distill-scripts/data/prepare_deepscaler_qwen3_30b_difficulty_rl_data.py \
     --data-dir "${DATA_DIR}" --band "${DIFFICULTY_DATASET}" --validation-repeats 16
   DEFAULT_VAL_FILES="['${DATA_DIR}/${IN_DIST_VAL_BASENAME}']"
@@ -576,6 +608,7 @@ DATA_DIR="${DATA_DIR}" CKPTS_DIR="${CKPTS_DIR}" \
       +ray_kwargs.ray_init.runtime_env.env_vars.VLLM_ATTENTION_BACKEND="TRITON_ATTN" \
       +ray_kwargs.ray_init.runtime_env.env_vars.VLLM_USE_FLASHINFER_SAMPLER="'0'" \
       +ray_kwargs.ray_init.runtime_env.env_vars.VERL_FSDP2_LOCAL_LOAD="'${VERL_FSDP2_LOCAL_LOAD:-${FSDP2_LOCAL_LOAD_DEFAULT}}'" \
+      +ray_kwargs.ray_init.runtime_env.env_vars.VERL_FSDP2_WRAP_EMBED_LM_HEAD="'${VERL_FSDP2_WRAP_EMBED_LM_HEAD:-1}'" \
       +ray_kwargs.ray_init.runtime_env.env_vars.TORCH_CUDNN_SDPA_ENABLED="'${TORCH_CUDNN_SDPA_ENABLED:-1}'" \
       `# VERL_GEMMA4_CUDNN_SDPA / VERL_GEMMA4_EVAL_CUDNN_SDPA: the FSDP engine (_set_gemma4_cudnn_sdpa) forces cuDNN SDPA ON for every` \
       `# Gemma 4 train forward unless VERL_GEMMA4_CUDNN_SDPA=0 -- TORCH_CUDNN_SDPA_ENABLED alone never reaches update_actor.` \
@@ -629,6 +662,7 @@ DATA_DIR="${DATA_DIR}" CKPTS_DIR="${CKPTS_DIR}" \
       ++trainer.early_stopping.min_delta="${EARLY_STOPPING_MIN_DELTA:-0.0}" \
       ++trainer.early_stopping.miss_tolerance="${EARLY_STOPPING_MISS_TOLERANCE:-0.0}" \
       ++trainer.early_stopping.include_initial_validation="${EARLY_STOPPING_INCLUDE_INITIAL_VALIDATION:-True}" \
+      ++trainer.early_stopping.equal_resets_patience="${EARLY_STOPPING_EQUAL_RESETS_PATIENCE:-False}" \
       `# Forward ordinary experiment overrides first. The rollout-correction settings below are` \
       `# deliberately last so every Gemma 4 run uses the same always-on token TIS contract.` \
       "${DISTILL_OVERRIDES[@]}" \
@@ -638,9 +672,11 @@ DATA_DIR="${DATA_DIR}" CKPTS_DIR="${CKPTS_DIR}" \
       `# ROLLOUT_IS_THRESHOLD: 2.0 = token TIS (clamp max 2); "0.5_2.0" = IcePop token mask (weights zeroed outside [0.5, 2])` \
       algorithm.rollout_correction.rollout_is_threshold="${ROLLOUT_IS_THRESHOLD:-2.0}" \
       algorithm.rollout_correction.rollout_is_batch_normalize=False \
-      algorithm.rollout_correction.rollout_rs=null \
-      algorithm.rollout_correction.rollout_rs_threshold=null \
-      algorithm.rollout_correction.bypass_mode=False || status=$?
+      algorithm.rollout_correction.rollout_rs="${ROLLOUT_RS:-null}" \
+      algorithm.rollout_correction.rollout_rs_threshold="${ROLLOUT_RS_THRESHOLD:-null}" \
+      algorithm.rollout_correction.bypass_mode="${ROLLOUT_CORR_BYPASS:-False}" \
+      ++algorithm.rollout_correction.loss_type="${ROLLOUT_CORR_LOSS_TYPE:-ppo_clip}" \
+      "${BYPASS_POLICY_LOSS_OVERRIDES[@]}" || status=$?
 # Compiled rollout mode requires a writable, reusable cache per child. The
 # matrix wrappers isolate VLLM/TRITON/TorchInductor cache roots so concurrent
 # packed E2B children cannot corrupt one another's artifacts.
@@ -685,7 +721,20 @@ fi
 # writing to the local .wandb transaction log; a final `wandb sync` backfills the server copy.
 # (Observed 2026-07-27 on the E4B 8k run — pod-log parsing recovered it, but this is cheaper.)
 echo "===== final wandb sync (backfill any uploader failures) ====="
-"${VENV}/bin/wandb" sync --sync-all 2>&1 | tail -5 || true
+# W&B 0.31 removed --sync-all. Explicit transaction files also avoid scanning
+# a different ./wandb directory or uploading another run from a shared root.
+WANDB_BACKFILL_RUN_LOGS=()
+if [ -n "${WANDB_RUN_ID:-}" ] && [ -d "${WANDB_DIR}" ]; then
+  while IFS= read -r -d '' wandb_run_log; do
+    WANDB_BACKFILL_RUN_LOGS+=("${wandb_run_log}")
+  done < <(find "${WANDB_DIR}" -type f -name "run-${WANDB_RUN_ID}.wandb" -print0)
+fi
+if [ "${#WANDB_BACKFILL_RUN_LOGS[@]}" -gt 0 ]; then
+  "${VENV}/bin/wandb" sync --yes --include-online --include-synced \
+    "${WANDB_BACKFILL_RUN_LOGS[@]}" 2>&1 | tail -5 || true
+else
+  echo "WANDB_BACKFILL_SKIPPED no transaction logs for the configured run"
+fi
 
 echo "RUN_DONE rc=${status}"
 exit "${status}"

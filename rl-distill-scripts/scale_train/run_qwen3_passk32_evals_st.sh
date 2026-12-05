@@ -53,12 +53,18 @@ ALL_TASKS=(
   "q4b30b-medium-s250 medium $(student medium 250)" "q4b30b-medium-s500 medium $(student medium 500)" "q4b30b-medium-s750 medium $(student medium 750)"
 )
 WORK=/tmp/passk32_evals; mkdir -p "${WORK}/models"
+DATASET_REVISION=be4dcd8b1fad7d5eb7bf721f0210baf78277aaa9
+DATASET_REPO=JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k
 if [ -n "${EVAL_TASK_MANIFEST_S3_URI:-}" ]; then
   : "${EVAL_TASK_MANIFEST_SHA256:?manifest SHA-256 required}"
   aws s3 cp --only-show-errors "${EVAL_TASK_MANIFEST_S3_URI}" "${WORK}/tasks.json"
   "${VENV}/bin/python" rl-distill-scripts/scale_train/qwen3_eval_manifest.py \
     "${WORK}/tasks.json" --sha256 "${EVAL_TASK_MANIFEST_SHA256}" > "${WORK}/tasks.txt"
   mapfile -t ALL_TASKS < "${WORK}/tasks.txt"
+  DATASET_REVISION="$("${VENV}/bin/python" rl-distill-scripts/scale_train/qwen3_eval_manifest.py \
+    "${WORK}/tasks.json" --sha256 "${EVAL_TASK_MANIFEST_SHA256}" --dataset-revision)"
+  DATASET_REPO="$("${VENV}/bin/python" rl-distill-scripts/scale_train/qwen3_eval_manifest.py \
+    "${WORK}/tasks.json" --sha256 "${EVAL_TASK_MANIFEST_SHA256}" --dataset-repo)"
 fi
 tasks=()
 for t in "${ALL_TASKS[@]}"; do
@@ -69,14 +75,19 @@ echo "PASSK32 evals todo ${#tasks[@]} / ${#ALL_TASKS[@]} slots=${n_slots}xTP${TP
 (( ${#tasks[@]} > 0 )) || { echo "PASSK32_DONE $(date -u +%FT%TZ) (all on S3)"; exit 0; }
 
 for band in $(printf '%s\n' "${tasks[@]}" | awk '{print $2}' | sort -u); do
-  "${VENV}/bin/python" - "${WORK}/${band}_validation.parquet" "${band}" <<'PY'
+  "${VENV}/bin/python" - "${WORK}/${band}_validation.parquet" "${band}" "${DATASET_REVISION}" "${DATASET_REPO}" <<'PY'
 import shutil, sys
 from huggingface_hub import hf_hub_download
 # the Qwen3-30B-defined band validation split = the RL validation set (raw problems; the generator appends the boxed instruction)
-p = hf_hub_download("JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k", f"{sys.argv[2]}/validation.parquet", repo_type="dataset",
-                    revision="be4dcd8b1fad7d5eb7bf721f0210baf78277aaa9")
+p = hf_hub_download(sys.argv[4], f"{sys.argv[2]}/validation.parquet", repo_type="dataset",
+                    revision=sys.argv[3])
 shutil.copy(p, sys.argv[1])
 PY
+  if [ -n "${EVAL_TASK_MANIFEST_S3_URI:-}" ]; then
+    "${VENV}/bin/python" rl-distill-scripts/scale_train/qwen3_eval_manifest.py \
+      "${WORK}/tasks.json" --sha256 "${EVAL_TASK_MANIFEST_SHA256}" \
+      --check-validation "${band}" "${WORK}/${band}_validation.parquet"
+  fi
 done
 
 # fetch_model <source> -> prints the local model dir (serialized per model with flock: two slots can need the same base model)
@@ -132,13 +143,14 @@ run_task() {   # slot gpus name band src
       --per-question 8 --tensor-parallel-size "${TP}" --output "${out}/nll.json" >> "${out}/log.txt" 2>&1 \
       || { tail -n 30 "${out}/log.txt" >&2; aws s3 cp --only-show-errors "${out}/log.txt" "${EVAL_S3}/${name}/${band}/log.failed.txt"; return 1; }
   fi
-  "${VENV}/bin/python" - "${out}/grades.json" "${out}/summary.json" "${name}" "${band}" "${src}" "${out}/nll.json" <<'PY'
+  "${VENV}/bin/python" - "${out}/grades.json" "${out}/summary.json" "${name}" "${band}" "${src}" "${out}/nll.json" "${DATASET_REVISION}" <<'PY'
 import json, os, sys
 from math import comb
 rows = json.load(open(sys.argv[1])); n = len(rows[0]["acc"])
 c = [sum(r["acc"]) for r in rows]; q = len(rows)
 ks = [k for k in (1, 2, 4, 8, 16, 32) if k <= n]
 summary = {"model": sys.argv[3], "band": sys.argv[4], "source": sys.argv[5], "questions": q, "n": n, "mean_at_n": 100 * sum(c) / (q * n),
+           "dataset_revision": sys.argv[7], "dataset_split": f"{sys.argv[4]}/validation.parquet",
            "pass_at_k": {k: 100 * sum(1 - comb(n - ci, k) / comb(n, k) for ci in c) / q for k in ks},
            "pass_hat_k": {k: 100 * sum(comb(ci, k) / comb(n, k) for ci in c) / q for k in ks},
            "boxed_frac": sum(r["boxed"] for r in rows) / (q * n), "trunc_frac": sum(r["trunc"] for r in rows) / (q * n),

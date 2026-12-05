@@ -19,6 +19,7 @@ class ValidationEarlyStopping:
     A validation that does not improve on the best counts as a miss, and ``patience`` consecutive misses stop
     training. With ``miss_tolerance > 0`` only a score worse than ``best - miss_tolerance`` (mode "max"; mirrored for
     "min") is a miss; a non-improving score within the tolerance is not a miss and resets the consecutive-miss count.
+    Opting into ``equal_resets_patience`` also resets the count on an exact tie, without changing the best step.
     """
 
     metric: str
@@ -34,6 +35,7 @@ class ValidationEarlyStopping:
     last_observed_score: float | None = None
     last_observed_improved: bool | None = None
     last_observed_triggered: bool = False
+    equal_resets_patience: bool = False
 
     def __post_init__(self) -> None:
         if not self.metric:
@@ -60,6 +62,7 @@ class ValidationEarlyStopping:
             min_delta=float(config.get("min_delta", 0.0)),
             include_initial_validation=bool(config.get("include_initial_validation", True)),
             miss_tolerance=float(config.get("miss_tolerance", 0.0)),
+            equal_resets_patience=bool(config.get("equal_resets_patience", False)),
         )
 
     def _config_state(self) -> dict[str, str | int | float | bool]:
@@ -72,6 +75,8 @@ class ValidationEarlyStopping:
         }
         if self.miss_tolerance:  # omitted at 0 so checkpoints written before the field existed still match
             state["miss_tolerance"] = self.miss_tolerance
+        if self.equal_resets_patience:
+            state["equal_resets_patience"] = True
         return state
 
     def _validate_runtime_state(self) -> None:
@@ -411,6 +416,9 @@ class ValidationEarlyStopping:
         if improved:
             self.best_score = score
             self.best_step = step
+            self.non_improving_rounds = 0
+        elif self.equal_resets_patience and score == self.best_score:
+            # A tie resets patience without replacing the earliest best checkpoint.
             self.non_improving_rounds = 0
         elif self.miss_tolerance > 0 and (
             score >= self.best_score - self.miss_tolerance

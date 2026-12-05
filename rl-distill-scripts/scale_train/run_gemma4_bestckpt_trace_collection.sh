@@ -74,6 +74,7 @@ case "${TRACE_SPEC}" in
   12b-base-all) RUN_KEY=12b-base; BAND=all; BEST_STEP=0; DIRECTION=12b_base_all_to_e4b; TEACHER_HF_REPO=google/gemma-4-12B; TEACHER_HF_REVISION=023679ed352de9bb66cc873c9009ce3482585c08; TEACHER_HF_ROOT=1 ;;
   q0p6b-base-all) RUN_KEY=qwen3-0.6b-base; BAND=all; BEST_STEP=0; DIRECTION=q0p6b_base_all_to_1p7b; TEACHER_HF_REPO=Qwen/Qwen3-0.6B-Base; TEACHER_HF_REVISION=da87bfb608c14b7cf20ba1ce41287e8de496c0cd; TEACHER_HF_ROOT=1 ;;
   q1p7b-base-all) RUN_KEY=qwen3-1.7b-base; BAND=all; BEST_STEP=0; DIRECTION=q1p7b_base_all_to_4b; TEACHER_HF_REPO=Qwen/Qwen3-1.7B-Base; TEACHER_HF_REVISION=ea980cb0a6c2ae4b936e82123acc929f1cec04c1; TEACHER_HF_ROOT=1 ;;
+  q1p7b-base-veryhard-zero8) RUN_KEY=qwen3-1.7b-base; BAND=very_hard; BEST_STEP=0; DIRECTION=q1p7b_base_all_to_4b; TEACHER_HF_REPO=Qwen/Qwen3-1.7B-Base; TEACHER_HF_REVISION=ea980cb0a6c2ae4b936e82123acc929f1cec04c1; TEACHER_HF_ROOT=1; DIFFICULTY_DATASET_REVISION=5b9063e8f07fe022af825465038b9979ff8aebec ;;
   q4b-base-all)   RUN_KEY=qwen3-4b-base;   BAND=all; BEST_STEP=0; DIRECTION=q4b_base_all_to_1p7b; TEACHER_HF_REPO=Qwen/Qwen3-4B-Base;   TEACHER_HF_REVISION=906bfd4b4dc7f14ee4320094d8b41684abff8539; TEACHER_HF_ROOT=1 ;;
   # Qwen3-30B-A3B-Base medium RL (es5 run: early stop @420, best val mean@16 0.7575 @ step 320) as the teacher for a Qwen3-4B-Base
   # student; S3 full checkpoint only (permanent every 10 steps carries actor/huggingface). 16 train samples.
@@ -88,6 +89,9 @@ case "${TRACE_SPEC}" in
   # very_hard band RL (es5 runs incl. the +100-step continuations): 30B best val mean@16 0.3946 @ 460 (early stop @550), 4B best 0.2444
   # @ 620 (early stop @700); S3 full checkpoints only. 16 train samples.
   q30bvh-very_hard) RUN_KEY=qwen30b-very_hard-es5; BAND=very_hard; BEST_STEP=460; DIRECTION=q30bvh_very_hard_r460_to_4b; TEACHER_HF_REPO=""; TEACHER_HF_REVISION=""; FULL_CHECKPOINT_S3_BASE="${FULL_CHECKPOINT_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-30b-a3b-base-rl-full-checkpoints}" ;;
+  # v2-data IcePop RL teacher (qwen3-v2-icepop-20261109, q3-4b-v2ip-very_hard-mb256, best val 0.410 @ step 270): its published best_hf,
+  # the exact teacher of the q3-opdip-4b-very_hard-mb256-to-1p7b OPD run; prompts = the pinned v2 very_hard split (QWEN_V2_DATA=1).
+  q4bv2vh-ip256) RUN_KEY=qwen3-v2ip-4b-very_hard-mb256; BAND=very_hard; BEST_STEP=270; DIRECTION=q4bv2vh_ip256_to_1p7b; TEACHER_HF_REPO=""; TEACHER_HF_REVISION=""; QWEN_V2_DATA=1; TEACHER_S3_URI="${TEACHER_S3_URI:-s3://scale-ml/genai/rl-distill/qwen3-v2-icepop-20261109/artifacts/q3-4b-v2ip-very_hard-mb256-g16-s42/best_hf}" ;;
   q4bvh-very_hard)  RUN_KEY=qwen30b-very_hard-es5; BAND=very_hard; BEST_STEP=620; DIRECTION=q4bvh_very_hard_r620_to_1p7b; TEACHER_HF_REPO=""; TEACHER_HF_REVISION=""; FULL_CHECKPOINT_S3_BASE="${FULL_CHECKPOINT_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl-full-checkpoints}" ;;
   *)
     echo "FATAL: unsupported TRACE_SPEC=${TRACE_SPEC}" >&2
@@ -106,6 +110,12 @@ if [[ ${RUN_KEY} == qwen3-* || ${RUN_KEY} == qwen30b-* ]]; then
   DEFAULT_DATASET_REPO=JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k; DEFAULT_DATASET_REVISION=be4dcd8b1fad7d5eb7bf721f0210baf78277aaa9
   # very_hard was added in a later dataset commit (the data prep reads it from there too)
   [[ ${BAND} == very_hard ]] && DEFAULT_DATASET_REVISION=9bec69ca0c432e6286cafdf8b26b4c6aa737084e
+  # v2 bands (the IcePop r2 sweep data): pinned v2 repo + its own prep script; validation file is named by its repeat count
+  if [[ ${QWEN_V2_DATA:-0} == 1 ]]; then
+    DATA_PREP_SCRIPT=rl-distill-scripts/data/prepare_deepscaler_qwen3_30b_difficulty_v2_rl_data.py; DATA_PREFIX=deepscaler_qwen3_30b_v2
+    DEFAULT_DATASET_REPO=JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k-v2; DEFAULT_DATASET_REVISION=c958fae5adcca989ce6e6eefbe033dc89b2ee12d
+    VALIDATION_FILE_SUFFIX=val300_x1
+  fi
 else
   CHAT_TEMPLATE="${PROJECT_ROOT}/rl-distill-scripts/data/gemma3_it_fewshot_math.jinja"
   STOP_STRINGS='<end_of_turn>,<start_of_turn>'
@@ -121,7 +131,7 @@ if [[ ${TEACHER_SOURCE:-hf} == s3 ]]; then
   case "${RUN_KEY}" in e4b-easy|e4b-medium|e4b-hard|12b-*|26b-a4b-easy) TEACHER_HF_REPO="" ;; esac
 fi
 FULL_CHECKPOINT_S3_BASE="${FULL_CHECKPOINT_S3_BASE:-s3://scale-ml/genai/rl-distill/gemma4-difficulty-s42-20260819-full-checkpoints}"
-TEACHER_S3_URI="${FULL_CHECKPOINT_S3_BASE}/${RUN_KEY}/global_step_${BEST_STEP}/actor/huggingface"
+TEACHER_S3_URI="${TEACHER_S3_URI:-${FULL_CHECKPOINT_S3_BASE}/${RUN_KEY}/global_step_${BEST_STEP}/actor/huggingface}"
 DIFFICULTY_DATASET_REPO="${DIFFICULTY_DATASET_REPO:-${DEFAULT_DATASET_REPO}}"
 DIFFICULTY_DATASET_REVISION="${DIFFICULTY_DATASET_REVISION:-${DEFAULT_DATASET_REVISION}}"
 
@@ -279,6 +289,7 @@ case "${TRACE_SPEC}" in
   q0p6b-base-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_0p6b_base_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-0p6b-base-traces-topk128-v1}" ;;
   q4b-base-*|q1p7b-base-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_4b_base_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-4b-base-traces-topk128-v1}" ;;
   q30bm-*|q30bh-*) TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_30b_rl_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-30b-rl-traces-topk128-v1}" ;;
+  q4bv2*)          TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_4b_rl_traces_v2data}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-4b-rl-traces-topk128-v2data}" ;;
   q4bm-*|q4bh-*)   TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/qwen3_4b_rl_traces_v1}"; TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/qwen3-4b-rl-traces-topk128-v1}" ;;
   *)          TRACE_LOCAL_BASE="${TRACE_LOCAL_BASE:-/tmp/gemma4_bestckpt_traces_v2}";  TRACE_S3_BASE="${TRACE_S3_BASE:-s3://scale-ml/genai/rl-distill/gemma4-bestckpt-traces-topk128-v2}" ;;
 esac
@@ -317,7 +328,7 @@ else
     --data-dir "${DATA_DIR}" --band "${BAND}" --validation-repeats 1
 fi
 TRAIN_PARQUET="${DATA_DIR}/${DATA_PREFIX}_${BAND}_train.parquet"
-VALIDATION_PARQUET="${DATA_DIR}/${DATA_PREFIX}_${BAND}_val300_x16.parquet"
+VALIDATION_PARQUET="${DATA_DIR}/${DATA_PREFIX}_${BAND}_${VALIDATION_FILE_SUFFIX:-val300_x16}.parquet"
 if [[ ! -f ${TRAIN_PARQUET} || ! -f ${VALIDATION_PARQUET} ]]; then
   echo "FATAL: band source parquets missing (${TRAIN_PARQUET}, ${VALIDATION_PARQUET})" >&2
   exit 2

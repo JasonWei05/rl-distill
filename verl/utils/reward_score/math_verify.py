@@ -16,9 +16,12 @@ import multiprocessing
 import os
 import re
 import signal
+import sys
 import threading
-from concurrent.futures import ProcessPoolExecutor
+import time
+from concurrent.futures import CancelledError, ProcessPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
+from concurrent.futures.process import BrokenProcessPool
 
 try:
     from math_verify.errors import TimeoutException
@@ -74,14 +77,59 @@ def _sympy_timeout_handler(_signum, _frame):
     raise _SympyFallbackTimeout
 
 
+def _initialize_verify_worker():
+    """Bound parser allocations without limiting the parent Ray/GPU worker."""
+    memory_gb = float(os.getenv("VERL_MATH_VERIFY_WORKER_MEMORY_GB", "8"))
+    if memory_gb <= 0 or not sys.platform.startswith("linux"):
+        return
+    import resource
+
+    # Account for Python/torch mappings and lazy grader imports before imposing
+    # a fixed additional allocation budget. Do this once, so leaked allocations
+    # cannot increase the budget with each new answer.
+    from math_verify import grader, parser  # noqa: F401
+    from verl.utils.reward_score import miles_sympy  # noqa: F401
+
+    with open("/proc/self/statm") as stream:
+        baseline = int(stream.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limits = [baseline + int(memory_gb * 1024**3)]
+    limits.extend(value for value in (soft, hard) if value != resource.RLIM_INFINITY)
+    resource.setrlimit(resource.RLIMIT_AS, (min(limits), hard))
+
+
 def _get_pool():
     global _pool
-    if _pool is None:
-        with _pool_lock:
-            if _pool is None:
-                max_workers = int(os.getenv("VERL_MATH_VERIFY_POOL_WORKERS", "4"))
-                _pool = ProcessPoolExecutor(max_workers=max_workers, mp_context=multiprocessing.get_context("spawn"))
-    return _pool
+    with _pool_lock:
+        if _pool is None:
+            max_workers = int(os.getenv("VERL_MATH_VERIFY_POOL_WORKERS", "4"))
+            _pool = ProcessPoolExecutor(
+                max_workers=max_workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_initialize_verify_worker,
+            )
+        return _pool
+
+
+def _discard_verify_pool(pool):
+    """Actually stop timed-out computations; Future.cancel cannot stop a worker."""
+    global _pool
+    with _pool_lock:
+        if _pool is not pool:
+            return
+        _pool = None
+        # Python 3.12 has no public kill_workers(). Snapshot before shutdown,
+        # which clears the executor's process table, then reap only this pool.
+        processes = list((pool._processes or {}).values())
+        pool.shutdown(wait=False, cancel_futures=True)
+        for process in processes:
+            if process.is_alive():
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+        for process in processes:
+            process.join(timeout=1)
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -279,17 +327,39 @@ def compute_score(model_output: str, ground_truth: str, timeout_score: float = 0
                 return 1.0 if is_equiv(remove_boxed(boxed_answer), ground_truth) else 0.0
             except Exception:
                 return timeout_score
-    try:
-        future = _get_pool().submit(
-            _verify_in_subprocess,
-            ground_truth_boxed,
-            model_output,
-            ground_truth if strict_boxed else None,
-            prediction,
-        )
-        ret_score = future.result(timeout=timeout)
-    except (FuturesTimeoutError, TimeoutException):
-        ret_score = timeout_score
-    except Exception as e:
-        print(f"Error in math_verify compute_score: {e}")
+    deadline = time.monotonic() + timeout
+    for attempt in range(2):
+        pool = _get_pool()
+        try:
+            future = pool.submit(
+                _verify_in_subprocess,
+                ground_truth_boxed,
+                model_output,
+                ground_truth if strict_boxed else None,
+                prediction,
+            )
+            ret_score = future.result(timeout=max(0, deadline - time.monotonic()))
+            break
+        except (FuturesTimeoutError, TimeoutException):
+            _discard_verify_pool(pool)
+            return timeout_score
+        except (BrokenProcessPool, CancelledError):
+            _discard_verify_pool(pool)
+            # A different caller may have discarded a shared pool. Retry an
+            # interrupted answer once within its original deadline.
+            if attempt or time.monotonic() >= deadline:
+                return timeout_score
+        except RuntimeError as e:
+            # Another caller can discard the pool between selection and submit.
+            if not pool._shutdown_thread:
+                print(f"Error in math_verify compute_score: {e}")
+                break
+            if attempt or time.monotonic() >= deadline:
+                return timeout_score
+        except MemoryError:
+            _discard_verify_pool(pool)
+            return timeout_score
+        except Exception as e:
+            print(f"Error in math_verify compute_score: {e}")
+            break
     return ret_score

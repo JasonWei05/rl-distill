@@ -416,8 +416,12 @@ class SFTTrainer:
                 log_only_rank_0=True,
             )
 
-        # Calculate which epoch we're starting from for sampler.set_epoch()
-        start_epoch = global_step // self.steps_per_epoch
+        # Checkpoints are saved inside the batch loop, before the iterator sees
+        # StopIteration. At an epoch boundary, restore the just-completed epoch
+        # first so the loader can exhaust it, then advance the sampler. Starting
+        # with the next epoch here would consume its restored end position and
+        # skip that epoch's shuffle entirely.
+        start_epoch = max(global_step - 1, 0) // self.steps_per_epoch
 
         meta_info = {
             "use_remove_padding": self.config.model.use_remove_padding,
@@ -508,7 +512,7 @@ class SFTTrainer:
             for step_in_epoch, data in enumerate(
                 tqdm(
                     self.train_dataloader,
-                    initial=global_step % self.steps_per_epoch if epoch == start_epoch else 0,
+                    initial=global_step - start_epoch * self.steps_per_epoch if epoch == start_epoch else 0,
                     total=self.steps_per_epoch,
                     desc=f"Epoch {epoch + 1}/{self.config.trainer.total_epochs}",
                     disable=not is_logging,

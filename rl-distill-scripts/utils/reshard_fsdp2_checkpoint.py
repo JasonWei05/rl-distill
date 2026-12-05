@@ -22,11 +22,13 @@ mesh under a 1-process gloo group, which pickles exactly like the training run's
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import shutil
 import time
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +43,20 @@ def _log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def _make_dtensor(local: torch.Tensor, full_shape: torch.Size, full_stride: tuple[int, ...], mesh: DeviceMesh) -> DTensor:
+@lru_cache(maxsize=None)
+def _mesh_for_rank(mesh: DeviceMesh, rank: int) -> DeviceMesh:
+    # DeviceMesh serialization preserves the creating process's rank and
+    # coordinate. A CPU converter runs as rank 0, but each output shard must
+    # identify its destination rank when the optimizer loads its DTensors.
+    result = copy.copy(mesh)
+    result._rank = rank
+    result._coordinate_on_dim = result._compute_coordinate_on_dim()
+    assert tuple(result.get_coordinate()) == (rank,)
+    return result
+
+
+def _make_dtensor(local: torch.Tensor, full_shape: torch.Size, full_stride: tuple[int, ...], mesh: DeviceMesh, rank: int) -> DTensor:
+    mesh = _mesh_for_rank(mesh, rank)
     spec = DTensorSpec(mesh=mesh, placements=(Shard(0),), tensor_meta=TensorMeta(shape=full_shape, stride=full_stride, dtype=local.dtype))
     return DTensor(local.contiguous(), spec, requires_grad=False)
 
@@ -61,7 +76,7 @@ def _reshard_leaf(values: list[Any], dst_world: int, mesh: DeviceMesh, path: str
         stats["elements"] += full.numel()
         # clone: torch.chunk returns views of `full`, and torch.save would otherwise serialize the whole
         # underlying storage (the full tensor) into every shard file
-        return [_make_dtensor(c.clone(), first.shape, first.stride(), mesh) for c in chunks]
+        return [_make_dtensor(c.clone(), first.shape, first.stride(), mesh, rank) for rank, c in enumerate(chunks)]
     if isinstance(first, torch.Tensor):
         for v in values[1:]:
             if not torch.equal(v, first):

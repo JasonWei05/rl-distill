@@ -841,6 +841,11 @@ These metrics cover both:
   - For sequence/geometric: computed from unclamped log-space ratios (true exceedance)
   - For token: computed from safety-bounded weights (before threshold clamping)
 
+- **`rollout_is_truncation_ratio`**: Explicit TIS dashboard alias for the fraction capped at the upper threshold
+
+  - Emitted for single-upper-bound TIS, including the standard `rollout_is_threshold: 2.0` configuration
+  - This is a cap rate, not a hard token rejection rate; TIS retains the token with weight equal to the threshold
+
 - **`rollout_is_ratio_fraction_low`**: Fraction of weights below lower threshold (1/upper_threshold)
   - Diagnostic metric showing how many weights are below the reciprocal threshold
   - For sequence/geometric: computed from unclamped log-space ratios (true exceedance)

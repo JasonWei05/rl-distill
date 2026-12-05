@@ -227,7 +227,7 @@ python3 -m dapo.main_dapo \
     +trainer.hf_push.max_to_keep=${hf_push_max_to_keep} \
     +trainer.hf_push.freq=${hf_push_freq} \
     actor_rollout_ref.actor.checkpoint.save_contents="${ACTOR_CKPT_SAVE_CONTENTS}" \
-    trainer.total_epochs=100 \
+    trainer.total_epochs="${TOTAL_TRAIN_EPOCHS:-100}" \
     trainer.default_local_dir="${CKPTS_DIR}" \
     trainer.resume_mode="${RESUME_MODE:-auto}" \
     "${total_training_steps_args[@]}" \

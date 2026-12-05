@@ -305,17 +305,31 @@ def distillation_loss(
             loss_config.global_batch_info[k] = v
         log_prob = no_padding_2_padding(model_output["log_probs"], data)
         old_log_prob = data["old_log_probs"]
-        rollout_is_weights = data.get("rollout_is_weights", None)
-        distillation_loss, pg_metrics = policy_loss_fn(
-            old_log_prob=old_log_prob,
-            log_prob=log_prob,
-            advantages=-distillation_losses.detach(),
-            response_mask=response_mask,
-            loss_agg_mode=loss_agg_mode,
-            config=loss_config,
-            rollout_is_weights=rollout_is_weights,
-        )
-        pg_metrics = {f"distillation/{k[len('actor/') :]}": v for k, v in pg_metrics.items()}
+        if config.policy_loss.get("loss_mode", "vanilla") == "bypass_mode":
+            # rl-distill fork: IcePop OPD on the same path as IcePop RL. The driver skipped the old-policy pass and set
+            # old_log_probs = rollout (vLLM) log-probs; the actor's bypass_mode loss forms w = pi_train/pi_vLLM from this
+            # training forward pass, masks it to the actor's rollout_correction band, and minimises -sg(w)*A*log pi.
+            # Only the advantage differs from RL: A = -clip(k1) here, GRPO there.
+            distillation_loss, pg_metrics = get_policy_loss_fn("bypass_mode")(
+                old_log_prob=old_log_prob,
+                log_prob=log_prob,
+                advantages=-distillation_losses.detach(),
+                response_mask=response_mask,
+                loss_agg_mode=loss_agg_mode,
+                config=config,
+            )
+        else:
+            rollout_is_weights = data.get("rollout_is_weights", None)
+            distillation_loss, pg_metrics = policy_loss_fn(
+                old_log_prob=old_log_prob,
+                log_prob=log_prob,
+                advantages=-distillation_losses.detach(),
+                response_mask=response_mask,
+                loss_agg_mode=loss_agg_mode,
+                config=loss_config,
+                rollout_is_weights=rollout_is_weights,
+            )
+        pg_metrics = {f"distillation/{k.removeprefix('actor/')}": v for k, v in pg_metrics.items()}
         distillation_metrics.update(pg_metrics)
     else:
         # Directly backpropagate distillation loss as a supervised loss, as in https://arxiv.org/abs/2306.13649.
