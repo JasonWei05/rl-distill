@@ -1,0 +1,221 @@
+<title>Veryhard RL Board</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column; the 36-run grid is the centerpiece, flanked by a short status strip above and notes below */
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --fg:#17202b; --muted:#5b6675; --line:#dde2e8;
+  --accent:#2f5d9e; --run:#2f5d9e; --run-bg:#eaf0f8; --done:#2e7d55; --done-bg:#e8f4ee;
+  --watch:#a8650c; --watch-bg:#fbf1e2; --bad:#b4372f; --bad-bg:#fbe9e7; --bar:#d5dce5;
+  --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f141a; --panel:#161d26; --fg:#e4e9ef; --muted:#93a0b0; --line:#28323e;
+  --accent:#7fa7e0; --run:#7fa7e0; --run-bg:#1a2636; --done:#6cc497; --done-bg:#16281f;
+  --watch:#e6a64f; --watch-bg:#2c2214; --bad:#ef8a80; --bad-bg:#2f1a18; --bar:#2c3746; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f141a; --panel:#161d26; --fg:#e4e9ef; --muted:#93a0b0; --line:#28323e;
+  --accent:#7fa7e0; --run:#7fa7e0; --run-bg:#1a2636; --done:#6cc497; --done-bg:#16281f;
+  --watch:#e6a64f; --watch-bg:#2c2214; --bad:#ef8a80; --bad-bg:#2f1a18; --bar:#2c3746; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.5}
+.wrap{max-width:1180px;margin:0 auto;padding-block:32px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:36px}
+h1{font-size:28px;margin:0;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:19px;margin:0 0 4px;text-wrap:balance}
+.lede{color:var(--muted);margin:6px 0 0;max-width:72ch}
+.eyebrow{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.mono{font-family:var(--mono);font-size:.88em}
+.strip{display:flex;flex-wrap:wrap;gap:12px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px;min-width:140px;flex:1}
+.stat b{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.stat span{color:var(--muted);font-size:13px}
+section{display:grid;gap:12px;min-width:0}
+.note{color:var(--muted);font-size:13.5px;max-width:80ch}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.grid{min-width:860px}
+.grid th,.grid td{border-bottom:1px solid var(--line);padding:10px 12px;vertical-align:top;text-align:left}
+.grid thead th{font:600 12px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--panel)}
+.grid tr.grp th,.grid tr.grp td{border-top:2px solid var(--line)}
+.rh{width:190px}
+.rh b{display:block;font-size:17px;margin-bottom:2px}
+.rh .mb{display:block;font:600 13px var(--mono)}
+.rh .sub{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.c{border-left:3px solid transparent}
+.c.run{border-left-color:var(--run)}
+.c.done{border-left-color:var(--done);background:var(--done-bg)}
+.c.watch{border-left-color:var(--watch);background:var(--watch-bg)}
+.best{font-size:20px;font-weight:600}
+.best span{font-size:13px;color:var(--muted);margin-left:1px}
+.meta{font:12px var(--mono);color:var(--muted)}
+.bar{height:4px;background:var(--bar);border-radius:2px;margin:6px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--run)}
+.done .bar i{background:var(--done)} .watch .bar i{background:var(--watch)}
+.tag{font:600 11px var(--mono);letter-spacing:.03em;text-transform:uppercase;color:var(--run)}
+.done .tag{color:var(--done)} .watch .tag{color:var(--watch)}
+.legend{display:flex;flex-wrap:wrap;gap:16px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;min-width:0}
+.card h3{margin:0 0 8px;font-size:15.5px}
+.card p,.card li{font-size:14px;margin:0}
+.card ul{margin:0;padding-left:18px;display:grid;gap:6px}
+.pill{display:inline-block;font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.04em;padding:2px 7px;border-radius:99px;margin-right:6px}
+.pill.watch{background:var(--watch-bg);color:var(--watch)} .pill.done{background:var(--done-bg);color:var(--done)} .pill.run{background:var(--run-bg);color:var(--run)}
+.t2{font-size:14px}
+.t2 th,.t2 td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right}
+.t2 th:first-child,.t2 td:first-child{text-align:left}
+.t2 thead th{color:var(--muted);font-weight:600;font-size:12.5px}
+a{color:var(--accent)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.viz-root{position:relative;--s0:#2a78d6;--s1:#eb6834;--s2:#1baf7a}
+@media (prefers-color-scheme: dark){:root:where(:not([data-theme="light"])) .viz-root{--s0:#3987e5;--s1:#d95926;--s2:#199e70}}
+:root[data-theme="dark"] .viz-root{--s0:#3987e5;--s1:#d95926;--s2:#199e70}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.ctrl button{font:500 13px var(--sans);padding:5px 12px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:6px;cursor:pointer}
+.ctrl button.on{border-color:var(--accent);color:var(--accent);background:var(--run-bg)}
+.ctrl button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.panels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px}
+.rowlab{grid-column:1/-1;font:600 13px var(--mono);letter-spacing:.04em;margin-top:10px;display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.panel{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;min-width:0}
+.panel svg{display:block;width:100%;height:auto}
+.pt{font:600 11.5px var(--sans);fill:var(--fg)}
+.ax{font:9.5px var(--mono);fill:var(--muted)}
+.grid{stroke:var(--line);stroke-width:1}
+.base{stroke:var(--muted);stroke-width:1;opacity:.6}
+.ln{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.ln.s0{stroke:var(--s0)}.ln.s1{stroke:var(--s1)}.ln.s2{stroke:var(--s2)}
+.bestc{fill:var(--panel);stroke-width:2}
+.bestc.s0{stroke:var(--s0)}.bestc.s1{stroke:var(--s1)}.bestc.s2{stroke:var(--s2)}
+.xh{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}
+.hit{fill:transparent;cursor:crosshair}
+.tip{position:absolute;z-index:5;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:12.5px;box-shadow:0 4px 14px rgba(0,0,0,.12);min-width:200px}
+.tip .th{font-weight:600;margin-bottom:4px}
+.tip span{color:var(--muted)}
+.sw{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:3px}
+.sw.s0{background:var(--s0)}.sw.s1{background:var(--s1)}.sw.s2{background:var(--s2)}
+.lg{display:inline-flex;align-items:center;gap:6px;font:400 12.5px var(--sans);color:var(--muted)}
+@media (max-width:760px){.panels{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.bestd{fill:var(--panel);stroke-width:1.6}.bestd.s0{stroke:var(--s0)}.bestd.s1{stroke:var(--s1)}.bestd.s2{stroke:var(--s2)}
+.endc{stroke-width:2}.endc.open{fill:var(--panel)}.endc.s0{stroke:var(--s0)}.endc.s1{stroke:var(--s1)}.endc.s2{stroke:var(--s2)}.endc.fill.s0{fill:var(--s0)}.endc.fill.s1{fill:var(--s1)}.endc.fill.s2{fill:var(--s2)}
+.pill.queued{background:var(--bar);color:var(--muted)} .pill.bad{background:var(--bad-bg);color:var(--bad)}
+.ref{stroke:var(--muted);stroke-width:1.2;stroke-dasharray:5 4}
+.reft{font:9px var(--mono);fill:var(--muted)}
+.sub2{display:block;color:var(--muted);font-size:12px}
+.t2 td .pill{white-space:nowrap}
+.c.q{color:var(--muted)}
+.mk{stroke:var(--panel);stroke-width:1.5}.mk.s0{fill:var(--s0)}.mk.s1{fill:var(--s1)}.mk.s2{fill:var(--s2)}
+.lg svg{vertical-align:-2px}
+.muted{color:var(--muted)}
+.viz-root{--s3:var(--s0);--s4:var(--s1);--s5:var(--s2)}
+.ln.s3{stroke:var(--s3)}.ln.s4{stroke:var(--s4)}.ln.s5{stroke:var(--s5)}.ln.s3,.ln.s4,.ln.s5{stroke-dasharray:6 3}
+.sw.s3{background:repeating-linear-gradient(90deg,var(--s3) 0 4px,transparent 4px 6px)}.sw.s4{background:repeating-linear-gradient(90deg,var(--s4) 0 4px,transparent 4px 6px)}.sw.s5{background:repeating-linear-gradient(90deg,var(--s5) 0 4px,transparent 4px 6px)}
+.bestd.s3{stroke:var(--s3)}.bestd.s4{stroke:var(--s4)}.bestd.s5{stroke:var(--s5)}
+.endc.s3{stroke:var(--s3)}.endc.s4{stroke:var(--s4)}.endc.s5{stroke:var(--s5)}.endc.fill.s3{fill:var(--s3)}.endc.fill.s4{fill:var(--s4)}.endc.fill.s5{fill:var(--s5)}
+.viz-root{--s6:#6250d6;--s7:var(--s6)}
+@media (prefers-color-scheme: dark){:root:where(:not([data-theme="light"])) .viz-root{--s6:#9085e9}}
+:root[data-theme="dark"] .viz-root{--s6:#9085e9}
+.ln.s6{stroke:var(--s6)}.ln.s7{stroke:var(--s7);stroke-dasharray:6 3}.sw.s6{background:var(--s6)}.sw.s7{background:repeating-linear-gradient(90deg,var(--s7) 0 4px,transparent 4px 6px)}
+.bestd.s6,.bestd.s7{stroke:var(--s6)}.endc.s6,.endc.s7{stroke:var(--s6)}.endc.fill.s6,.endc.fill.s7{fill:var(--s6)}.bestc.s6{stroke:var(--s6)}.mk.s6{fill:var(--s6)}.mk.pend.s6{stroke:var(--s6)}
+.mk.pend{fill:var(--panel)!important;stroke-width:1.8}.mk.pend.s0{stroke:var(--s0)}.mk.pend.s1{stroke:var(--s1)}.mk.pend.s2{stroke:var(--s2)}
+.wb{font:600 11px var(--mono);color:var(--accent);text-decoration:none;white-space:nowrap;text-transform:none;letter-spacing:0}
+.wb:hover{text-decoration:underline}
+.wb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">rl-distill · ScaleTrain · updated %%ASOF%% · rebuilt from pod logs every ~30 min</div>
+  <h1>Qwen3 v2 TIS r5: veryhard batch ladders</h1>
+  <p class="lede"><b>r5, started 2026-11-27.</b> New v2 band <b>veryhard</b> (dataset revision <span class="mono">7ee29444</span>): questions Qwen3-30B-A3B-Base solved 0/8, then at least once in a separate 16-sample resample; the 3,300 hardest of those 3,633 (all 1/16, 2/16 and 3/16 questions plus 212 at 4/16), split 3,000 train / 300 validation. It sits between hard (1/8) and extreme (whole 0/8 pool) and shares 1,166 questions with extreme. Group-16 batch ladders only: 1.7B minibatch 128 / 512 / 2048 / 8192 and 4B 64 / 256 / 1024 / 4096, LR 1e-6, the r4 TIS recipe. The r3 / r4 bands are on the TIS sweep board.</p>
+</header>
+
+<div class="strip">%%STRIP%%</div>
+
+<section>
+  <div>
+    <h2>RL batch sweep: best validation accuracy</h2>
+    <p class="note">Each cell: best <span class="mono">mean@16</span> (300 val questions × 16 samples), the step it was reached at, and progress toward 1000 steps (cap 2000). Early stop after 30 validations in a row strictly below the best (validation every 10 steps; a tie resets). Objective: DAPO PPO clip (ε<sub>low</sub> 0.2, ε<sub>high</sub> 0.28, dual clip 10) with an old-policy pass and token-level TIS (w = π<sub>old</sub>/π<sub>vLLM</sub>, cap 2), packed fused path from step 0. Seed 42, LR 1e-6, 20-step warmup, 16 responses per prompt, 2 optimizer minibatches per rollout, dataset <span class="mono">JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k-v2</span>. Revision 7ee29444; veryhard also uses the 30B 16-sample resample (seed 1042).</p>
+  </div>
+  <div class="legend"><span><i style="background:var(--run)"></i>running</span><span><i style="background:var(--watch)"></i>running, ≥20/30 misses</span><span><i style="background:var(--done)"></i>finished</span></div>
+  <div class="scroll">
+  <table class="grid">
+    <thead><tr><th>Model · minibatch</th><th>Veryhard (0/8, then ≥1/16)</th></tr></thead>
+    <tbody>
+%%GRID%%
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <div>
+    <h2>RL sweep learning curves</h2>
+    <p class="note">One panel per model and difficulty, one line per optimizer minibatch. Filled dot at a line's end = finished, open dot = still running; the diamond marks the best validation. <b>Training FLOPs (log)</b> puts every panel on one log axis in EFLOP, using the essential-FLOP convention of <span class="mono">qwen3_flops_matched_opd_vs_rl.py</span> (2N per token per forward, training 3×, causal attention 2·L·n<sub>q</sub>·d<sub>h</sub>·S², generation for all samples with prompt prefill once per group, training only on mixed-correctness groups; validation, recompute and padding excluded), with each step's logged mean lengths. Y ranges differ between panels.</p>
+  </div>
+  <div class="ctrl" role="group" aria-label="X axis" data-for="sweep-panels">
+    <span>X axis</span>
+    <button type="button" class="on" aria-pressed="true" data-mode="step">Rollout step</button>
+    <button type="button" aria-pressed="false" data-mode="resp">Training responses</button>
+    <button type="button" aria-pressed="false" data-mode="flops">Training FLOPs (log)</button>
+  </div>
+  <div class="viz-root">
+    <div class="panels" id="sweep-panels"></div>
+  </div>
+</section>
+
+<section hidden>
+  <div>
+    <h2>4B policy-objective comparison: TIS vs IcePop masks</h2>
+    <p class="note">Qwen3-4B-Base, minibatch 256, same data, seed and schedule; only the policy objective differs. <b>TIS + PPO clip</b> (r1 sweep, old-policy pass, clip [0.8, 1.28], token TIS cap 2; finished or stopped for the rerun), <b>IcePop [0.5, 5.0]</b> (r2 rerun, no old pass, no clip) and <b>IcePop [0.8, 3.0]</b> (mask-bound ablation, running). Top row: validation mean@16 on val300 (diamond = best). Bottom row: entropy estimate, the mean negative log-probability of the sampled tokens under the vLLM rollout policy (its expectation is the per-token entropy at the sampling temperature), 10-step trailing mean, log scale. Filled dot = finished or stopped, open = running.</p>
+  </div>
+  <div class="ctrl" role="group" aria-label="X axis" data-for="abl-panels">
+    <span>X axis</span>
+    <button type="button" class="on" aria-pressed="true" data-mode="step">Rollout step</button>
+    <button type="button" aria-pressed="false" data-mode="resp">Training responses</button>
+    <button type="button" aria-pressed="false" data-mode="flops">Training FLOPs (log)</button>
+  </div>
+  <div class="viz-root">
+    <div class="panels" id="abl-panels"></div>
+  </div>
+</section>
+
+<section>
+  <div>
+    <h2>On-policy distillation from the veryhard teachers</h2>
+    <p class="note">Started 2026-11-30. Each finished 4B veryhard run's best checkpoint is distilled into Qwen3-1.7B-Base by <span class="mono">watch_opd.py</span>, with the r4 4× recipe: OPD v1 objective (sampled-token reverse KL as the per-token advantage, no task reward) on the IcePop path, LR 2e-6 with 20-step warmup, 1 response per prompt, <b>128 prompts per step</b> (the smallest veryhard 1.7B RL minibatch), <b>always 250 steps</b>. Teachers are each run's best-validation checkpoint; for 4B mb64 also steps 920 and 1480 (chosen on ×32 evals), each at 32 and 128 prompts per step, no early stopping (best validation step exported), validation every 5 steps on val300 × 16.</p>
+  </div>
+  <div class="scroll">
+  <table class="t2">
+    <thead><tr><th>Teacher (RL run)</th><th>Student</th><th>Status</th><th>Step</th><th>Start</th><th>Best mean@16</th><th>Misses</th><th>Student direct RL</th><th>×32 eval: mean · pass@32</th></tr></thead>
+    <tbody>%%OPDTABLE%%</tbody>
+  </table>
+  </div>
+  <div class="viz-root">
+    <div class="panels" id="opd-panels"></div>
+  </div>
+  <p class="note">Curves are colored by the teacher's RL minibatch; dashed lines will be the 4× OPD batch runs.</p>
+</section>
+
+<!--CMP-->
+
+<section>
+  <h2>RL runs to watch</h2>
+  <div class="cards">%%WATCH%%</div>
+</section>
+
+<section>
+  <h2>Finished RL sweep runs</h2>
+  <div class="scroll">
+  <table class="t2">
+    <thead><tr><th>Run</th><th>Best</th><th>@ step</th><th>Ended at</th><th>How</th><th>×32 eval: mean · pass@32</th></tr></thead>
+    <tbody>%%FINISHED%%</tbody>
+  </table>
+  </div>
+</section>
+
+</div>
+<div id="tip" class="tip" hidden></div>
+<script>
+%%JS%%
+</script>

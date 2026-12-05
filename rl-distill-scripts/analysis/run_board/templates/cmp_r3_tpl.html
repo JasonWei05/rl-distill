@@ -1,0 +1,110 @@
+<style>
+:root{--cmp-g4:#6250d6;--cmp-rl1:#86b6ef;--cmp-rl2:#2a78d6;--cmp-rl3:#104281;--cmp-t4:#eb6834;--cmp-t17:#1baf7a;--cmp-grid:#e6e9ef;--cmp-axis:#9aa3b2;--cmp-pos:#2e7d55;--cmp-neg:#b4372f}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--cmp-g4:#9085e9;--cmp-rl1:#86b6ef;--cmp-rl2:#3987e5;--cmp-rl3:#1c5cab;--cmp-t4:#d95926;--cmp-t17:#199e70;--cmp-grid:#232c37;--cmp-axis:#5b6675;--cmp-pos:#6cc497;--cmp-neg:#ef8a80}}
+:root[data-theme="dark"]{--cmp-g4:#9085e9;--cmp-rl1:#86b6ef;--cmp-rl2:#3987e5;--cmp-rl3:#1c5cab;--cmp-t4:#d95926;--cmp-t17:#199e70;--cmp-grid:#232c37;--cmp-axis:#5b6675;--cmp-pos:#6cc497;--cmp-neg:#ef8a80}
+.cmp-t{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cmp-t th,.cmp-t td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--line)}
+.cmp-t thead th{font:600 11px/1.2 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.cmp-t td.num{text-align:right;font-family:var(--mono)}
+.cmp-t tr.cmp-grp td{border-top:2px solid var(--line)}
+.cmp-t tr.cmp-dim td{color:var(--muted)}
+.cmp-sub{color:var(--muted);font-size:11.5px}
+.cmp-pos{color:var(--cmp-pos);font-weight:600}.cmp-neg{color:var(--cmp-neg);font-weight:600}.cmp-tie{color:var(--muted)}
+#cmp-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px}
+.cmp-legend{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--muted);align-items:center}
+.cmp-legend span{display:inline-flex;align-items:center;gap:6px}
+.cmp-panel{min-width:0;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.cmp-panel h4{margin:0 0 4px;font-size:13.5px;font-weight:600}
+.cmp-panel svg{width:100%;height:auto;display:block;overflow:visible}
+.cmp-panel svg text{fill:var(--muted);font-family:var(--mono);font-size:10.5px}
+.cmp-tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.4;box-shadow:0 4px 14px rgb(0 0 0/.14);max-width:260px;z-index:5}
+.cmp-tip b{font-family:var(--mono)}
+</style>
+<section id="rl-vs-opd">
+  <div>
+    <h2>RL vs distillation at matched compute</h2>
+    <p class="note">For each student and band: the student's own TIS RL (every minibatch) against OPD from the TIS teachers, on essential training FLOPs. A distilled student is charged its teacher's RL FLOPs up to the checkpoint used (the teacher's best step) plus its OPD FLOPs up to the OPD best step. The 4B teacher feeds both students, so charging it in full to each is the conservative choice. <b>RL at same EF</b> is the best validation any of the student's RL runs had reached by the same cumulative FLOPs. Scores are val300 mean@16 at the best validation step. The best OPD per cell excludes runs still under 100 steps. EF = 10<sup>18</sup> FLOPs.</p>
+  </div>
+  <div class="scroll">
+  <table class="cmp-t">
+    <thead><tr><th>Student · band</th><th>Best direct RL</th><th class="num">RL EF</th><th>Best OPD (teacher)</th><th class="num">Teacher + OPD EF</th><th class="num">Δ vs best RL</th><th class="num">RL at same EF</th><th class="num">Δ</th></tr></thead>
+    <tbody>@@SUMMARY@@</tbody>
+  </table>
+  </div>
+  <div id="cmp-charts"></div>
+  <p class="note">Solid lines are every direct-RL validation checkpoint against cumulative FLOPs; the faint step line under each is its best score so far. Dashed lines with small dots are every OPD validation checkpoint, and the large markers are each OPD student's best step, placed at teacher RL + OPD FLOPs. The OPD traces are near-vertical because a whole OPD run costs 0.1–2 EF, against 2–135 EF for its teacher. Hover for details.</p>
+  <div class="scroll">
+  <table class="cmp-t">
+    <thead><tr><th>Student · band</th><th>Teacher (RL best @ step)</th><th>OPD batch</th><th class="num">OPD best</th><th class="num">@ step / done</th><th class="num">Teacher EF</th><th class="num">OPD EF</th><th class="num">Total EF</th><th class="num">Δ vs best RL</th><th class="num">RL at same EF</th><th class="num">Δ</th><th>Status</th></tr></thead>
+    <tbody>@@ROWS@@</tbody>
+  </table>
+  </div>
+  @@TOP5@@
+</section>
+<script>(()=>{
+const P0=@@DATA@@;
+const NS='http://www.w3.org/2000/svg';
+const el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e};
+const RLC=['var(--cmp-rl1)','var(--cmp-rl2)','var(--cmp-rl3)','var(--cmp-g4)'];
+const TC=t=>t==='4B'?'var(--cmp-t4)':'var(--cmp-t17)';
+const fmtEF=x=>x>=10?x.toFixed(0):x>=1?x.toFixed(1):x>=0.1?x.toFixed(2):x.toFixed(3);
+function marker(g,x,y,col,x4,hollow){
+  const a={fill:hollow?'var(--panel)':col,stroke:hollow?col:'var(--panel)','stroke-width':2};
+  if(x4) return el('path',Object.assign({d:`M${x} ${y-6.5}L${x+6.5} ${y}L${x} ${y+6.5}L${x-6.5} ${y}Z`},a),g);
+  return el('circle',Object.assign({cx:x,cy:y,r:5},a),g);
+}
+function legend(box,mbs,hasT17){
+  const L=document.createElement('div');L.className='cmp-legend';
+  const sw=(c,txt,shape)=>{const s=document.createElement('span');const v=document.createElementNS(NS,'svg');v.setAttribute('width',22);v.setAttribute('height',12);
+    if(shape==='line')el('line',{x1:1,x2:21,y1:6,y2:6,stroke:c,'stroke-width':2.5,'stroke-linecap':'round'},v);
+    else if(shape==='dash')el('line',{x1:1,x2:21,y1:6,y2:6,stroke:c,'stroke-width':1.5,'stroke-dasharray':'3 3'},v);
+    else marker(v,11,6,c,shape==='d',shape==='h');
+    s.appendChild(v);s.append(txt);L.appendChild(s)};
+  sw(RLC[3],'Direct RL, smallest batch (group 4)','line');['small','mid','large'].forEach((n,i)=>sw(RLC[i],`Direct RL, ${n} batch`,'line'));
+  sw('var(--cmp-t4)','OPD from 4B RL teacher','c'); if(hasT17) sw('var(--cmp-t17)','OPD from 1.7B RL teacher','c');
+  sw('var(--muted)','1× OPD batch','c'); sw('var(--muted)','4× OPD batch','d'); sw('var(--muted)','still running','h');
+  sw('var(--muted)','OPD validation checkpoints (teacher EF + OPD EF)','dash');
+  {const s=document.createElement('span');s.innerHTML='<svg width="22" height="12"><path d="M1 9H8V5H15V2H21" fill="none" stroke="var(--muted)" stroke-width="1" opacity=".6"/></svg>RL best so far';L.appendChild(s)}
+  box.appendChild(L);
+}
+function panel(box,P){
+  const W=520,H=300,m={l:40,r:14,t:10,b:34};
+  const all=[];P.rl.forEach(s=>s.pts.forEach(p=>all.push(p)));P.opd.forEach(o=>o.pts.forEach(p=>all.push(p)));
+  const xs=all.map(p=>p[0]).filter(x=>x>0),ys=all.map(p=>Math.max(p[1],p[3]));
+  const lx0=Math.floor(Math.log10(Math.min(...xs))*2)/2,lx1=Math.ceil(Math.log10(Math.max(...xs))*2)/2;
+  const ymax=Math.ceil(Math.max(...ys)*1.06/5)*5,ymin=0;
+  const X=x=>m.l+(Math.log10(Math.max(x,1e-6))-lx0)/(lx1-lx0)*(W-m.l-m.r),Y=y=>H-m.b-(y-ymin)/(ymax-ymin)*(H-m.t-m.b);
+  const d=document.createElement('div');d.className='cmp-panel';d.innerHTML=`<h4>${P.title} <span class="sub">· RL batches ${P.rl.map(r=>r.mb.toLocaleString()+(r.g4?' (g4)':'')).join(' / ')}</span></h4>`;
+  const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':P.title+': validation score vs training FLOPs'});
+  const g0=el('g',{},svg);
+  for(let e=Math.ceil(lx0);e<=Math.floor(lx1);e++){const x=X(10**e);el('line',{x1:x,x2:x,y1:m.t,y2:H-m.b,stroke:'var(--cmp-grid)'},g0);
+    const t=el('text',{x,y:H-m.b+15,'text-anchor':'middle'},g0);t.textContent=fmtEF(10**e)}
+  const st=(ymax-ymin)>30?10:5;
+  for(let y=Math.ceil(ymin/st)*st;y<=ymax;y+=st){el('line',{x1:m.l,x2:W-m.r,y1:Y(y),y2:Y(y),stroke:'var(--cmp-grid)'},g0);const t=el('text',{x:m.l-6,y:Y(y)+3.5,'text-anchor':'end'},g0);t.textContent=y}
+  el('line',{x1:m.l,x2:W-m.r,y1:H-m.b,y2:H-m.b,stroke:'var(--cmp-axis)'},g0);
+  const xl=el('text',{x:(m.l+W-m.r)/2,y:H-4,'text-anchor':'middle'},g0);xl.textContent='training EFLOP (log) · OPD includes its teacher’s RL';
+  const hits=[];
+  const g1=el('g',{},svg);
+  const line=(pts,k)=>pts.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[k]).toFixed(1)).join('');
+  P.opd.forEach(o=>{if(!o.pts.length)return;const c=TC(o.t);
+    if(o.pts.length>1)el('path',{d:line(o.pts,3),fill:'none',stroke:c,'stroke-width':1.2,'stroke-dasharray':'3 3',opacity:.65},g1);
+    o.pts.forEach(p=>{el('circle',{cx:X(p[0]),cy:Y(p[3]),r:1.8,fill:c,opacity:.7},g1);
+      hits.push({x:X(p[0]),y:Y(p[3]),r:2,html:`<b>OPD ${o.t} mb ${o.tmb.toLocaleString()} → student · ${o.x4?'4×':'1×'} batch</b><br>val ${p[3].toFixed(1)} at OPD step ${p[2]} (best so far ${p[1].toFixed(1)})<br>${fmtEF(p[0])} EFLOP incl. teacher`})})});
+  P.rl.forEach(s=>{if(!s.pts.length)return;const c=RLC[s.rank];
+    el('path',{d:s.pts.map((p,i)=>(i?'L'+X(p[0]).toFixed(1)+' '+Y(s.pts[i-1][1]).toFixed(1)+'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join(''),fill:'none',stroke:c,'stroke-width':1,'stroke-linejoin':'round',opacity:.45},g1);
+    el('path',{d:line(s.pts,3),fill:'none',stroke:c,'stroke-width':1.6,'stroke-linejoin':'round'},g1);
+    s.pts.forEach(p=>hits.push({x:X(p[0]),y:Y(p[3]),r:3,html:`<b>Direct RL · mb ${s.mb.toLocaleString()}${s.g4?' · group 4':''}</b><br>val ${p[3].toFixed(1)} at step ${p[2]} (best so far ${p[1].toFixed(1)})<br>${fmtEF(p[0])} EFLOP${s.done?'':'<br>still running'}`}))});
+  const g2=el('g',{},svg);
+  P.opd.slice().sort((a,b)=>a.x4-b.x4).forEach(o=>{const tot=o.tf+o.of;const short=!o.done&&o.last<100;
+    marker(g2,X(tot),Y(o.best),TC(o.t),o.x4,!o.done);
+    hits.push({x:X(tot),y:Y(o.best),r:9,html:`<b>OPD ${o.t} mb ${o.tmb.toLocaleString()} → student · ${o.x4?'4×':'1×'} batch</b><br>best ${o.best.toFixed(1)} at step ${o.step} of ${o.last}${o.done?'':' (running)'}<br>teacher ${o.tb.toFixed(1)} @${o.tstep}: ${fmtEF(o.tf)} EF + OPD ${fmtEF(o.of)} EF = ${fmtEF(tot)} EF${short?'<br>under 100 steps so far':''}`})});
+  d.appendChild(svg);const tip=document.createElement('div');tip.className='cmp-tip';tip.hidden=true;d.appendChild(tip);
+  const move=ev=>{const r=svg.getBoundingClientRect(),sx=W/r.width,px=(ev.clientX-r.left)*sx,py=(ev.clientY-r.top)*sx;
+    let best=null,bd=1e9;hits.forEach(h=>{const dd=Math.hypot(h.x-px,h.y-py)-h.r;if(dd<bd){bd=dd;best=h}});
+    if(!best||bd>14){tip.hidden=true;return}
+    tip.innerHTML=best.html;tip.hidden=false;const pr=d.getBoundingClientRect();let left=ev.clientX-pr.left+12;if(left+260>pr.width)left=ev.clientX-pr.left-272;tip.style.left=Math.max(0,left)+'px';tip.style.top=(ev.clientY-pr.top+12)+'px'};
+  svg.addEventListener('pointermove',move);svg.addEventListener('pointerleave',()=>tip.hidden=true);
+  box.appendChild(d);
+}
+const box=document.getElementById('cmp-charts');legend(box,null,P0.some(p=>p.opd.some(o=>o.t==='1.7B')));P0.forEach(p=>panel(box,p));
+})();</script>

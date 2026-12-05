@@ -1,0 +1,48 @@
+<div>
+  <h2 style="margin-top:12px">Pareto frontier on the checkpoint rule (x32)</h2>
+  <p class="note"><b>Checkpoint rule</b> (every group-16 seed-42 run): steps 100, 200, 400, 800, &hellip; for the smallest batch size and 200, 400, 800, &hellip; for the middle and largest, up to the run&rsquo;s optimal checkpoint (highest validation among the 50-step grid checkpoints), plus that optimal checkpoint. Each is re-evaluated x32 (300 questions &times; 32 samples) and plotted at its own cumulative RL FLOPs. <b>Line:</b> split-sample frontier: at each budget pick the best checkpoint at or below it on samples 1&ndash;16 and score it on 17&ndash;32, and vice versa. Dots: full-x32 score. Squares: OPD students from every 4B rule teacher (1&times;, 32 prompts/step), top-3 validation checkpoints, split-sample x32, at teacher RL + OPD FLOPs. 4B panels: the rule checkpoints are the OPD teachers. Group-4 runs excluded. <b>@@PDONE@@ / @@PTOTAL@@ evals done</b>.</p>
+</div>
+<div class="scroll">
+<table class="cmp-t">
+  <thead><tr><th>Band</th><th>4B OPD teachers (rule checkpoints; EF · full x32)</th></tr></thead>
+  <tbody>@@PROWS@@</tbody>
+</table>
+</div>
+<div id="pf-charts" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px"></div>
+<script>(()=>{
+const P=@@PDATA@@;const NS='http://www.w3.org/2000/svg';
+const el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e};
+const RLC=['var(--cmp-rl0, #b4467a)','var(--cmp-rl1)','var(--cmp-rl2)','var(--cmp-rl3)'];   // 4 rungs since 12-04 (new smallest group-16 batch)
+const fmt=x=>x>=10?x.toFixed(0):x>=1?x.toFixed(1):x>=0.1?x.toFixed(2):x.toFixed(3);
+const box=document.getElementById('pf-charts');
+const Lg=document.createElement('div');Lg.className='cmp-legend';
+const sw=(f,txt)=>{const s=document.createElement('span');const v=document.createElementNS(NS,'svg');v.setAttribute('width',22);v.setAttribute('height',14);f(v);s.appendChild(v);s.append(txt);Lg.appendChild(s)};
+['smallest (new)','small','mid','large'].forEach((n,i)=>sw(v=>el('circle',{cx:11,cy:7,r:4,fill:RLC[i],'fill-opacity':.75},v),`RL checkpoint, ${n} batch`));
+sw(v=>el('line',{x1:1,x2:21,y1:7,y2:7,stroke:'var(--text)','stroke-width':2},v),'RL split-sample frontier');
+sw(v=>el('rect',{x:6,y:2,width:10,height:10,rx:1.5,fill:'var(--cmp-t4)'},v),'OPD from 4B, 1× batch');
+sw(v=>el('path',{d:'M11 0L18 7L11 14L4 7Z',fill:'var(--cmp-t4)'},v),'4× batch');box.appendChild(Lg);
+P.forEach(Q=>{const W=520,H=300,m={l:40,r:14,t:10,b:34};
+  const all=Q.pts.map(p=>({x:p.x,y:p.full})).concat(Q.opd.map(p=>({x:p.x,y:p.y})),Q.front.map(f=>({x:f[0],y:f[1]}))).filter(p=>p.x>0);if(!all.length)return;
+  const xs=all.map(p=>p.x),ys=all.map(p=>p.y);
+  const lx0=Math.floor(Math.log10(Math.min(...xs))*2)/2-0.1,lx1=Math.ceil(Math.log10(Math.max(...xs))*2)/2+0.1;
+  const y0=Math.max(0,Math.floor((Math.min(...ys)-2)/5)*5),y1=Math.ceil((Math.max(...ys)+1.5)/5)*5;
+  const X=x=>m.l+(Math.log10(Math.max(x,1e-6))-lx0)/(lx1-lx0)*(W-m.l-m.r),Y=y=>H-m.b-(y-y0)/(y1-y0)*(H-m.t-m.b);
+  const d=document.createElement('div');d.className='cmp-panel';d.innerHTML=`<h4>${Q.title} <span class="cmp-sub">· x32 score vs FLOPs · ${Q.pts.length} checkpoints</span></h4>`;
+  const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':Q.title+': x32 score of every evaluated checkpoint vs training FLOPs'});const g0=el('g',{},svg);
+  for(let e=Math.ceil(lx0);e<=Math.floor(lx1);e++){const x=X(10**e);el('line',{x1:x,x2:x,y1:m.t,y2:H-m.b,stroke:'var(--cmp-grid)'},g0);const t=el('text',{x,y:H-m.b+15,'text-anchor':'middle'},g0);t.textContent=fmt(10**e)}
+  const st=(y1-y0)>25?10:(y1-y0)>10?5:2;for(let y=Math.ceil(y0/st)*st;y<=y1;y+=st){el('line',{x1:m.l,x2:W-m.r,y1:Y(y),y2:Y(y),stroke:'var(--cmp-grid)'},g0);const t=el('text',{x:m.l-6,y:Y(y)+3.5,'text-anchor':'end'},g0);t.textContent=y}
+  const xl=el('text',{x:(m.l+W-m.r)/2,y:H-4,'text-anchor':'middle'},g0);xl.textContent='training EFLOP (log)'+(Q.opd.length?' · OPD includes its teacher’s RL':'');
+  const g=el('g',{},svg),hits=[];
+  Q.pts.forEach(p=>{const x=X(p.x),y=Y(p.full);el('circle',{cx:x,cy:y,r:4,fill:RLC[p.rank],'fill-opacity':.7},g);
+    hits.push({x,y,html:`<b>RL mb ${p.mb.toLocaleString()} @${p.step}</b><br>x32 ${p.full.toFixed(1)} · val ${p.val.toFixed(1)}<br>${fmt(p.x)} EF`})});
+  let dd='';Q.front.forEach((f,i)=>{const x=X(f[0]).toFixed(1),y=Y(f[1]).toFixed(1);dd+=(i?`L${x} ${Y(Q.front[i-1][1]).toFixed(1)}L`:'M')+`${x} ${y}`;
+    hits.push({x:+x,y:+y,html:`<b>frontier at ${fmt(f[0])} EF</b><br>split-sample ${f[1].toFixed(1)}<br>picked mb ${f[3].toLocaleString()} @${f[2]} / mb ${f[5].toLocaleString()} @${f[4]}`})});
+  if(dd)el('path',{d:dd+`L${X(10**lx1).toFixed(1)} ${Y(Q.front[Q.front.length-1][1]).toFixed(1)}`,fill:'none',stroke:'var(--text)','stroke-width':1.8,opacity:.8},svg);
+  Q.opd.forEach(p=>{const x=X(p.x),y=Y(p.y),c='var(--cmp-t4)',a={fill:c,stroke:'var(--panel)','stroke-width':1.5};
+    if(p.x4)el('path',Object.assign({d:`M${x} ${y-7}L${x+7} ${y}L${x} ${y+7}L${x-7} ${y}Z`},a),g);else el('rect',Object.assign({x:x-5,y:y-5,width:10,height:10,rx:1.5},a),g);
+    hits.push({x,y,html:`<b>OPD from ${p.t} mb ${p.tmb.toLocaleString()} @${p.tstep} · ${p.x4?'4×':'1×'}</b><br>split-sample ${p.y.toFixed(1)} (evals ${p.n}/${p.nt})<br>${fmt(p.x)} EF (teacher ${fmt(p.tf)})`})});
+  d.appendChild(svg);const tip=document.createElement('div');tip.className='cmp-tip';tip.hidden=true;d.appendChild(tip);
+  svg.addEventListener('pointermove',ev=>{const r=svg.getBoundingClientRect(),sx=W/r.width,px=(ev.clientX-r.left)*sx,py=(ev.clientY-r.top)*sx;let b=null,bd=1e9;hits.forEach(h=>{const q=Math.hypot(h.x-px,h.y-py);if(q<bd){bd=q;b=h}});
+    if(!b||bd>16){tip.hidden=true;return}tip.innerHTML=b.html;tip.hidden=false;const pr=d.getBoundingClientRect();let l=ev.clientX-pr.left+12;if(l+260>pr.width)l=ev.clientX-pr.left-272;tip.style.left=Math.max(0,l)+'px';tip.style.top=(ev.clientY-pr.top+12)+'px'});
+  svg.addEventListener('pointerleave',()=>tip.hidden=true);box.appendChild(d)});
+})();</script>

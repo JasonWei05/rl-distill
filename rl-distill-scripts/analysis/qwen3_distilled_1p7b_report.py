@@ -314,7 +314,7 @@ def render(ledger, output):
 
     lines = ["# Distilled 1.7B: RL versus OPD v1", "", f"Generated {ledger['generated_at']}; job status checked {ledger['status_observed_at']}.", "",
              "All new runs start independently from the 0.6B-base → 1.7B off-policy step-1000 checkpoint. OPD uses the frozen original-1.7B RL teachers. All new jobs use two H100s, high priority, borrowing false.", "",
-             "Validation uses 300 questions ×16 responses. Mean accuracy estimates single-sample accuracy; it is not pass@16. Best below means the raw maximum observed so far, including step 0. W&B may trail worker logs by one step. Training is still incomplete unless completion receipts and final evaluations are verified.", "",
+             "Validation uses 300 questions ×16 responses. Mean accuracy estimates single-sample accuracy; it is not pass@16. Best below means the raw maximum observed so far, including step 0. W&B may trail worker logs by one step. Job state describes the training job; audited final sampled evaluations are listed separately below.", "",
              "| Run | Job state | Logged training step | Latest validation (% / step) | Best validation (% / step) |", "|---|---|---:|---:|---:|"]
     for run in ledger["runs"]:
         val = run["validation"]
@@ -323,11 +323,17 @@ def render(ledger, output):
         step = run["last_logged_training_step"]
         lines.append(f"| {run['id']} | {run['job_status']} | {step if step is not None else '—'} | {latest} | {best} |")
     lines += ["", f"![Validation curves]({output.with_suffix('.png').name})", "", "## Actual pass@k evaluations", "",
-              "32 samples per held-out question. Blank/new-model rows remain absent until their evaluation summaries pass identity and protocol checks. Own-sample NLL is an entropy estimate in nats/token, not exact full-vocabulary entropy.", "",
+              "32 samples per validation question. These questions are disjoint from training but are also used for checkpoint selection; this is not an independent test set. Rows appear once their evaluation summaries pass identity and protocol checks. Own-sample NLL is an entropy estimate in nats/token, not exact full-vocabulary entropy.", "",
               "| Model/checkpoint | Difficulty | pass@1 | pass@2 | pass@4 | pass@8 | pass@16 | pass@32 | Own-sample NLL |", "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
     for row in ledger["evaluations"]:
         scores = " | ".join(f"{row['pass_at_k_pct'][str(k)]:.2f}" for k in (1, 2, 4, 8, 16, 32))
         lines.append(f"| {row['label']} | {row['band']} | {scores} | {row['own_nll_nats_per_token']:.4f} |")
+    lines += ["", "### Response length and truncation", "",
+              "These diagnostics use all 32 sampled responses per question. Own-sample NLL above uses eight responses per question. The response limit is 8,192 tokens.", "",
+              "| Model/checkpoint | Difficulty | Mean response tokens | Truncated responses (%) |",
+              "|---|---|---:|---:|"]
+    for row in ledger["evaluations"]:
+        lines.append(f"| {row['label']} | {row['band']} | {row['mean_response_tokens']:.1f} | {100 * row['truncation_fraction']:.2f} |")
     lines += ["", "## Compute and interpretation", "", ledger["flops_status"], ""]
     if ledger.get("compute"):
         lines += ["Essential accounting follows the earlier figure's idealized mixed-correctness-only RL training convention. The second column includes every RL training sample. Both exclude validation, padding, checkpoint recomputation and old-log-probability recomputation; these are algorithmic estimates, not hardware measurements. One EFLOP is 10^18 FLOPs.", "",
@@ -348,7 +354,7 @@ def render(ledger, output):
         if compute_plot:
             lines += [f"![Compute comparison]({compute_plot.name})", "",
                       "Top row: each model's training phase only. Bottom row: cumulative cost including the common initialization for each new model, plus the full frozen-teacher RL cost for each OPD model. Teacher cost is not amortized across students; pretraining cost is outside this comparison. Original-base RL and OPD start without the extra initial distillation. Historical OPD references appear only when their identity, recipe and compute have been verified.", "",
-                      "Latest validation with matching, consecutive compute coverage (these are partial-run observations, not final results):", "",
+                      "Latest validation with matching, consecutive compute coverage. Final sampled pass@k results are reported separately above:", "",
                       "| Model | Difficulty | Step | Validation (%) | Phase essential EFLOP | Pipeline essential EFLOP |",
                       "|---|---|---:|---:|---:|---:|"]
             for run in ledger["compute_comparison"]:
@@ -388,7 +394,7 @@ def main():
             if initial["verified_training_steps"] != 1000 or initial["student_config_sha256"] != ledger["compute"]["model_sha256"]:
                 raise ValueError("shared-initialization ledger identity/coverage mismatch")
             ledger["compute"]["shared_initial_distillation"] = initial
-            ledger["flops_status"] = "Shared initialization is verified; the six new training phases and full end-to-end comparison remain in progress."
+            ledger["flops_status"] = "Shared initialization is verified. Each phase's counted-through step below states the extent of its compute coverage; training-job states and audited final evaluations are listed above."
         ledger["observation_errors"] += [{**error, "stage": "compute"} for error in ledger["compute"].get("observation_errors", [])]
     ledger["compute_comparison"] = compute_comparison(ledger)
     args.output.parent.mkdir(parents=True, exist_ok=True)

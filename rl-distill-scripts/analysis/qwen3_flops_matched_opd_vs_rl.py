@@ -13,6 +13,7 @@ minus the DAPO overlong penalty.
 
   python rl-distill-scripts/analysis/qwen3_flops_matched_opd_vs_rl.py DIR --download [--tags opd_s200]  # fetch tables + history
   python rl-distill-scripts/analysis/qwen3_flops_matched_opd_vs_rl.py DIR              # ledger + plot
+  python rl-distill-scripts/analysis/qwen3_flops_matched_opd_vs_rl.py --from-json FILE # replot saved ledger
 """
 import argparse, glob, json, os
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +23,7 @@ import numpy as np
 RUNS = {
     "rl1p7b": "q3-1.7b-medium-es5-s42-v1",
     "rl4b": "q3-4b-medium-es5-s42-v1",
-    **{f"opd_s{k}": f"q3-opd-q4bm-s{k}-to-q1p7b-base-pgk1-base-v1-s42" for k in (20, 50, 100, 150, 200, 250)},
+    **{f"opd_s{k}": f"q3-opd-q4bm-s{k}-to-q1p7b-base-pgk1-base-v1-s42" for k in (20, 50, 100, 150, 200, 250, 510)},
 }
 SCALARS = ["response_length/mean", "prompt_length/mean", "train/acc_mean", "train/reward_group/all_zero/count",
            "train/reward_group/all_one/count", "train/reward_group/mixed/count", "train/num_responses_all_generated"]
@@ -126,6 +127,21 @@ def cumulative(steps_flops):
     return dict(zip(steps, np.cumsum([steps_flops[s] for s in steps])))
 
 
+def opd_point(k, hist, tables, student, teacher_model, teacher_flops, peak_step_limit):
+    steps = sorted(st for st, v in hist.items() if st >= 1 and v.get("response_length/mean") is not None)
+    led = {st: opd_step(student, teacher_model, hist, tables, st) for st in steps}
+    cum = {0: 0.0, **cumulative({st: v["gen"] + v["teacher"] + v["train"] for st, v in led.items()})}
+    vals = sorted((st, v[VAL]) for st, v in hist.items() if st in cum and v.get(VAL) is not None)
+    best_step, best = max(((st, y) for st, y in vals if 1 <= st <= peak_step_limit), key=lambda x: x[1])
+    point = dict(k=k, x=teacher_flops + cum[best_step], teacher=teacher_flops, opd=cum[best_step], y=best,
+                 best_step=best_step, last_step=steps[-1], peak_step_limit=peak_step_limit,
+                 attn_share=sum(v["attn"] for v in led.values()) / cum[steps[-1]],
+                 curve=[(teacher_flops + cum[st], y) for st, y in vals])
+    if OPD_STEPS in hist and hist[OPD_STEPS].get(VAL) is not None:
+        point["at_200"] = dict(step=OPD_STEPS, x=teacher_flops + cum[OPD_STEPS], y=hist[OPD_STEPS][VAL])
+    return point
+
+
 def main(root, out_png):
     from transformers import AutoTokenizer
 
@@ -153,25 +169,20 @@ def main(root, out_png):
     teacher_curve = sorted((rl_cum["rl4b"][k], v[VAL], k) for k, v in hist.items() if v.get(VAL) is not None and k >= 1)
 
     points = []
-    for k in (20, 50, 100, 150, 200, 250):
+    for k in (20, 50, 100, 150, 200, 250, 510):
         hist, tables = runs[f"opd_s{k}"]
-        steps = sorted(st for st, v in hist.items() if st >= 1 and v.get("response_length/mean") is not None)
-        led = {st: opd_step(s, t, hist, tables, st) for st in steps}
         teacher = rl_cum["rl4b"][k]
-        cum = {0: 0.0, **cumulative({st: v["gen"] + v["teacher"] + v["train"] for st, v in led.items()})}
-        vals = sorted((st, v[VAL]) for st, v in hist.items() if st in cum and v.get(VAL) is not None)
-        best_step, best = max(((st, y) for st, y in vals if 1 <= st <= OPD_STEPS), key=lambda x: x[1])
-        attn_share = sum(v["attn"] for v in led.values()) / cum[steps[-1]]
-        points.append(dict(k=k, x=teacher + cum[best_step], teacher=teacher, opd=cum[best_step], y=best,
-                           best_step=best_step, last_step=steps[-1], attn_share=attn_share,
-                           curve=[(teacher + cum[st], y) for st, y in vals]))
-        print(f"4B@{k:>3} -> OPD: teacher {teacher / 1e18:6.1f} + OPD(1-{best_step}) {cum[best_step] / 1e18:5.2f} = "
-              f"{(teacher + cum[best_step]) / 1e18:6.2f} EFLOP; best val (steps 1-{OPD_STEPS}) {100 * best:.1f} @ OPD step "
-              f"{best_step}; curve logged to step {steps[-1]} (OPD attn share {attn_share:.1%})")
+        limit = max(hist) if k == 510 else OPD_STEPS
+        pt = opd_point(k, hist, tables, s, t, teacher, limit)
+        points.append(pt)
+        print(f"4B@{k:>3} -> OPD: teacher {teacher / 1e18:6.2f} + OPD {pt['opd'] / 1e18:.2f} = "
+              f"{pt['x'] / 1e18:.2f} EFLOP; best val (steps 1-{limit}) {100 * pt['y']:.2f} "
+              f"@ OPD step {pt['best_step']}; curve logged to step {pt['last_step']}")
 
     best_rl = max(rl_val, key=lambda x: x[1])
     print(f"1.7B RL best val {100 * best_rl[1]:.1f} @ step {best_rl[0]} = {rl_cum['rl1p7b'][best_rl[0]] / 1e18:.1f} EFLOP")
-    json.dump(dict(rl_curve=rl_curve, teacher_curve=teacher_curve, points=points), open(os.path.splitext(out_png)[0] + ".json", "w"), indent=1)
+    json.dump(dict(rl_curve=rl_curve, teacher_curve=teacher_curve, points=points, rl_last_step=rl_val[-1][0]),
+              open(os.path.splitext(out_png)[0] + ".json", "w"), indent=1)
     plot(rl_curve, teacher_curve, points, out_png, rl_last_step=rl_val[-1][0])
 
 
@@ -181,43 +192,100 @@ def plot(rl_curve, teacher_curve, points, out_png, rl_last_step):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(8, 5))
+    sweep = [pt for pt in points if pt["k"] != 510]
+    anchor = next((pt for pt in points if pt["k"] == 510), None)
+    if anchor:
+        fig, axes = plt.subplots(1, 2, sharey=True, figsize=(11, 6.5), gridspec_kw={"width_ratios": [3.2, 1.3]})
+        ax, right = axes
+    else:
+        fig, ax = plt.subplots(figsize=(11, 6.5))
+        axes = [ax]
     x, best, raw = (np.array(c) for c in zip(*rl_curve))
     ax.plot(x / 1e18, 100 * raw, color="tab:blue", alpha=0.25, lw=1)
-    ax.plot(x / 1e18, 100 * best, color="tab:blue", lw=2, label=f"1.7B-base RL (running best val, steps 1-{rl_last_step})")
-    x_max = 1.05 * max(max(c[0] for c in pt["curve"]) for pt in points)
+    ax.plot(x / 1e18, 100 * best, color="tab:blue", lw=2, label="1.7B direct RL: running best")
+    x_max = 1.05 * max(max(c[0] for c in pt["curve"]) for pt in sweep)
     tx, ty, tk = (np.array(c) for c in zip(*teacher_curve))
     shown = tx <= x_max
-    ax.plot(tx[shown] / 1e18, 100 * ty[shown], color="tab:red", alpha=0.35, lw=1.2, ls="--", label="4B RL teacher val curve")
-    for pt in points:
+    ax.plot(tx[shown] / 1e18, 100 * ty[shown], color="tab:red", alpha=0.35, lw=1.2, ls="--", label="4B RL teacher")
+    for pt in sweep:
         i = int(np.argmin(np.abs(tk - pt["k"])))
         ax.scatter(tx[i] / 1e18, 100 * ty[i], s=25, zorder=3, facecolor="white", edgecolor="tab:red", alpha=0.7)
-    for pt in points:
+    for pt in sweep:
         cx, cy = (np.array(c) for c in zip(*pt["curve"]))
         ax.plot(cx / 1e18, 100 * cy, color="tab:red", alpha=0.25, lw=1)
         ax.scatter(pt["x"] / 1e18, 100 * pt["y"], s=60, zorder=3, color="tab:red")
         ax.annotate(f"4B@{pt['k']}", (pt["x"] / 1e18, 100 * pt["y"]), textcoords="offset points", xytext=(6, -10), fontsize=8)
-    ax.plot([], [], color="tab:red", alpha=0.25, lw=1, label="OPD val curve (starts after the 4B RL teacher FLOPs)")
-    ax.scatter([], [], color="tab:red", s=60, label=f"OPD peak val within first {OPD_STEPS} steps")
+    ax.plot([], [], color="tab:red", alpha=0.25, lw=1, label="1.7B OPD: validation curve")
+    ax.scatter([], [], color="tab:red", s=60, label=f"Sweep: OPD peak within {OPD_STEPS} steps")
     if x_max > x[-1]:  # the RL run has stopped: its best is final, so carry it to the right edge
         ax.plot([x[-1] / 1e18, x_max / 1e18], [100 * best[-1]] * 2, color="tab:blue", lw=1.5, ls="--",
-                label=f"1.7B-base RL best after it stopped (step {rl_last_step})")
-    ax.set_xlim(right=x_max / 1e18)
-    ax.set_xlabel("Total training FLOPs (EFLOP = 1e18; incl. attention, zero-advantage RL groups untrained)")
-    ax.set_ylabel("Val mean@16 (medium, %)")
-    ax.set_title("Qwen3 medium: FLOPs-matched direct RL vs RL-teacher + OPD (1.7B student)")
-    ax.grid(alpha=0.3)
-    ax.legend(fontsize=8, loc="lower right")
-    fig.tight_layout()
+                label=f"Direct RL final best: {100 * best[-1]:.2f}% (stopped at {rl_last_step})")
+    ax.set_xlim(-0.6, x_max / 1e18)
+    if anchor:
+        right_min = anchor["teacher"] / 1e18 - 0.6
+        right_max = max(c[0] for c in anchor["curve"]) / 1e18 + 0.6
+        right.set_xlim(right_min, right_max)
+        shown = (tx / 1e18 >= right_min) & (tk <= anchor["k"])
+        right.plot(tx[shown] / 1e18, 100 * ty[shown], color="tab:red", alpha=0.35, lw=1.2, ls="--")
+        i = int(np.argmin(np.abs(tk - anchor["k"])))
+        right.scatter(tx[i] / 1e18, 100 * ty[i], s=40, facecolor="white", edgecolor="tab:red", zorder=3)
+        right.annotate(f"Best 4B teacher: {100 * ty[i]:.2f}%\nRL step {anchor['k']}",
+                       (tx[i] / 1e18, 100 * ty[i]), xytext=(8, -5), textcoords="offset points", va="top", fontsize=9)
+        cx, cy = (np.array(c) for c in zip(*anchor["curve"]))
+        right.plot(cx / 1e18, 100 * cy, color="tab:red", alpha=0.3, lw=1)
+        right.scatter(anchor["x"] / 1e18, 100 * anchor["y"], marker="*", s=180, color="tab:red", zorder=4,
+                      label="Best-teacher OPD: peak over full run")
+        right.annotate(f"Best OPD: {100 * anchor['y']:.2f}%\nStep {anchor['best_step']} (extended run)",
+                       (anchor["x"] / 1e18, 100 * anchor["y"]), xytext=(0, 25), textcoords="offset points",
+                       ha="center", fontsize=9, arrowprops=dict(arrowstyle="-", color="tab:red", lw=0.8))
+        at_200 = anchor.get("at_200")
+        if at_200:
+            right.scatter(at_200["x"] / 1e18, 100 * at_200["y"], s=55, marker="D", color="tab:red", zorder=4)
+            right.annotate(f"OPD step 200: {100 * at_200['y']:.2f}%",
+                           (at_200["x"] / 1e18, 100 * at_200["y"]), xytext=(0, -55), textcoords="offset points",
+                           ha="center", fontsize=9, arrowprops=dict(arrowstyle="-", color="tab:red", lw=0.8))
+        right.axhline(100 * best[-1], color="tab:blue", lw=1.5, ls="--")
+        right.text(0.98, 100 * best[-1] - 3, f"Direct RL: {100 * best[-1]:.2f}%",
+                   transform=right.get_yaxis_transform(), ha="right", va="top", color="tab:blue", fontsize=9)
+        ax.spines["right"].set_visible(False)
+        right.spines["left"].set_visible(False)
+        right.tick_params(axis="y", left=False, labelleft=False)
+        # Identical diagonal marks on both panels make the omitted compute range explicit.
+        for panel, edge in ((ax, 1), (right, 0)):
+            panel.plot([edge, edge], [0, 1], transform=panel.transAxes, linestyle="none",
+                       marker=[(-1, -0.6), (1, 0.6)], markersize=10, color="black", clip_on=False)
+    ax.set_ylabel("Validation accuracy (mean@16, %)")
+    for panel in axes:
+        panel.grid(alpha=0.3)
+    fig.suptitle("4B RL → 1.7B On-Policy Distillation\nvs. 1.7B Direct RL\nDeepScaleR — Medium Difficulty", fontsize=14)
+    fig.supxlabel("Total training compute (EFLOP; includes teacher RL + OPD)", y=0.19, fontsize=11)
+    handles, labels = [], []
+    for panel in axes:
+        h, labels_here = panel.get_legend_handles_labels()
+        handles.extend(h)
+        labels.extend(labels_here)
+    fig.legend(handles, labels, fontsize=9, loc="lower center", bbox_to_anchor=(0.5, 0.035), ncol=2, frameon=False)
+    fig.text(0.5, 0.01, "1 EFLOP = 10¹⁸ FLOPs. Essential compute includes attention; zero-advantage RL groups incur generation only.",
+             ha="center", fontsize=8, color="0.35")
+    fig.subplots_adjust(left=0.08, right=0.98, bottom=0.28, top=0.81, wspace=0.07)
     fig.savefig(out_png, dpi=150)
+    plt.close(fig)
     print("wrote", out_png)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("root")
+    ap.add_argument("root", nargs="?")
+    ap.add_argument("--from-json", help="render an existing ledger without fetching or retokenizing traces")
     ap.add_argument("--download", action="store_true")
     ap.add_argument("--tags", nargs="*", help="with --download: only these RUNS keys")
     ap.add_argument("--out", default="rl-distill-scripts/figures/qwen3_flops_matched_opd_vs_rl_medium.png")
     a = ap.parse_args()
-    download(a.root, a.tags) if a.download else main(a.root, a.out)
+    if a.from_json:
+        with open(a.from_json) as f:
+            data = json.load(f)
+        plot(data["rl_curve"], data["teacher_curve"], data["points"], a.out, rl_last_step=data["rl_last_step"])
+    elif a.root:
+        download(a.root, a.tags) if a.download else main(a.root, a.out)
+    else:
+        ap.error("root is required unless --from-json is provided")
