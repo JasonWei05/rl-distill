@@ -23,6 +23,7 @@ build manifest and remote run environment.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 from datetime import datetime
@@ -167,6 +168,14 @@ def main() -> None:
     for key in dotenv_keys:
         if key in dotenv and key not in env:
             env[key] = dotenv[key]
+    # Workspace preference for new runs; retries keep their recorded entity so
+    # changing the default cannot split an existing W&B history.
+    wandb_defaults_path = project_root / ".scale_train_supervisors/wandb_defaults.json"
+    if "WANDB_ENTITY" not in env and wandb_defaults_path.exists():
+        wandb_defaults = json.loads(wandb_defaults_path.read_text())
+        env["WANDB_ENTITY"] = wandb_defaults.get("existing_run_entities", {}).get(
+            env.get("WANDB_RUN_ID"), wandb_defaults["entity"]
+        )
     env.setdefault("SCALE_CLUSTER", args.cluster)
     env.setdefault("NNODES", str(args.n_instances))
 

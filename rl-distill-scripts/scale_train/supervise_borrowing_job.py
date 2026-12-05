@@ -30,6 +30,10 @@ class UncertainLaunchError(RuntimeError):
     """A successful submission cannot be identified safely for supervision."""
 
 
+class CompletionObservationError(RuntimeError):
+    """Completion storage could not be read; absence has not been established."""
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -143,9 +147,16 @@ def _read_s3_json_object(object_uri: str) -> dict[str, object] | None:
             check=False,
             timeout=15,
         )
-    except subprocess.TimeoutExpired:
-        return None
+    except (subprocess.TimeoutExpired, OSError) as error:
+        raise CompletionObservationError(f"{object_uri}:listing unavailable ({type(error).__name__})") from error
     if exists.returncode != 0:
+        # `aws s3 ls` uses exit 1 with no output for an empty exact-prefix
+        # listing. Authentication, network, and service errors are unknown,
+        # never evidence that a successfully completed worker needs restarting.
+        if exists.returncode == 1 and not exists.stdout.strip() and not exists.stderr.strip():
+            return None
+        raise CompletionObservationError(f"{object_uri}:listing unavailable (exit {exists.returncode})")
+    if not exists.stdout.strip():
         return None
     try:
         completed = subprocess.run(
@@ -164,15 +175,36 @@ def _read_s3_json_object(object_uri: str) -> dict[str, object] | None:
             check=False,
             timeout=45,
         )
-    except subprocess.TimeoutExpired:
-        return None
+    except (subprocess.TimeoutExpired, OSError) as error:
+        raise CompletionObservationError(f"{object_uri}:download unavailable ({type(error).__name__})") from error
     if completed.returncode != 0:
-        return None
+        raise CompletionObservationError(f"{object_uri}:download unavailable (exit {completed.returncode})")
     try:
         payload = json.loads(completed.stdout)
-    except json.JSONDecodeError:
-        return None
-    return payload if isinstance(payload, dict) else None
+    except json.JSONDecodeError as error:
+        raise CompletionObservationError(f"{object_uri}:invalid JSON") from error
+    if not isinstance(payload, dict):
+        raise CompletionObservationError(f"{object_uri}:expected JSON object")
+    return payload
+
+
+def _read_s3_json_object_sdk(client, object_uri: str) -> dict[str, object] | None:
+    """Use a persistent, timeout-configured SDK client when the caller has one."""
+    if not object_uri.startswith("s3://"):
+        raise CompletionObservationError("completion object must be an S3 URI")
+    bucket, key = object_uri[5:].split("/", 1)
+    try:
+        response = client.get_object(Bucket=bucket, Key=key)
+        with response["Body"] as body:
+            payload = json.loads(body.read())
+    except Exception as error:
+        code = getattr(error, "response", {}).get("Error", {}).get("Code")
+        if code in {"404", "NoSuchKey", "NotFound"}:
+            return None
+        raise CompletionObservationError(f"{object_uri}:read unavailable ({type(error).__name__})") from error
+    if not isinstance(payload, dict):
+        raise CompletionObservationError(f"{object_uri}:expected JSON object")
+    return payload
 
 
 def _completion_receipts_status(
@@ -235,6 +267,25 @@ def _best_hf_completions_status(uris: list[str]) -> tuple[bool, str]:
 
 
 def _durable_completion_status(
+    *,
+    receipt_uris: list[str],
+    best_hf_uris: list[str],
+    expected_step: int | None,
+    max_step: int | None,
+    expected_world_size: int | None,
+    marker_uris: list[str] = (),
+) -> tuple[bool | None, str]:
+    try:
+        return _check_durable_completion_status(
+            receipt_uris=receipt_uris, best_hf_uris=best_hf_uris,
+            expected_step=expected_step, max_step=max_step,
+            expected_world_size=expected_world_size, marker_uris=marker_uris,
+        )
+    except CompletionObservationError as error:
+        return None, str(error)
+
+
+def _check_durable_completion_status(
     *,
     receipt_uris: list[str],
     best_hf_uris: list[str],
@@ -683,8 +734,18 @@ def main() -> None:
                 max_step=args.max_completion_step,
                 expected_world_size=args.expected_completion_world_size,
             )
+            if complete is None:
+                _log(args.monitor_log, f"name={args.name} completion_observation_unavailable detail={detail}; submission deferred")
+                time.sleep(args.poll_seconds)
+                continue
             if complete:
                 _log(args.monitor_log, f"name={args.name} status=COMPLETED_RECEIPTS detail={detail}")
+                completed_state = (
+                    json.loads(args.state_file.read_text(encoding="utf-8"))
+                    if args.state_file.exists() else {"name": args.name}
+                )
+                completed_state.update(status="COMPLETED_RECEIPTS", updated_at=_utc_now())
+                _write_state(args.state_file, completed_state)
                 return
         attempt += 1
         if initial_job_id is not None:
@@ -746,6 +807,10 @@ def main() -> None:
                         f"name={args.name} job_id={job_id} pod={pod_log_capture[2]} "
                         f"log_capture=started",
                     )
+            # Receipts may be published while the status query is in flight.
+            # Check them afterwards, before acting on a terminal status, and
+            # still allow proven completion when the status read is unavailable.
+            status = _job_status(job_id)
             if completion_configured:
                 complete, completion_detail = _durable_completion_status(
                     receipt_uris=args.completion_s3_uri,
@@ -755,6 +820,15 @@ def main() -> None:
                     max_step=args.max_completion_step,
                     expected_world_size=args.expected_completion_world_size,
                 )
+                if complete is None:
+                    _log(args.monitor_log, f"name={args.name} job_id={job_id} completion_observation_unavailable "
+                         f"detail={completion_detail}; preserving existing job")
+                    state.update(status="WAITING_FOR_COMPLETION_OBSERVATION", observed_job_status=status,
+                                 updated_at=_utc_now())
+                    _write_state(args.state_file, state)
+                    last_status = None
+                    time.sleep(args.poll_seconds)
+                    continue
                 if complete:
                     _log(
                         args.monitor_log,
@@ -765,7 +839,6 @@ def main() -> None:
                     _write_state(args.state_file, state)
                     _stop_pod_log_capture(pod_log_capture)
                     return
-            status = _job_status(job_id)
             if status is None:
                 missing_status_polls += 1
                 if missing_status_polls in {1, 5, 20}:

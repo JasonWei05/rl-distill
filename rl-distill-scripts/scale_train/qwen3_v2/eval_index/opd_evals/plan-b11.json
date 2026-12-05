@@ -1,0 +1,271 @@
+{
+  "doc": "Top-3 x32 evals of the paper-rule OPD students (user 2026-12-02): every finished run in ../qwen3-v2-tis-opdrule-20261202 (39 new\n1x runs) gets its 3 highest-validation checkpoints (val x16 every 5 steps; ties -> earlier step) re-evaluated x32; headline = 2-fold\nsplit-sample over those 3. The 3 rule teachers that already had a 1x OPD run (medium mb64 @550, hard mb256 @450, extreme mb256 @1050)\nreuse that run's top-5 x32 evals restricted to its top 3 (entries with no new tasks). Same protocol / evaluator as every x32 eval here.\nTwo dataset pins -> each batch is one group: --group r3 (medium + hard) or r4 (easy + extreme); one 4-GPU borrowing-false job\nat a time (watch.py). Usage: prepare.py --group r3|r4 --launch-batch N [--launch]",
+  "group": "r3",
+  "batch": 11,
+  "k": 3,
+  "eval_root": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202",
+  "manifest_s3_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/manifests/tasks-da008fa892115ace97553d0720f082dc0fa0a7f2e00b8c74b49117e432821770.json",
+  "manifest_sha256": "da008fa892115ace97553d0720f082dc0fa0a7f2e00b8c74b49117e432821770",
+  "n_tasks": 15,
+  "runs": [
+    {
+      "run_id": "q3-opdr-4b-hard-mb256-t200-to-1p7b",
+      "kind": "opd",
+      "band": "hard",
+      "size": "1p7b",
+      "candidates": [
+        {
+          "step": 225,
+          "validation": 0.363125,
+          "name": "q3-opdr-4b-hard-mb256-t200-to-1p7b-s225",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-hard-mb256-t200-to-1p7b-s225/hard/summary.json"
+        },
+        {
+          "step": 195,
+          "validation": 0.361875,
+          "name": "q3-opdr-4b-hard-mb256-t200-to-1p7b-s195",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-hard-mb256-t200-to-1p7b-s195/hard/summary.json"
+        },
+        {
+          "step": 205,
+          "validation": 0.3589583333333333,
+          "name": "q3-opdr-4b-hard-mb256-t200-to-1p7b-s205",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-hard-mb256-t200-to-1p7b-s205/hard/summary.json"
+        }
+      ],
+      "best_step": 225
+    },
+    {
+      "run_id": "q3-opdr-4b-very_hard-mb64-t100-to-1p7b",
+      "kind": "opd",
+      "band": "very_hard",
+      "size": "1p7b",
+      "candidates": [
+        {
+          "step": 185,
+          "validation": 0.104375,
+          "name": "q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s185",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s185/very_hard/summary.json"
+        },
+        {
+          "step": 205,
+          "validation": 0.10145833333333333,
+          "name": "q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s205",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s205/very_hard/summary.json"
+        },
+        {
+          "step": 250,
+          "validation": 0.10145833333333333,
+          "name": "q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s250",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s250/very_hard/summary.json"
+        }
+      ],
+      "best_step": 185
+    },
+    {
+      "run_id": "q3-opdr-4b-very_hard-mb64-t200-to-1p7b",
+      "kind": "opd",
+      "band": "very_hard",
+      "size": "1p7b",
+      "candidates": [
+        {
+          "step": 155,
+          "validation": 0.118125,
+          "name": "q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s155",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s155/very_hard/summary.json"
+        },
+        {
+          "step": 235,
+          "validation": 0.118125,
+          "name": "q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s235",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s235/very_hard/summary.json"
+        },
+        {
+          "step": 250,
+          "validation": 0.11791666666666667,
+          "name": "q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s250",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s250/very_hard/summary.json"
+        }
+      ],
+      "best_step": 155
+    },
+    {
+      "run_id": "q3-opdr-4b-very_hard-mb64-t400-to-1p7b",
+      "kind": "opd",
+      "band": "very_hard",
+      "size": "1p7b",
+      "candidates": [
+        {
+          "step": 190,
+          "validation": 0.15020833333333333,
+          "name": "q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s190",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s190/very_hard/summary.json"
+        },
+        {
+          "step": 180,
+          "validation": 0.149375,
+          "name": "q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s180",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s180/very_hard/summary.json"
+        },
+        {
+          "step": 140,
+          "validation": 0.14875,
+          "name": "q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s140",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s140/very_hard/summary.json"
+        }
+      ],
+      "best_step": 190
+    },
+    {
+      "run_id": "q3-opdr-4b-very_hard-mb64-t850-to-1p7b",
+      "kind": "opd",
+      "band": "very_hard",
+      "size": "1p7b",
+      "candidates": [
+        {
+          "step": 235,
+          "validation": 0.17291666666666666,
+          "name": "q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s235",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s235/very_hard/summary.json"
+        },
+        {
+          "step": 215,
+          "validation": 0.17145833333333332,
+          "name": "q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s215",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s215/very_hard/summary.json"
+        },
+        {
+          "step": 205,
+          "validation": 0.170625,
+          "name": "q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s205",
+          "summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s205/very_hard/summary.json"
+        }
+      ],
+      "best_step": 235
+    }
+  ],
+  "launch_argv": [
+    "/usr/bin/python3",
+    "<repo>/rl-distill-scripts/scale_train/launch_st_job.py",
+    "--cluster",
+    "eks",
+    "--n-instances",
+    "1",
+    "--gpus-per-instance",
+    "4",
+    "--priority",
+    "high",
+    "--team",
+    "egp",
+    "--product",
+    "train.enterprise_rlvr",
+    "--active-deadline-hours",
+    "96",
+    "--image",
+    "692474966980.dkr.ecr.us-west-2.amazonaws.com/scale_train/shared/training/tmp:20260829-002920.cd13c11a-e0f3-4f65-a74b-0e0c5d72d58a",
+    "--code-s3-uri",
+    "s3://scale-ml/genai/rl-distill/code/qwen3-v2-eval32-275d89d197ce58483d1892b2a165ebc75acfc0a9d3e721a5ab7dc516ea4914a6.tar.gz",
+    "--run-file",
+    "run_qwen3_passk32_evals_st.sh",
+    "--job-name",
+    "q3ei-opdr-b11",
+    "--dotenv",
+    "<repo>/.env",
+    "--env-vars",
+    "SCALE_CLUSTER=eks,EVAL_N=32,EVAL_S3=s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202,EVAL_TP=1,EVAL_OWN_NLL=true,EVAL_TASK_MANIFEST_S3_URI=s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/manifests/tasks-da008fa892115ace97553d0720f082dc0fa0a7f2e00b8c74b49117e432821770.json,EVAL_TASK_MANIFEST_SHA256=da008fa892115ace97553d0720f082dc0fa0a7f2e00b8c74b49117e432821770,WANDB_ENTITY=rl-distill,WANDB_PROJECT=DAPO,WANDB_ORG=jwwei-carnegie-mellon-university-org,GEMMA4_VLLM_WHEEL_S3_URI=s3://scale-ml/genai/rl-distill/code/wheels/9e206f370c934a2d4b6b1f05d3d09708d344e05d80260189ef19f60755709431/vllm-0.25.1+cu129-cp38-abi3-manylinux_2_28_x86_64.whl,GEMMA4_VLLM_WHEEL_SHA256=9e206f370c934a2d4b6b1f05d3d09708d344e05d80260189ef19f60755709431",
+    "--allow-borrowing"
+  ],
+  "supervisor_argv": [
+    "<home>/.local/pipx/venvs/scaletrain-cli/bin/python",
+    "<repo>/.scale_train_supervisors/qwen3-4b-prime-student-opd-20261105/supervise_with_proxy.py",
+    "--name",
+    "q3-tis-opdrule-top3-evals-b11",
+    "--relaunch-on-cancel",
+    "--relaunch-on-failure",
+    "--max-relaunches",
+    "20",
+    "--quick-cancel-seconds",
+    "300",
+    "--max-quick-cancels",
+    "3",
+    "--failure-backoff-seconds",
+    "900",
+    "--max-failure-backoff-seconds",
+    "3600",
+    "--launch-log",
+    "<repo>/.scale_train_supervisors/qwen3-v2-tis-opdrule-eval32-20261202/b11/launch.log",
+    "--monitor-log",
+    "<repo>/.scale_train_supervisors/qwen3-v2-tis-opdrule-eval32-20261202/b11/monitor.log",
+    "--state-file",
+    "<repo>/.scale_train_supervisors/qwen3-v2-tis-opdrule-eval32-20261202/b11/state.json",
+    "--stop-file",
+    "<repo>/.scale_train_supervisors/qwen3-v2-tis-opdrule-eval32-20261202/b11/STOP",
+    "--pod-log-dir",
+    "<repo>/.scale_train_supervisors/qwen3-v2-tis-opdrule-eval32-20261202/b11/pod-logs",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-hard-mb256-t200-to-1p7b-s225/hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-hard-mb256-t200-to-1p7b-s195/hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-hard-mb256-t200-to-1p7b-s205/hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s185/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s205/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t100-to-1p7b-s250/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s155/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s235/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t200-to-1p7b-s250/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s190/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s180/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t400-to-1p7b-s140/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s235/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s215/very_hard/summary.json",
+    "--completion-marker-s3-uri",
+    "s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/q3-opdr-4b-very_hard-mb64-t850-to-1p7b-s205/very_hard/summary.json",
+    "--",
+    "/usr/bin/python3",
+    "<repo>/rl-distill-scripts/scale_train/launch_st_job.py",
+    "--cluster",
+    "eks",
+    "--n-instances",
+    "1",
+    "--gpus-per-instance",
+    "4",
+    "--priority",
+    "high",
+    "--team",
+    "egp",
+    "--product",
+    "train.enterprise_rlvr",
+    "--active-deadline-hours",
+    "96",
+    "--image",
+    "692474966980.dkr.ecr.us-west-2.amazonaws.com/scale_train/shared/training/tmp:20260829-002920.cd13c11a-e0f3-4f65-a74b-0e0c5d72d58a",
+    "--code-s3-uri",
+    "s3://scale-ml/genai/rl-distill/code/qwen3-v2-eval32-275d89d197ce58483d1892b2a165ebc75acfc0a9d3e721a5ab7dc516ea4914a6.tar.gz",
+    "--run-file",
+    "run_qwen3_passk32_evals_st.sh",
+    "--job-name",
+    "q3ei-opdr-b11",
+    "--dotenv",
+    "<repo>/.env",
+    "--env-vars",
+    "SCALE_CLUSTER=eks,EVAL_N=32,EVAL_S3=s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202,EVAL_TP=1,EVAL_OWN_NLL=true,EVAL_TASK_MANIFEST_S3_URI=s3://scale-ml/genai/rl-distill/qwen3-v2-tis-opdrule-eval32-20261202/manifests/tasks-da008fa892115ace97553d0720f082dc0fa0a7f2e00b8c74b49117e432821770.json,EVAL_TASK_MANIFEST_SHA256=da008fa892115ace97553d0720f082dc0fa0a7f2e00b8c74b49117e432821770,WANDB_ENTITY=rl-distill,WANDB_PROJECT=DAPO,WANDB_ORG=jwwei-carnegie-mellon-university-org,GEMMA4_VLLM_WHEEL_S3_URI=s3://scale-ml/genai/rl-distill/code/wheels/9e206f370c934a2d4b6b1f05d3d09708d344e05d80260189ef19f60755709431/vllm-0.25.1+cu129-cp38-abi3-manylinux_2_28_x86_64.whl,GEMMA4_VLLM_WHEEL_SHA256=9e206f370c934a2d4b6b1f05d3d09708d344e05d80260189ef19f60755709431",
+    "--allow-borrowing"
+  ],
+  "prepared_at": "2026-12-03T12:48:06.569614+00:00",
+  "status": "SUPERVISOR_STARTED",
+  "supervisor_pid": 1421155,
+  "launched_at": "2026-12-03T12:48:06.625069+00:00",
+  "authorization": "User 2026-12-02: top-3 x32 evals of the rule OPD students, one 4-GPU job at a time."
+}
