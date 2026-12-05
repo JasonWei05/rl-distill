@@ -25,6 +25,52 @@ Gemma 3, MoE upcycling, Megatron, SFT, few-shot RL, B200 recipes, Ouro/Huginn/IF
 > **`AGENTS.md` is the upstream verl contribution policy.** Read it before proposing any PR to `verl-project/verl`
 > (duplicate-work checks, no busywork PRs, human-accountable review). Those rules still apply; this file covers the fork.
 
+## Branches, and the synthetic tasks on `jiahaoz` (`rl-distill-scripts/synth/`)
+
+Two branches, not merged: `main` is the Qwen3 / Gemma 4 math line on verl (what the rest of this file describes); `jiahaoz` (this
+branch) is `main` as of the fork point `53dd501c` (2026-10-27 UTC) plus the synthetic-task line: `rl-distill-scripts/synth/` (maze,
+sudoku and chess on its own PyTorch trainer, no verl) and `rl-distill-scripts/maze/` (the earlier text-maze study, kept as is). Start
+with [`rl-distill-scripts/synth/README.md`](rl-distill-scripts/synth/README.md). On this branch `rl-distill-scripts/PROGRESS_LOG.md` is
+the synthetic-task log, and `rl-distill-scripts/README.md` and `rl-distill-scripts/docs/` are `main`'s as of the fork point, apart from the README's first
+section and its `synth/`, `maze/` and `dapo/` lines (the `dapo/` sentence also in `docs/OPERATIONS.md`). The chess
+trunk is `jiahaoz` with `jiahaoz-opd-rkl` and `jiahaoz-fkl` merged in (merge commit `e798dcca`); `jiahaoz-sc` is not merged (tag
+`archive/jiahaoz-sc-20261204`). Every chess distillation run used the TIS form of `fastrl.py --teacher`; the IcePop form is not on this
+branch (user decision pending).
+
+- **synth tests** (`.venv`; python-chess comes from `PYTHONPATH`; real S3 is touched only with `SYNTH_TEST_S3=1`; measured results and
+  the fixtures are in the Tests section of `synth/README.md`):
+
+  ```bash
+  cd rl-distill-scripts/synth; export PYTHONPATH=/tmp/jw_chess/pylib
+  PY=$(git rev-parse --path-format=absolute --git-common-dir)/../.venv/bin/python   # the main checkout's venv
+  env -u SYNTH_TEST_S3 -u AWS_PROFILE CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=4 PYTHONDONTWRITEBYTECODE=1 \
+    $PY -m pytest -p no:cacheprovider --basetemp=/dev/shm/synth_tests -q tests   # CPU: every GPU test is skipped
+  CUDA_VISIBLE_DEVICES=0,1 NCCL_P2P_DISABLE=1 $PY -m pytest -q tests   # two free GPUs: with the one- and two-GPU tests
+  ```
+- **Never run a launcher, driver, packer or plan builder to try it; use the tests.** `launch_synth_st.sh` has no dry run and replaces
+  the live supervisor of an existing TAG. `pack.py` always mirrors run dirs to its `--s3`. `run_synth_st.sh` is for pods only. `plan.py`
+  lists S3. The drivers in `synth/drivers/` submit and cancel jobs only with `--launch` and do not launch a TAG whose supervisor is up
+  (`pods.launch`) or, for the ladder, split and wave drivers, that has a supervisor state dir (`pods.known`), but a driver given a live experiment's state dir, ledger or TAG prefix can still launch copies of its runs. The
+  suite runs the drivers, the plan builders and the packer against fakes in tmp dirs (`tests/test_drivers_rl.py`,
+  `tests/test_drivers_opd.py`, `tests/test_plans.py`, `tests/test_core_plan.py`, `tests/test_core_pack.py`, `tests/test_pack.py`); the
+  two shell scripts are not run by any test.
+- **Which copies the loops run.** A wave or sweep driver is re-run by a shell loop, one pass per call. The loops alive on 2026-12-05
+  04:30 UTC (of them only `figs/fkl_b3/autorun.sh` and the other session's page loop were still running at 20:30 UTC; the
+  `figs/sweep2` loops ended with the sweep at 19:30 UTC) ran earlier copies of the drivers and page builders kept outside git (`figs/` on the devbox), not the files in
+  `synth/drivers/`: `figs/fkl_b3/autorun.sh` (`fkl_wave.py --launch`, then `build_page.py`) calls `launch_synth_st.sh` of the
+  `rl-distill-opd` worktree; `figs/sweep2/run_driver.sh` (`sweep_driver.py`) and `figs/sweep2/autobuild_sweep.sh` (`build_sweep.py`)
+  import `plans/rl_scale_plan.py` from the `rl-distill-jiahaoz` worktree, and the first also calls its `launch_synth_st.sh`;
+  `figs/sweep2/racer.py` uses no worktree; a page loop of another session runs `reports/rls_report.py --html FILE --cache DIR` in the
+  `rl-distill-jiahaoz` worktree. The supervisors that `launch_synth_st.sh` starts run from the main checkout. The drivers in
+  `synth/drivers/` are this branch's versions, for later launches, and use the checkout they are in; how they differ from the `figs/`
+  originals is listed in `synth/README.md`, section Drivers. So make structural edits (moving or renaming a file or function, changing
+  a CLI) in a separate `git worktree`, never in a checkout a loop is running from.
+- **Frozen interfaces** (plans on S3 and pinned code refs name them; full list in `synth/README.md`): the names and CLIs of `fastrl.py`,
+  `sft.py`, `pretrain.py`, `tune.py`, `eval.py`, `eval_curve.py`, `rescore.py`, `export.py`, `theirs.py`, `pack.py`, `plan.py`, `tests/run.py`,
+  `run_synth_st.sh`, `launch_synth_st.sh`; fastrl's plan-emitted flags, run-dir formats and gate test names; `rl_scale_plan.py`'s exports; `chess_hf/`.
+  Pods run `git archive <CODE_REF>` of the main checkout's repository, resolved again at every relaunch: a commit a live supervisor
+  names must stay resolvable there (a branch or an `archive/*` tag).
+
 ## Where the runtime code is
 
 - **`rl-distill-scripts/`** holds all fork-specific code. Its root keeps the runtime core *flat on purpose*: `main_dapo.py`,
@@ -33,9 +79,9 @@ Gemma 3, MoE upcycling, Megatron, SFT, few-shot RL, B200 recipes, Ouro/Huginn/IF
   (`main_full_vocab_distill_fsdp2.py`, `full_vocab_distill_dataset.py`, `full_vocab_kl_loss.py` with `tail_bucket`,
   `gemma4_topk_distill_fsdp2.sh`) and `full_checkpoint_s3.py`. The distill trainer runs with cwd `rl-distill-scripts/` and imports
   siblings by bare name (`from full_checkpoint_s3 import ...`), so don't move these into subfolders without fixing imports.
-- **`dapo/`** (repo root) is the package `python3 -m dapo.main_dapo` imports: `__init__.py`, `main_dapo.py`, `dapo_ray_trainer.py`,
-  `hf_push.py` and `config/` are **symlinks** into `rl-distill-scripts/`; `dapo/validation_early_stopping.py` is a real file.
-  Editing `rl-distill-scripts/dapo_ray_trainer.py` edits the runtime trainer.
+- **`dapo/`** (repo root) is the package `python3 -m dapo.main_dapo` imports; it has no `__init__.py`. `main_dapo.py`,
+  `dapo_ray_trainer.py`, `hf_push.py` and `config/` are **symlinks** into `rl-distill-scripts/`; `dapo/validation_early_stopping.py`
+  is a real file. Editing `rl-distill-scripts/dapo_ray_trainer.py` edits the runtime trainer.
 - **`rl-distill-scripts/scale_train/`**: devbox launchers + pod run-files. `run_gemma4_pt_deepscaler_4of4strict_rl.sh` is the pod
   run-file for **all** RL and on-policy distillation (Gemma 4 and Qwen3, despite the name); `launch_qwen3_30b_a3b_medium_rl.sh` is the
   Qwen3 RL launcher for **every** `QWEN_SIZE` (despite the name). Gemma-4-only scripts are in `scale_train/gemma4/`.

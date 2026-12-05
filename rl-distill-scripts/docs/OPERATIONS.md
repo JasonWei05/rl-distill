@@ -40,8 +40,8 @@ worktree. Check with `.venv/bin/python -c "import verl; print(verl.__file__)"`. 
 over `/workspace/rl-distill`, which the image venv points at).
 
 RL entry point: every RL/OPD run goes `run_dapo_rl.sh` -> `python3 -m dapo.main_dapo` (from the repo root). `dapo/` is a package
-of symlinks into `rl-distill-scripts/` (`__init__.py`, `main_dapo.py`, `dapo_ray_trainer.py`, `hf_push.py`, `config/`) plus the real
-file `dapo/validation_early_stopping.py`, so editing `rl-distill-scripts/dapo_ray_trainer.py` *is* editing the runtime trainer.
+without an `__init__.py`: symlinks into `rl-distill-scripts/` (`main_dapo.py`, `dapo_ray_trainer.py`, `hf_push.py`, `config/`) plus the
+real file `dapo/validation_early_stopping.py`, so editing `rl-distill-scripts/dapo_ray_trainer.py` *is* editing the runtime trainer.
 
 ## 2. Launch path on ScaleTrain
 

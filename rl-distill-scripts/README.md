@@ -1,5 +1,29 @@
 # rl-distill: RL vs distillation on Gemma 4 and Qwen3
 
+## On this branch (`jiahaoz`): read this first
+
+This file is `main`'s README as of the fork point `53dd501c` (2026-10-27 UTC). Everything below this section describes the
+Qwen3 / Gemma 4 math line as it was then and is not kept current here; `main` has the current version of this file, of
+`docs/` and of the math progress log. Changed on this branch: this section, the `synth/` and `maze/` lines of the directory
+map, and the `dapo/` sentence under the directory map and in `docs/OPERATIONS.md` section 1 (`dapo/` has no `__init__.py`).
+
+The repository has two lines of work on two branches, which are not merged:
+
+| Branch | Holds |
+|---|---|
+| `main` | The Qwen3 / Gemma 4 math line on verl. |
+| `jiahaoz` (this branch) | `main` as of the fork point plus the synthetic-task line: [`synth/`](synth/README.md) (maze, sudoku and chess on its own PyTorch trainer, without verl), `maze/` (the earlier text-maze study, kept as is) and three maze tests, `tests/special_standalone/test_rl_distill_maze_*.py`. |
+
+For the synthetic tasks read:
+
+- [`synth/README.md`](synth/README.md): the layout, one command per common job, launching on ScaleTrain, the launch drivers,
+  the map from each published chess result to its scripts, ledger and log entry, and the tests.
+- [`PROGRESS_LOG.md`](PROGRESS_LOG.md): on this branch, the experiment log of the synthetic-task line (maze, sudoku,
+  chess), newest first.
+- [`synth/ledgers/README.md`](synth/ledgers/README.md): the launch ledgers of the chess experiments.
+
+## The math line, as of the fork point
+
 Last updated: 2026-10-26.
 
 This directory holds everything fork-specific in this [verl](https://github.com/verl-project/verl) fork. The research question
@@ -66,14 +90,17 @@ rl-distill-scripts/
 │   └── local/                      # devbox (local-GPU) band-val re-evals: Qwen3 RL best-checkpoint selection, Gemma 4 train-sample eval
 ├── analysis/                       # FLOP-matched plot, distill-vs-teacher / pre-distill reports, entropy, diversity, pass@k plots
 ├── utils/                          # reshard_fsdp2_checkpoint.py (FSDP2 world-size reshard), recover_wandb_from_podlog.py, patches/ (Ray on the devbox)
+├── synth/                          # branch jiahaoz only: maze / sudoku / chess on their own trainer, no verl (see synth/README.md)
+├── maze/                           # branch jiahaoz only: the earlier text-maze study, kept as is; nothing in synth/ imports it
 ├── docs/                           # see the documentation map above
 └── figures/
 ```
 
 Outside this directory the fork touches:
 
-- `dapo/` (repo root): the package `python3 -m dapo.main_dapo` imports. `__init__.py`, `main_dapo.py`, `dapo_ray_trainer.py`, `hf_push.py`
-  and `config/` are **symlinks** into `rl-distill-scripts/`; `dapo/validation_early_stopping.py` (early stopping) is a real file.
+- `dapo/` (repo root): the package `python3 -m dapo.main_dapo` imports; it has no `__init__.py`. `main_dapo.py`, `dapo_ray_trainer.py`,
+  `hf_push.py` and `config/` are **symlinks** into `rl-distill-scripts/`; `dapo/validation_early_stopping.py` (early stopping) is a
+  real file.
 - `verl/`: narrow fork edits (reward `verl/utils/reward_score/{math_verify,miles_sympy}.py` + routing, on-policy distillation in
   `verl/trainer/distillation/`, Gemma 4 / Qwen3 FSDP engine fixes, vLLM rollout port base, router replay, checkpoint helpers).
   Find them with `git log --author=Jason -- verl/`. Prefer new behavior in `rl-distill-scripts/` or `dapo/`.
