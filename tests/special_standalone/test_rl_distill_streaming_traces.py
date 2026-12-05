@@ -255,7 +255,8 @@ if __name__ == "__main__":
 ''')
     result = subprocess.run([sys.executable, str(script)], check=True, capture_output=True,
                             text=True, timeout=30,
-                            env={"PATH": os.environ["PATH"], "PYTHONPATH": str(DATA)})
+                            env={"PATH": os.environ["PATH"], "PYTHONPATH": str(DATA),
+                                 "PYTHONDONTWRITEBYTECODE": "1"})  # keep __pycache__ out of the source tree
     assert "nested pool exited" in result.stdout
 
 

@@ -16,7 +16,24 @@ import json
 
 import pytest
 
-from verl.workers.rollout.vllm_rollout.utils import build_cli_args_from_config
+from verl.workers.rollout.vllm_rollout.utils import (
+    _filter_multimodal_reload_weights,
+    build_cli_args_from_config,
+)
+
+
+def test_text_only_reload_filter_skips_gemma4_unified_vision_weights(monkeypatch):
+    monkeypatch.setenv("VERL_SKIP_VLLM_MM_WEIGHT_RELOAD", "1")
+    weights = [
+        ("model.embed_vision.pos_embedding", object()),
+        ("model.vision_tower.encoder.weight", object()),
+        ("model.multi_modal_projector.weight", object()),
+        ("model.language_model.layers.0.weight", object()),
+    ]
+
+    filtered = _filter_multimodal_reload_weights(weights)
+
+    assert [name for name, _ in filtered] == ["model.language_model.layers.0.weight"]
 
 
 class TestBuildCliArgsFromConfig:

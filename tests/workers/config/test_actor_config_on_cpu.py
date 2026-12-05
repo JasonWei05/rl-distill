@@ -18,6 +18,7 @@ import unittest
 from verl.utils.config import omega_conf_to_dataclass
 from verl.workers.config import (
     ActorConfig,
+    EngineRouterReplayConfig,
     FSDPActorConfig,
     McoreActorConfig,
     OptimizerConfig,
@@ -80,12 +81,21 @@ class TestActorConfig(unittest.TestCase):
         from hydra import compose, initialize_config_dir
 
         with initialize_config_dir(config_dir=os.path.abspath("verl/trainer/config/actor")):
-            cfg = compose(config_name="dp_actor", overrides=["strategy=fsdp2", "ppo_micro_batch_size_per_gpu=128"])
+            cfg = compose(
+                config_name="dp_actor",
+                overrides=[
+                    "strategy=fsdp2",
+                    "ppo_micro_batch_size_per_gpu=128",
+                    "fsdp_config.router_replay.mode=R3",
+                ],
+            )
 
         config = omega_conf_to_dataclass(cfg)
 
         self.assertIsInstance(config, FSDPActorConfig)
         self.assertEqual(config.strategy, "fsdp2")
+        self.assertIsInstance(config.fsdp_config.router_replay, EngineRouterReplayConfig)
+        self.assertEqual(config.fsdp_config.router_replay.mode, "R3")
 
     def test_megatron_actor_config_from_yaml(self):
         """Test creating McoreActorConfig from YAML file."""

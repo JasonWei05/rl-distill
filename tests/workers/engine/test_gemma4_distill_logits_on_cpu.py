@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,12 +20,31 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 import torch
+import transformers
 from omegaconf import OmegaConf
 
 from verl.utils import tensordict_utils as tu
 from verl.utils.dataset.dataset_utils import SFTTensorCollator
 
+needs_gemma4 = pytest.mark.skipif(
+    importlib.util.find_spec("transformers.models.gemma4") is None,
+    reason=f"transformers {transformers.__version__} has no Gemma 4 model; run under .venv-gemma4 (transformers 5)",
+)
 
+
+class _Tokenizer:
+    """FullVocabDistillDataset reads len() (vocabulary including added special tokens) and pad_token_id."""
+
+    pad_token_id = 0
+
+    def __init__(self, size: int):
+        self.size = size
+
+    def __len__(self) -> int:
+        return self.size
+
+
+@needs_gemma4
 def test_gemma4_parameter_cast_preserves_fp32_rotary_buffers():
     from transformers.models.gemma4.configuration_gemma4 import Gemma4TextConfig
     from transformers.models.gemma4.modeling_gemma4 import Gemma4TextRotaryEmbedding
@@ -53,6 +73,7 @@ def test_gemma4_parameter_cast_preserves_fp32_rotary_buffers():
         torch.testing.assert_close(buffer, expected_buffers[name], rtol=0, atol=0)
 
 
+@needs_gemma4
 def test_gemma4_skip_lm_head_returns_only_selected_hidden_states():
     # Importing the FSDP implementation installs the guarded Gemma 4 patch.
     from transformers.models.gemma4.modeling_gemma4 import Gemma4ForConditionalGeneration
@@ -375,7 +396,7 @@ def test_precomputed_topk_dataset_flattens_response_targets_for_no_padding(tmp_p
             "teacher_topk_width": 2,
         }
     )
-    tokenizer = SimpleNamespace(vocab_size=7, pad_token_id=0)
+    tokenizer = _Tokenizer(7)
     dataset = FullVocabDistillDataset(str(parquet), tokenizer, config)
 
     first = dataset[0]
@@ -416,7 +437,7 @@ def test_precomputed_topk_left_truncation_rejects_trace_without_retained_prompt(
     )
     dataset = FullVocabDistillDataset(
         str(parquet),
-        SimpleNamespace(vocab_size=16, pad_token_id=0),
+        _Tokenizer(16),
         config,
     )
 

@@ -25,7 +25,7 @@ def _trainer(tmp_path, step):
     trainer.global_steps = step
     trainer.config = SimpleNamespace(
         trainer=SimpleNamespace(default_local_dir=str(tmp_path)),
-        actor_rollout_ref=SimpleNamespace(rollout={"enable_sleep_mode": False}),
+        actor_rollout_ref=SimpleNamespace(rollout={"free_cache_engine": False}),
     )
     trainer._validation_early_stopping = None
     return trainer

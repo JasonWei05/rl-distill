@@ -15,7 +15,6 @@
 import pickle
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pyarrow as pa
@@ -53,6 +52,18 @@ def _write_trace_file(path: Path, markers: list[int], *, row_group_size: int) ->
     pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=row_group_size)
 
 
+class _Tokenizer:
+    """The dataset reads len() (vocabulary including added special tokens) and pad_token_id."""
+
+    pad_token_id = 0
+
+    def __init__(self, size: int):
+        self.size = size
+
+    def __len__(self) -> int:
+        return self.size
+
+
 def _config(**overrides):
     values = {
         "pad_mode": "no_padding",
@@ -72,7 +83,7 @@ def _dataset(files, **config_overrides):
     max_samples = config_overrides.pop("max_samples", -1)
     return FullVocabDistillDataset(
         files,
-        SimpleNamespace(vocab_size=10_000, pad_token_id=0),
+        _Tokenizer(10_000),
         _config(**config_overrides),
         max_samples=max_samples,
     )
@@ -196,6 +207,15 @@ def test_dataset_is_safe_with_spawned_dataloader_worker(tmp_path):
 
     loader = DataLoader(dataset, batch_size=None, num_workers=1, multiprocessing_context="spawn")
     assert [int(sample["input_ids"][1].item()) for sample in loader] == markers
+
+
+def test_teacher_topk_ids_are_bounded_by_tokenizer_length(tmp_path):
+    parquet = tmp_path / "traces.parquet"
+    _write_trace_file(parquet, [10], row_group_size=1)  # teacher top-k ids are 1..4
+
+    assert FullVocabDistillDataset(str(parquet), _Tokenizer(5), _config())[0]["teacher_topk_token_ids"].max() == 4
+    with pytest.raises(ValueError, match=r"teacher top-k token id outside \[0, 4\)"):
+        FullVocabDistillDataset(str(parquet), _Tokenizer(4), _config())[0]
 
 
 def test_oversized_row_group_can_fail_before_payload_read(tmp_path):

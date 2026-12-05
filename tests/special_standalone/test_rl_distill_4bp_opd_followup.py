@@ -143,11 +143,12 @@ def test_uncertain_submission_and_stop_are_not_retried(tmp_path, monkeypatch):
 def test_borrowing_fallback_requires_verified_cancellation(tmp_path, cancel_ok):
     scripts = tmp_path / "rl-distill-scripts/scale_train"
     scripts.mkdir(parents=True)
-    shutil.copy(SCRIPTS / "borrowing_fallback_watcher.sh", scripts)
-    (scripts / "start_qwen3_onpolicy_distill_supervisor.sh").write_text(
-        "#!/bin/bash\ntouch restarted\n"
-    )
-    sup = tmp_path / ".scale_train_supervisors/q3-opd-q4bpe-to-q1p7b-base-pgk1-base-v1"
+    watcher = shutil.copy(SCRIPTS / "borrowing_fallback_watcher.sh", scripts)
+    # Any registered job will do: the first row of the watcher's JOBS table (name|state dir|restart command).
+    row = next(line for line in Path(watcher).read_text().splitlines() if line.startswith('  "'))
+    _, state_dir, command = row.strip().strip('"').split("|")
+    (scripts / command.rsplit("/", 1)[1]).write_text("#!/bin/bash\ntouch restarted\n")
+    sup = tmp_path / state_dir.replace("${SUP_ROOT}", ".scale_train_supervisors")
     sup.mkdir(parents=True)
     (sup / "supervisor.out").write_text(
         "2026-01-01T00:00:00+00:00 job_id=job_test123 submitted\n"

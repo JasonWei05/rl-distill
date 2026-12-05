@@ -61,7 +61,8 @@ def test_wrong_training_receipt_is_rejected(field, value):
         MODULE.completed_step(RUN, receipt, best)
 
 
-def test_no_handoff_before_complete_receipts(monkeypatch):
+def test_no_handoff_before_complete_receipts(monkeypatch, tmp_path):
+    monkeypatch.setattr(MODULE, "ROOT", tmp_path)  # process_run reads ROOT/.scale_train_supervisors/<eval>/tasks.json
     monkeypatch.setattr(MODULE, "read_json", lambda *a: None)
     def forbidden(*a, **kw):
         raise AssertionError("must not query W&B, tmux or submit before training completion")
