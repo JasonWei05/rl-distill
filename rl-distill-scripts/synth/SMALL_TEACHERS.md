@@ -168,6 +168,24 @@ $PY fastrl.py --base $O/bases/cot410noinj_10m_5B@1875 --data $R/data/chess_rlb_b
 - `$PY rescore.py --data <band data> --ckpts $O/rl/10m_b1/ckpts/r08388608 --out $O/rl/10m_b1_rescore --n 128`
   re-scores a saved checkpoint with 128 samples per puzzle.
 
+### The RL ladder and its frontier (how the teachers of the larger sizes were chosen)
+
+For the 20M to 200M models the teachers came from a ladder: 2 learning rates x 8 batch sizes per size, each run to the
+size's rollout budget with `--save-val-ckpts`. The frontier of a size is the best validation score at each rollout
+budget over its 16 runs; every frontier point has a saved checkpoint (`ckpts/r<rollouts>/`), and those are the teachers
+at different amounts of RL compute.
+
+- **Code:** the runs are defined in `plans/rl_scale_plan.py` (`band_plans`), launched by `drivers/pack_ladder.py`, and
+  the frontier is built by `reports/ladder_report.py`.
+- **Not ready for `5m` / `10m`:** those three files know only the sizes 20m, 50m, 100m and 200m. The two rates of each
+  size came from an earlier full batch x lr grid, which does not exist for the small sizes, and no rollout budget is
+  chosen for them (budgets were matched in FLOPs: 20M 8M rollouts, 50M 4M, 100M 2M, 200M 1M).
+- **The launcher and the packer submit to Scale's cluster and S3**, so outside Scale the ladder is 16 `fastrl.py` runs
+  per size with the command above (vary `--batch` and `--lr`), and the frontier is the best `val` score per rollout
+  count over the runs' `best.json` files.
+- **Open choice (owner: Jason):** who runs the ladders. One option: you deliver the SFT bases, the ladders run on
+  Scale's cluster once `5m` / `10m` are added to the ladder code, and you receive the frontier checkpoints.
+
 ## 7. Distillation into the 20M: yours to implement
 
 Student: `$R/chess/bases/cot410noinj_20m_5B@1875`. Teacher: an RL checkpoint of a small model
