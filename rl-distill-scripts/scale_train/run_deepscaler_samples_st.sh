@@ -24,7 +24,12 @@ fi
 if [ -f .env ]; then set -a; source .env; set +a; fi
 : "${HF_TOKEN:?HF_TOKEN missing (forward it with --dotenv-keys)}"
 PY="${PROJECT_ROOT}/.venv/bin/python"
-if ! "${PY}" -c "import vllm, pandas" 2>/dev/null; then
+# SAMPLER_PRESET=gemma4: Gemma 4 models (the image .venv's vLLM cannot load them -> build .venv-gemma4) with the Gemma
+# few-shot template's literal turn stops and no ChatML stop ids (comma-separated lists cannot go through --env-vars).
+if [ "${SAMPLER_PRESET:-}" = gemma4 ]; then
+  STOP_STRINGS="${STOP_STRINGS:-<end_of_turn>,<start_of_turn>}"; STOP_TOKEN_IDS=""; FORCE_GEMMA4_VENV=1
+fi
+if [ "${FORCE_GEMMA4_VENV:-0}" = 1 ] || ! "${PY}" -c "import vllm, pandas" 2>/dev/null; then
   export PATH="${HOME}/.local/bin:/root/.local/bin:${PATH}"
   command -v uv >/dev/null 2>&1 || { curl -LsSf https://astral.sh/uv/install.sh | sh; export PATH="${HOME}/.local/bin:${PATH}"; }
   export VENV="${VENV:-/tmp/.venv-gemma4}" GEMMA4_CUDA_VARIANT="${GEMMA4_CUDA_VARIANT:-cu129}"
@@ -46,7 +51,7 @@ INPUT_S3="${INPUT_S3:-s3://scale-ml/genai/rl-distill/data/deepscaler_it_gen_dedu
 TEMPLATE="${TEMPLATE:-rl-distill-scripts/data/qwen3_base_native_chat.jinja}"
 NL=$'\n'
 STOP_STRINGS="${STOP_STRINGS:-<|im_end|>,${NL}Human:,${NL}user${NL}}"   # base models continue as plain-text chat turns
-STOP_TOKEN_IDS="${STOP_TOKEN_IDS:-151645,151643,151644}"
+if [ "${SAMPLER_PRESET:-}" != gemma4 ]; then STOP_TOKEN_IDS="${STOP_TOKEN_IDS:-151645,151643,151644}"; fi
 # Pin the backend: the image .venv's flash_attn.cute import crashes vLLM's backend auto-selection
 # (AttributeError: cutlass.cute.core has no ThrMma); an explicit backend skips that probe.
 ATTENTION_BACKEND="${ATTENTION_BACKEND:-TRITON_ATTN}"
