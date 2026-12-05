@@ -1,16 +1,2839 @@
-# Progress Log
+# Progress Log: synthetic tasks (maze, sudoku, chess)
 
-> Gemma 4 E2B/E4B distillation-vs.-RL planning, current artifact status, and the production runbook
-> now live in [`docs/GEMMA4_RESULTS.md`](docs/GEMMA4_RESULTS.md) (was GEMMA4_DISTILL_VS_RL_EXPERIMENTS.md). That
-> canonical document supersedes older Gemma 4 status statements in this chronological log.
+The experiment log of the synthetic-task line of rl-distill: text maze, sudoku and chess, the code under
+`rl-distill-scripts/synth/` and `rl-distill-scripts/maze/`, on branch `jiahaoz`. Newest entries are on top. One entry
+per experiment, with these fields: goal, exact config, code ref (git commit), scripts, runs (count, names or prefixes,
+where they live), results (numbers with units) and status. Dates and times are UTC.
 
-> All Qwen3 math-suite scores (base / RL / off-policy / on-policy distillation, 1.7B and 4B students) in one place:
-> [`docs/QWEN3_MATH_SUITE_RESULTS.md`](docs/QWEN3_MATH_SUITE_RESULTS.md), regenerated from S3 by `eval/summarize_qwen3_math_suite.py`.
-
-A running log of experiments/work in this repo. Newest entries on top. Each entry records the goal,
-what was run (config + exact scripts/data), results, and status, so work is resumable and auditable.
+- Copies of the launch ledgers of the chess experiments are in `rl-distill-scripts/synth/ledgers/`, one subdirectory
+  per `figs/` directory and under the original file names (for example `figs/opd_b3/launched.json` is
+  `synth/ledgers/opd_b3/launched.json`; copied 2026-12-05 00:28Z). The entries cite the originals under `figs/`,
+  which are outside git; what is not in `synth/ledgers/` (the local copies of the pod plans, the watcher logs) is
+  under `figs/` and, as of 2026-12-04 22:30Z, in the cleanup backup `rl-distill-backups/20261204/figs.tar.gz`.
+- Experiments that ran on a side branch (`jiahaoz-opd`, `jiahaoz-opd-rkl`, `jiahaoz-fkl`, `jiahaoz-sc`) are logged
+  here, with their branch and commit named in the entry.
 
 ---
+
+## 2026-12-05 — synth: branches consolidated, code cleanup (done)
+
+- **Goal (user):** the chess / synthetic-task code up to date, clean, correct and well tested, with no code bloat; the
+  progress log current with all runs; a README that documents the important files and scripts; organized folders. Only
+  the crucial files and scripts plus the progress log are pushed, as a small set of commits per branch, and the user
+  approves the push.
+- **Config (how the work was done):** in a separate worktree on branch `cleanup/jiahaoz`, started 2026-12-04 22:31Z; the
+  live worktrees and `figs/` were read only, because pods and loops were running from them. No launcher, driver, wave
+  script, packer, plan builder or page builder was executed, also not as a dry run: that code was exercised only through
+  pytest with fakes (a stand-in `aws`, stubbed `tmux`, `kubectl` and launcher, temporary directories). Two rounds, each
+  of implementation, review and fixes; GPU test runs on devbox GPUs 1 and 4. A backup of everything uncommitted was
+  taken first (`rl-distill-backups/20261204/`, 2026-12-04 22:30Z).
+- **Branches:**
+  - The trunk `cleanup/jiahaoz` is `jiahaoz` (`5948948f`) plus the merge of `jiahaoz-opd-rkl` (`86e2d561`, which
+    contains `jiahaoz-opd`, `b2897e13`; merge commit `a6a36ca5`) plus the merge of `jiahaoz-fkl` (`877556be`; merge
+    commit `e798dcca`, 2026-12-04 22:31Z). The cleanup edits are on top of `e798dcca`.
+  - `jiahaoz-sc` (`b3d9b92d`: `--score-centering`, `--no-std`; negative result, entry of 2026-11-29) is not merged.
+  - The IcePop form of `--teacher` (uncommitted edits on top of `b2897e13`, saved in the backup as
+    `icepop-uncommitted-on-b2897e13.patch`) is not on the trunk; committing it is a pending user decision. Every chess
+    distillation ran the TIS form, which is the form on the trunk.
+  - Local tags keep the pinned commits (`git tag -l "archive/*"`): `archive/jiahaoz-20261204` -> `5948948f`,
+    `archive/jiahaoz-opd-20261204` -> `b2897e13`, `archive/jiahaoz-opd-rkl-20261204` -> `86e2d561`,
+    `archive/jiahaoz-fkl-20261204` -> `877556be`, `archive/jiahaoz-sc-20261204` -> `b3d9b92d`,
+    `archive/fastrl-opt-wip` -> `d54c7758`, `archive/jiahaoz-history` -> `502a9a20`,
+    `archive/jiahaoz-history-20261112` -> `11a09b87`, `archive/main-20261204` -> `92b26078`. None of them is on the
+    remote (`git ls-remote origin`, 2026-12-05 20:40Z).
+  - Remote at 2026-12-05 20:40Z (`git ls-remote origin`): `jiahaoz` `3d2f2ebc`, `jiahaoz-opd-rkl` `86e2d561`; no
+    `cleanup/*` branch.
+- **Code:** branch `cleanup/jiahaoz`, base `e798dcca`; published as the squashed commits that follow `3d2f2ebc` on `jiahaoz`. At 2026-12-05
+  20:40Z the working tree had 78 `git status` entries, nothing staged; under `synth/`, 48 tracked files differ from
+  `e798dcca` (+2,087 / -1,586 lines, deletions included) and `drivers/`, `ledgers/`, ten files of `reports/` and
+  fourteen test files are untracked.
+- **Code changes, by area** (each behaviour change with its reason; refactors without a behaviour change are named as
+  such):
+  - `fastrl.py`:
+    - Best restart (`rl.restart_best_on_val_n_change`): on rank 0, before the first validation of the restarted record,
+      `best_hf/` is moved to `best_hf_val<old val_n>/` unless that directory exists; `best.json` keeps the old record
+      under `previous` unchanged. Reason: finding 1 of the 2026-11-23 review (the old best weights were overwritten).
+    - Resume guard: `ckpt.pt` gains the keys `batch`, `seed`, `warmup_updates` and `steps`; a resume refuses a
+      different `--batch`, `--seed` or `--warmup-updates`, and a different `--steps` when `--lr-decay` is set (the
+      decay is computed from `--steps`). A key is checked only when the checkpoint holds it, so checkpoints of
+      `7b7e8dac`, `b2897e13`, `625bbc50`, `5252d9b3` and `86e2d561` resume as before. The assert names the flags that
+      differ.
+    - `--lr 0`, `--patience 0` and `--warmup-updates 0` mean 0 (before: fell back to the config or to the 20-step
+      warmup). No plan passes 0 for any of them.
+    - A config without `rl.micro` (or without an entry for the prompts per mini-batch) and no `--micro` fails with an
+      assert that says to pass `--micro` (before: a bare `KeyError`).
+    - `--collapse`: unchanged against `e798dcca` (the threshold is the factor times the first validation of the current
+      best record). Round 1 changed it to the run's first validation and the fix stage reverted that, because the pods'
+      commits use the current-record rule; pinned by `test_collapse_threshold_restarts_with_the_record`.
+    - The continuous-refill path is removed: `--refill-rows` is gone and the parser rejects it. No plan passed it
+      (entry of 2026-11-24: slower than the chunked sampler).
+    - `all_sum` is imported from `supervised.py` (its own copy deleted); on one rank the sum is the tensor itself,
+      without a `dist.all_reduce` call (same values). Validation prompts are read through the new
+      `Dataset.val_prompts()` in `data.py`, which `rescore.py` also uses (same `rl.val_split` / `rl.val_stride` /
+      `rl.val_prompts` semantics).
+  - `model.py`: the `Decoder` arguments `refill` / `refill_rows` and `_refill`, `_admit`, `_drop`, `_buckets`,
+    `REFILL_FRAC`, `READ_BUCKETS` are removed, then the scaffolding only refill used (`_run`, `_capture`, `_step`,
+    `_script_step` and `_attend` take the segment's width instead of a one-element bucket list; `_slots` is gone).
+    +48 / -160 lines against `e798dcca`. No change of outputs: golden comparisons on CPU of the old against the new
+    decoder gave identical tokens, log-probs, entropies and `held` (24 cases in round 1; 72 cases in round 2 over three
+    shapes, scripted and not, 6 layouts, loose and tight memory). The refill code was added in `9ec7ca06` (`model.py`)
+    and `97a99337` (`fastrl --refill-rows`) and is last held by `e798dcca`; `archive/jiahaoz-20261204` keeps it.
+  - `supervised.py`: the resume state is loaded with `map_location="cpu"` (finding 3: every rank loaded the optimizer
+    state onto the GPU it was saved from). Numerics unchanged.
+  - `pretrain.py`: refuses to start without `CUDA_VISIBLE_DEVICES` ("set CUDA_VISIBLE_DEVICES: pretrain.py runs a
+    process on every visible GPU"; finding 4). `pack.py` sets the variable for every job, so plans are unchanged; a
+    run by hand must name its GPUs. The script body is now `main(argv=None)`; the CLI is unchanged.
+  - `pack.py`, `s3_exists`: only a listed key with exactly the marker's name counts (`DONE.json`, `DONE_old` or a
+    prefix `DONE/` no longer satisfy `DONE`), and the decision goes by the exit code of `aws s3 ls`: 0 or 1 reads the
+    listing, any other exit is retried after 30 s and 60 s and then raised. Reason: an AWS error read as "not done" and
+    reran a finished job.
+  - `plan.py`: help text of `--levels` only.
+  - `datagen/cot_gen.py`: `Gen.rng` is seeded with `f"{seed}-{shard}"` (finding 5: every shard started from the same
+    seed). The puzzle-set rng is untouched. Traces regenerated with this code will not byte-match the published cot410
+    traces (S3 `chess/traces/cot410_*`). The dead `self.a = a` and an unreachable `if not cands` line are removed.
+  - `fkl_traces.py`: `--n-train` below the number of `--data` dirs is refused before anything is sampled or written
+    (at `e798dcca` a band with a zero train share got every row of its rl split). The published 64,000 and 320,000
+    trace sets are not affected. `fkl_traces.py` and `fkl_eval.py`: argument parsing moved into `parser()`,
+    `fkl_eval.band_stats`' aggregation into `band_result()`; same CLI and outputs. `fkl.py`: docstring and an unused
+    import only.
+  - `datagen/` band scripts: `rl_bands_eq_cands.py` and `rl_bands_eq.py` were module-level scripts with constant
+    devbox paths; both have a main guard now. `rl_bands_eq_cands.py` requires `--hf --db --out`; `rl_bands_eq.py`
+    takes `--hf --bands --cands --cache --out` with the old values as defaults, imports the synth modules of its own
+    checkout (no inserted worktree path) and needs python-chess on `PYTHONPATH`. `rl_bands.py`: new `--hf` (default the
+    old constant), python-chess imported inside `main()`, the games shuffled as a list (same permutation), and the game
+    id taken with `rl_bands_eq_cands.game_id`, whose pattern also accepts `lichess.org/game/<id>` (no released file has
+    such a URL: same ids on all of them). `rl_band_data.py`: the config comes from the new `band_config()`. Golden
+    comparisons in round 1: outputs byte-identical to the published `rl_bands_full`, the equal-size CSVs and
+    `chess_rlb_b{1,2,3,4}full`; the candidates frame equal to the published `cands.parquet`. New refusals: `rl_bands.py`
+    and `rl_bands_eq.py` exit when `<out>/train.csv` exists, `rl_band_data.py` when `<out>/meta.json` exists (a
+    published band set is not rebuilt in place).
+  - `rescore.py`: the script body is `main()` behind a main guard; same CLI.
+  - Plan builders (`plans/`): no generated plan changed (`tests/test_plans.py`). `rl_scale_plan.py` and `opd_plan.py`:
+    docstrings and comments, `opd_plan.py`'s two main blocks merged. `opd_plan.py`, `rl_scale_plan.py` and
+    `rl_band_plan.py` print their docstring and exit non-zero without an out dir or with an argument starting with `-`
+    (before: `IndexError`, or a directory named `--help`); `sft_plan_cot410.py`'s loop is under a main guard.
+  - Reports already on the trunk: `rls_report.py`, `rlb_report.py`, `chess_pretrain_report.py`, `fkl_report.py` and
+    `cot410_results.py` have `main(argv=None)`. `rls_report.py`, `rlb_report.py`, `chess_pretrain_report.py` and
+    `cot410_results.py` require `--cache` (no `/tmp` default); the three pages are written through a temporary file
+    and `os.replace` with compact JSON separators (same data); `rls_report.py` writes its `flops.json` cache only when
+    W&B answered. `cot410_results.py` syncs through `report.aws` with the caller's AWS environment and asserts success
+    (before: `AWS_PROFILE=ml-worker`, failures ignored). `report.py` takes the S3 root from `drivers/paths.py`, so the
+    env variable `S3` moves it.
+  - `hf_upload.py`: `stage` requires `--report PAGE` (the page `chess_pretrain_report.py` wrote) and reads rates,
+    steps, sweep tables and CoT scores from it; `upload` exits before any hub call when a repo dir is not staged.
+    Model cards unchanged.
+  - Tests and helpers: a test that needs CUDA or two GPUs is skipped with "needs N visible GPU(s)" (before: error);
+    `tests/test_pack.py` and `test_report.py::test_plan_pods_split` run on a stand-in `aws` and touch real S3 only with
+    `SYNTH_TEST_S3=1`; `tests/test_sft.py`'s Namespace gained `lr=None, dtype=None` (its 6 baseline failures);
+    `tests/test_tasks.py` reads `SUDOKU_REF` from the environment only (the home-directory default is gone) and skips
+    `test_sudoku_solver_matches_reference` without it.
+- **Files deleted** (with the last commit that changed each; all are present at `e798dcca` and under
+  `archive/jiahaoz-20261204`):
+  - `synth/tests/test_refill.py` (`b4c9c20e`) and `synth/bench/bench_refill.py` (`c430655a`): the refill path's test
+    and benchmark.
+  - `synth/devloop.py` (`b4c9c20e`): a dev pod's task queue for the 2026-11-25 benchmarks; no importer, plan, driver or
+    test.
+  - `synth/launch_small_sft.sh` (`c430655a`, the layout move; added in `d28196f9`): one-off launcher of the 20M / 32M
+    SFT runs, done 2026-11-23.
+  - `synth/reports/chess_report.py` and `chess_report.html` (`c430655a`): page of the first chess RL grid, stopped
+    2026-11-20; no importer, no test.
+- **Added:**
+  - `synth/drivers/` (10 files): `paths.py`, `pods.py`, `ev_sweep.py`, `racer.py`, `pack_ladder.py`, `split_pods.py`,
+    `opd_waves.py`, `pick_teachers.py`, `fkl_local.py`, `__init__.py`. They are the trunk's versions of the scripts in
+    `figs/` that launched the published runs; the live loops run the `figs/` originals, not these. Differences from the
+    originals (also in `synth/README.md`, "How the drivers differ from the `figs/` originals"):
+    - All: act only with `--launch` (several originals launched, synced or rewrote ledgers on every call);
+      `--state-dir` and `--code-ref` are required arguments (originals: paths next to the script, the code ref a
+      constant); the launcher is the driver's own checkout's `launch_synth_st.sh` (originals: the `rl-distill-opd` or
+      `rl-distill-jiahaoz` worktree's by absolute path); read-only S3 syncs use the caller's AWS environment, only the
+      two S3 writes (`ev_sweep.py`'s move of a seed-1 `COMPLETE.json`, `opd_waves.py b3long`'s run-dir copy) use the
+      `ml-worker` profile; `pods.launch` does not launch a tag whose tmux supervisor is up; `pack_ladder.py`,
+      `split_pods.py` and `opd_waves.py` stop before any write when a tag they would launch has a supervisor state dir.
+    - `ev_sweep.py` (figs originals `figs/sweep2/launch_sweep.py`, `sweep_driver.py`): `--init` starts a sweep, a
+      missing `driver_state.json` without `--init` is an exit with a message; the cache is `<state dir>/cache`; a pod
+      whose launch left no supervisor state dir is marked failed after 2 minutes and its runs requeued (the original
+      raised `IndexError`); a pass stops before any side effect when a later tag `chess-swp<k>` already has a state
+      dir; kubectl is queried once per pass; supervisor dirs are matched by the tag plus 8 digits; the pod-name user is
+      `$USER`; `assign()` is removed.
+    - `racer.py` (figs originals `figs/sweep2/racer.py`, `figs/opd_b2/race_pairs.py`): without `--launch` it prints
+      each pair's decision once and exits; a copy counts as started only if its pod is up or its last status is
+      `IN_PROGRESS` or `COMPLETED_RECEIPTS` (a preempted copy that is queued again no longer wins); a loser without a
+      state dir is waited for (the original raised `TypeError`); pair mode takes `--state-dir DIR --prefix P --pairs N`,
+      logs to the state dir, leaves out pairs that were not launched and pairs where a copy's state dir holds `STOP`.
+    - `pack_ladder.py` (figs originals `figs/bands/pack_band.py`, `figs/fkl_b3/pack_fkl.py`): refuses when the ledger
+      exists (the originals overwrote it and relaunched); the fkl ledger rows gain `plan` and `deadline`; `--fkl`
+      accepts any band; names the tags the launcher refused. Plans and band ledger rows equal the launched ones.
+    - `split_pods.py` (figs originals `figs/bands/split_pods.py`, `figs/fkl_b3/split_rl.py`): `--prefix`, `--stem`,
+      `--deadline-hours` are arguments; refuses when the group plans exist; removes the plans and starts no racer when
+      the launcher accepted no tag.
+    - `opd_waves.py <kind>` (figs originals `figs/opd_b2/b2_wave.py`: kind `b2`; `figs/bands/band_wave.py`: `b3`,
+      `b4`; `figs/fkl_b3/fkl_wave.py`: `b3fkl`; `figs/fkl_b3/samesize_wave.py`: `b3same`;
+      `figs/fkl_b3/ablation_wave.py`: `b3long`, `b3rkl`, `b3hyb`, `b3cos`, `b3lr`): one teacher-finality rule for every
+      kind, `fkl_wave.py`'s (a planned run with no record holds every bin open), so `b2` no longer uses `b2_wave.py`'s
+      rule, the one that sent 12 B3 and 26 B4 distillations to superseded teachers; a complete run counts as past the
+      first checkpoint; `--runs` (the ladder ledger, checked to be the kind's) and `--cache` are required except for
+      the ablations; a missing ledger is an exit and only `--init` starts one; an interrupted wave (plan file without a
+      ledger record) is refused; a ledger holding another kind's runs is refused; plan files are
+      `<state-dir>/plans/<pod prefix>p<k>.json`, all written before the first launch; a wave records `code` and only
+      the groups the launcher accepted; `b3same` picks its teachers from the B3 ladder ledger and mirror (the original
+      read the stored picks; same 48 runs from the final picks); the ablations are one kind per call with its own
+      `--code-ref`; the mirror is `<cache>/chess_rlb_<band>full/rls`. The ablation variants (`ABLATIONS`) are a
+      snapshot of `ablation_wave.py` at 2026-12-05 03:54Z (2x, 4x, 8x, 15x): the 16x reverse-KL and the k1 4x / 8x / 16x
+      variants that the original launched at 19:42Z are not in it.
+    - `pick_teachers.py` (figs original `figs/opd/pick_teachers.py`): `<size> --runs LEDGER --rls DIR [--out FILE]`;
+      planned runs come from the ledger, a run's last validation counts only once the run is complete, `--out` exits
+      while a pick is not final. On the complete 200M ladder its output equals `figs/opd/teachers_200m.json`.
+    - `fkl_local.py` (no figs original; it prints, and with `--run` runs, the commands of the forward-KL control that
+      were run by hand from `/tmp/jw_fkl`, entry of 2026-12-02): an export whose `fkl.json` exists is not run again.
+  - `synth/ledgers/` (18 JSON files and `README.md`): copies of the launch ledgers under the names of their `figs/`
+    originals (`fiveb/`, `bands/`, `opd/`, `opd_b2/`, `opd_b3/`, `opd_b4/`, `fkl_b3/`, `sweep2/`). Differences from
+    the originals: the `plan` values are relative to `figs/` (404 values in six files in round 1; the README counts
+    438 after the sweep's final state was added); `sweep2/driver_state_20261205T1930Z.json` is the dated copy of the
+    sweep driver's final `driver_state.json`; `fkl_b3/launched_ablation.json` is a snapshot of 2026-12-05 03:54Z (78
+    runs, 8 waves) and lacks the live ledger's waves 8 and 9 (24 runs; the live file held 102 runs at 20:38Z).
+  - `synth/reports/`: `curves.py` (the mirror, `best.json` reading and curve helpers the pages share) and the page
+    builders with their templates: `ladder_report.py` + `.html` (figs originals `figs/fiveb/build5b.py` and
+    `figs/bands/build_band.py` with their templates), `opd_report.py` + `.html` (`figs/opd/build_opd.py`,
+    `figs/bands/build_opd_band.py`), `matched_report.py` (`figs/fkl_b3/build_page.py` + `template.html`; on the
+    trunk it fills `opd_report.html`), `ablation_report.py` + `.html`
+    (`figs/fkl_b3/ablation_page.py` + `ablation_template.html`), `ev_sweep_report.py` + `.html`
+    (`figs/sweep2/build_sweep.py` + `template_sweep.html`). Differences from the originals: every constant path is an
+    argument (`--cache`, `--html`, `--runs`, `--teachers`, `--same-teachers`, `--continued`, `--state`,
+    `--supervisors`); one mirror root in S3's layout replaces the ten `/tmp/synth/*_cache` dirs; `--no-sync` builds
+    from the mirror as it is; syncs use the caller's AWS environment and print a line on failure; pages are written
+    atomically with `</` escaped in the embedded JSON; `ladder_report.py` reads live pod state only with
+    `--supervisors`, matches supervisor dirs by the tag plus 8 digits, prints its status lines, lists the 20M
+    reference runs sorted, catches only `RuntimeError` and `ValueError` from the curve fit, and raises on a
+    half-written `best.json`; `opd_report.py` reads a teacher checkpoint missing from the teacher tables from its RL
+    run for every band (the B1 and B2 originals raised `KeyError`); `matched_report.py` skips a run dir that is not a
+    wave run; `ablation_report.py` takes pairs and variants from `drivers/opd_waves.py` and syncs its own runs.
+    Round-1 check: the page data equals the originals' on the same inputs (the reports stage's tests; not rerun for
+    this entry).
+  - Tests: 14 new files, 320 tests collected (`pytest --collect-only`, 2026-12-05 20:41Z): `test_bench.py` 15,
+    `test_core_cot_gen.py` 2, `test_core_eval.py` 11, `test_core_fastrl.py` 18, `test_core_pack.py` 11,
+    `test_core_plan.py` 1, `test_datagen.py` 16, `test_drivers_opd.py` 48, `test_drivers_rl.py` 70, `test_plans.py` 82
+    (the plan builders' output and usage exits), `test_reports_curves.py` 16, `test_reports_fits.py` 12,
+    `test_reports_hf_upload.py` 3, `test_reports_pages.py` 15. The 12 files that existed at `e798dcca` hold 164 tests
+    now (`test_fastrl.py` 39, `test_rows.py` 24, `test_model.py` 21, `test_fkl.py` 16, `test_pretrain.py` 15,
+    `test_pack.py` 12, `test_chess.py` 11, `test_tasks.py` 8, `test_sft.py` 7, `test_report.py` 5, `test_eval.py` 3,
+    `test_tune.py` 3). 484 in all.
+  - Docs: `synth/README.md`, `rl-distill-scripts/README.md`, `CLAUDE.md`, `docs/OPERATIONS.md` and
+    `synth/ledgers/README.md` rewritten or corrected; every back-ticked path in the first four was checked to exist
+    (round-2 docs report).
+- **Tests** (devbox; GPU runs with `CUDA_VISIBLE_DEVICES=1,4 NCCL_P2P_DISABLE=1`; the commands are in
+  `synth/README.md`, section Tests):
+
+  | Tree | Run | Result line |
+  |---|---|---|
+  | baseline `e798dcca` | GPU, 2026-12-05 01:18Z to 01:41Z, `test_pack.py` and `test_plan_pods_split` left out (real S3 at that commit) | `6 failed, 115 passed, 12 skipped, 1 deselected, 1 warning in 1331.13s` |
+  | cleanup, round 1 (before its fix stage) | GPU, 01:41Z to 02:05Z, 411 collected | `392 passed, 19 skipped, 1 warning in 1373.16s (0:22:53)` |
+  | cleanup, round 1 after its fix stage | CPU, 02:42Z to 02:45Z, the two S3 tests left out | `359 passed, 84 skipped, 2 deselected in 209.66s (0:03:29)` |
+  | cleanup, final GPU | GPU, 20:03Z to 20:26Z, 483 collected, 0 failed | `463 passed, 20 skipped, 1 warning in 1365.03s (0:22:45)` |
+  | cleanup, final CPU | CPU, 20:32Z to 20:36Z, 484 collected, 0 failed | `392 passed, 92 skipped in 231.60s (0:03:51)` |
+
+  - The 6 baseline failures are all in `tests/test_sft.py` (`AttributeError: 'Namespace' object has no attribute
+    'lr'`); they pass in every cleanup run.
+  - The final GPU run was made before the last change: `drivers/pods.py`, `opd_waves.py`, `split_pods.py`,
+    `pack_ladder.py`, their two CPU-only test files and one new test (`test_split_pods_launches_nothing_twice`). The
+    GPU suite was not run again after it; the final CPU run covers that change.
+  - Skipped in the final GPU run (20): the 11 tests of `tests/test_chess.py` ("needs the devbox chess files": the three
+    inputs under `/tmp/jw_chess` were missing on 2026-12-05); `test_pretrain.py::
+    test_released_checkpoint_on_our_validation_games` ("needs the devbox corpus and a released checkpoint"); the 7
+    real-S3 variants (6 of `test_pack.py`, `test_report.py::test_plan_pods_split[real]`: `SYNTH_TEST_S3` unset);
+    `test_tasks.py::test_sudoku_solver_matches_reference` (`SUDOKU_REF` unset; run alone with `SUDOKU_REF` set to the
+    devbox file: 1 passed). Skipped in the final CPU run (92): 72 tests that need one visible GPU, 6 that need two,
+    the 7 real-S3 variants, 5 of `test_chess.py`, the released-checkpoint test and the `SUDOKU_REF` test.
+  - Never run in this cleanup: the 7 real-S3 variants; the 11 `test_chess.py` tests; the released-checkpoint test.
+    The last recorded full pass of the chess tests is on `06e96561` (2026-11-20, entry of 2026-11-23).
+  - Each new or extended test of the round-2 fixes was checked to fail without its fix (21 cases in a scratch copy;
+    the 3 tests of the last change likewise).
+- **The six findings of the 2026-11-23 review:**
+
+  | # | Finding | Closed by |
+  |---|---|---|
+  | 1 | a best restart overwrites `best_hf/` | fixed: `best_hf/` is moved to `best_hf_val<old n>/` first (see `fastrl.py` above). Tests: `test_core_fastrl.py` (restart, repeat after a kill, rank 1), `test_fastrl.py::test_best_restarts_with_new_validation_samples` (GPU, passed) |
+  | 2 | `ppo_kl` and two TIS ratio metrics average over all tokens since the zero-advantage change | no code change: `git diff e798dcca -- fastrl.py` does not touch these metrics. The note stays in the 2026-11-23 entry: curves from before and after that change do not compare |
+  | 3 | `supervised.py` `torch.load` without `map_location` | fixed: `map_location="cpu"`. No test isolates it |
+  | 4 | `pretrain.py` takes every visible GPU when run by hand | fixed: refuses without `CUDA_VISIBLE_DEVICES`. Test: `test_pretrain.py::test_needs_its_gpus_named` |
+  | 5 | `cot_gen.py` seeds every shard alike | fixed: per-shard seed `f"{seed}-{shard}"`. Test: `test_core_cot_gen.py` |
+  | 6 | no multi-GPU pretraining test; resume tolerances of 0.03 | test added: `test_pretrain.py::test_two_gpus_finish_a_one_gpu_run` (passed in both cleanup GPU runs). The 0.03 tolerances are unchanged: whether 0.02 holds needs repeated GPU runs, which were not made |
+
+  Nits of that review: the dead line in `cot_gen.py` is removed; the lr-schedule docstrings and `--dtype float32`
+  being ignored for maze / sudoku: not verified as changed.
+- **Not done, not verified:**
+  - Nothing is committed, staged or pushed. The archive tags are local only.
+  - The cleaned files were not tested against the live loops, which import `plans/rl_scale_plan.py` from, call
+    `launch_synth_st.sh` in, and run `reports/rls_report.py --html FILE --cache DIR` in the `rl-distill-jiahaoz` and
+    `rl-distill-opd` worktrees (seen 2026-12-05 04:30Z). `rls_report.py` now requires `--cache`; the loop seen passes
+    it.
+  - No driver, page builder or plan builder was run for real: the drivers' guards were tested only against fakes, the
+    page builders only on test inputs. None of the commands under "Common jobs", "Running on ScaleTrain" or "Drivers"
+    in `synth/README.md` was executed.
+  - `ev_sweep.py`: a pass that dies between moving a seed-1 `COMPLETE.json` aside and writing the state still strands
+    that run, as in the figs original. A new ledger started with `--init` in a fresh state dir numbers its waves from
+    0 and can launch copies of live runs under new tags; the guards cover only the tags a call would launch itself.
+  - The ablation group (`ABLATIONS`, `ledgers/fkl_b3/launched_ablation.json`, `reports/ablation_report.html`) is the
+    snapshot of 2026-12-05 03:54Z and was not re-synced with the live waves 8 and 9; a re-sync needs a new kind for the
+    k1 runs at a higher lr.
+  - `fkl.py`: the validation chunks of a band whose 300 rows are not a multiple of `--chunk` take 4 rows of the next
+    band (`fkl_B1`, `fkl_B2` and the overall validation metrics; training and the exported weights are not affected).
+    Left as it is: it needs a decision, since a fix changes the validation numbers of later runs.
+  - `--lr-decay` together with `--off-policy-steps` was never run and has no test (statement of the session that
+    wrote it, 2026-12-04; `test_lr_decay` covers one phase).
+  - Kept as they are, for the user to decide: `hf_upload.py --owner`'s default, the `/tmp/...` data paths in the frozen
+    configs and argparse defaults, `launch_synth_st.sh`'s `MAIN=` line (frozen interfaces or devbox defaults).
+  - `test_drivers_rl.py::test_assign_keeps_pods_within_the_target` passed in round 1 and is gone: `ev_sweep.assign()`
+    was deleted with it, its only caller.
+  - Whether `corpus.py` needs `HF_TOKEN`: not verified. The chess-fixture rebuild commands in `synth/README.md` were
+    not rerun.
+- **Status:** done, not pushed (the user approves the push). Commits are not made yet; the edits are in the working
+  tree of the worktree `rl-distill-cleanup-synth` on branch `cleanup/jiahaoz` at `e798dcca`.
+
+## 2026-12-04 — chess B3 same-size distillation, is it under-trained: longer runs, exact reverse KL, off-policy then on-policy, lr decay and higher lr on six same-size pairs (waves 0-7 done 2026-12-05 05:33Z; waves 8-9, launched 19:42Z, not complete at 20:39Z; yes, under-trained; 8x lr closes most of the gap)
+
+- **Goal (user):** the same-size control (the 2026-12-03 entry: the original 50M / 100M B3 RL teachers distilled into
+  the same size's forward-KL student, 500 steps of on-policy k1) ends a median of about 9 pass@1 points below its
+  teacher with the reverse KL still falling (0.06 to 0.13 nats per token at step 500). Test whether more training, a
+  better loss or a better schedule closes the gap.
+- **Config:** six of the same-size mb-128 pairs: for the 50M and for the 100M, the teachers base (no RL), a middle and
+  the strongest checkpoint of the original base's B3 RL ladder (50M `b32x4`: 512 rollouts per update, lr 5.66e-5, at
+  655,360 and 4,194,304 rollouts; 100M `b8x4`: 128, lr 5.66e-5, at 327,680, and `b16x4`: 256, lr 5.66e-5, at
+  2,097,152). Teacher pass@1: 26.3 / 36.5 / 44.1 (50M) and 32.7 / 43.6 / 52.7 (100M). Students:
+  `chess/bases/fkl20m_{50m,100m}_5B`. Recipe as the original: lr 1.13e-4, 10 warmup updates, 128 rollouts per step,
+  n = 1, one update per step, validation every 25 steps (300 B3 validation puzzles x 32 samples). A variant is the
+  original run's command with the change in the table; its run name is the original name plus the suffix. There is no
+  "hybrid" loss value: the two-phase recipe is `--off-policy-steps N --distill-loss rkl` (exact forward KL on teacher
+  samples for N steps, then exact reverse KL on student samples; the warmup restarts at the switch).
+- **Code:** per wave, in the table. `625bbc50`, `c4784ff5`, `5252d9b3`, `86e2d561` are on branch `jiahaoz-opd-rkl` (tip
+  `86e2d561`, on origin; merged into the trunk by the cleanup of 2026-12-05); `b2897e13` is its branch point. The
+  ledger records no code ref: the refs of waves 6 to 9 are the constants of `figs/fkl_b3/ablation_wave.py` and
+  `fkl_wave.py` as read on 2026-12-05 20:38Z (`RKL_CODE` `625bbc50` for the `lr` waves; `fkl_wave.CODE` `b2897e13`
+  for the `k1lr` wave).
+- **Scripts:** `figs/fkl_b3/ablation_wave.py` (figs original, the script that launched every wave; ledger
+  `figs/fkl_b3/launched_ablation.json`). Trunk version: `synth/drivers/opd_waves.py`, kinds `b3long`, `b3rkl`,
+  `b3hyb`, `b3cos`, `b3lr`, with the ledger copy `synth/ledgers/fkl_b3/launched_ablation.json`; both are a snapshot of
+  the figs originals at 2026-12-05 03:54Z (78 runs, waves 0 to 7; `b3lr` = 2x, 4x, 8x, 15x) and do not have waves 8
+  and 9 (the 16x reverse-KL runs and the k1 runs at 4x, 8x and 16x lr, for which the trunk has no kind). The page:
+  `synth/reports/ablation_report.py` + `ablation_report.html` (figs originals `figs/fkl_b3/ablation_page.py` +
+  `ablation_template.html`; the trunk copy is of the same snapshot).
+- **Runs:** 102 runs in the ledger at 2026-12-05 20:38Z (78 without the cancelled wave), under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b3full/opd/`; 10 waves, 51 one-GPU pods with two runs each,
+  every pod queued twice (borrowing and dedicated) and raced.
+
+  | Wave | Pod prefix | Launched (UTC) | Pods | Runs | Code | Run suffix and change |
+  |---|---|---|---|---|---|---|
+  | 0, long | `chess-opd-b3longw0-` | 2026-12-04 04:34Z | 3 | 6 | `b2897e13` | `_s2000`: the original run continued from step 500 to 2,000 steps |
+  | 1, rkl | `chess-opd-b3rklw1-` | 2026-12-04 04:39Z | 3 | 6 | `625bbc50` | `_rkl`: `--distill-loss rkl`, 500 steps |
+  | 2, hyb | `chess-opd-b3hybw2-` | 2026-12-04 06:41Z | 12 | 24 | `c4784ff5` (session digest; not in the ledger) | `_fkl_off200`, `_fkl_off500`, `_rkl_off200`, `_rkl_off500`: **cancelled**, wrong design (one loss in both phases; ledger note of 07:00Z) |
+  | 3, hyb | `chess-opd-b3hybw3-` | 2026-12-04 06:48Z | 6 | 12 | `5252d9b3` | `_off200`, `_off500`: `--off-policy-steps 200` or `500`, then `--distill-loss rkl`; 1,000 steps |
+  | 4, cos | `chess-opd-b3cosw4-` | 2026-12-04 19:23Z | 3 | 6 | `86e2d561` | `_rkl_cos`: the `_rkl` run with `--lr-decay 0.1` |
+  | 5, lr | `chess-opd-b3lrw5-` | 2026-12-04 20:11Z | 6 | 12 | `625bbc50` | `_rkl_lr2x`, `_rkl_lr4x`: the `_rkl` run at 2x and 4x its lr |
+  | 6, lr | `chess-opd-b3lrw6-` | 2026-12-05 01:21Z | 3 | 6 | `625bbc50` | `_rkl_lr8x`: the `_rkl` run at 8x its lr (9.04e-4) |
+  | 7, lr | `chess-opd-b3lrw7-` | 2026-12-05 01:27Z | 3 | 6 | `625bbc50` | `_rkl_lr15x`: the `_rkl` run at 15x its lr (1.695e-3) |
+  | 8, lr | `chess-opd-b3lrw8-` | 2026-12-05 19:42Z | 3 | 6 | `625bbc50` | `_rkl_lr16x`: the `_rkl` run at 16x its lr; no result yet |
+  | 9, k1lr | `chess-opd-b3k1lrw9-` | 2026-12-05 19:43Z | 9 | 18 | `b2897e13` | `_lr4x`, `_lr8x`, `_lr16x`: the original k1 run at 4x, 8x and 16x its lr; no result yet |
+- **Results:** written by the session that ran the waves (its `ablation_entry.md`, first of 2026-12-05 00:17Z, updated
+  05:42Z with waves 6 and 7; numbers from the page data). Waves 8 and 9 have no results in this entry. Median gap to
+  the teacher in pass@1 points over the six pairs (smoothed validation; lower is better):
+
+  | Recipe (run suffix) | Step 500 | Step 1,000 | Step 2,000 |
+  |---|---|---|---|
+  | original k1 (none) | 9.9 | | |
+  | exact reverse KL (`_rkl`) | 8.6 | | |
+  | exact reverse KL, cosine decay to 10% (`_rkl_cos`) | 11.7 | | |
+  | exact reverse KL, 2x lr, 2.26e-4 (`_rkl_lr2x`) | 6.1 | | |
+  | exact reverse KL, 4x lr, 4.52e-4 (`_rkl_lr4x`) | 3.6 | | |
+  | exact reverse KL, 8x lr, 9.04e-4 (`_rkl_lr8x`) | **1.7** | | |
+  | exact reverse KL, 15x lr, 1.695e-3 (`_rkl_lr15x`) | 2.0 | | |
+  | k1 continued (`_s2000`) | 9.8 | 6.7 | 3.4 |
+  | forward KL 200 steps, then reverse KL (`_off200`) | 8.0 | 5.1 | |
+  | forward KL 500 steps, then reverse KL (`_off500`) | 14.2 (end of the forward-KL phase) | 3.6 | |
+
+  - The distillation was under-trained: every change that adds optimisation progress helps, and the KL is still
+    falling at step 2,000.
+  - A higher constant lr is the cheapest fix, best at 8x: in 500 steps it ends a median 1.7 points below the teacher,
+    closer than the k1 run after 2,000 steps (3.4). Over the 1x exact reverse KL, pass@1 at step 500 gains +1.9 to
+    +4.9 (2x), +3.9 to +8.4 (4x), +4.9 to +11.2 (8x) and +3.8 to +10.9 (15x) points on the six pairs. 15x is level
+    with 8x (better on two pairs, worse on four), so the optimum is near 8x. No run at any of these rates diverged or
+    stopped early; median reverse KL at step 500: 0.069 (1x), 0.056 (2x), 0.044 (4x), 0.037 (8x), 0.039 (15x).
+  - Cosine decay hurts at 1x: worse than the constant lr on all six pairs (-1.1 to -6.2 points), consistent with too
+    little progress, not gradient noise, limiting the run.
+  - The exact reverse KL beats the sampled-token k1 at equal steps (+1.3 points median).
+  - Forward KL on teacher samples first, then reverse KL: weak at the switch, then the best 1,000-step recipe.
+- **Status:** waves 0 to 7 done; waves 8 and 9 launched and not complete. 102 runs launched, the 24 of wave 2
+  cancelled, 54 finished, 24 without a completion marker. Checked on S3 at 2026-12-05 00:31Z: each of the 42 runs of
+  waves 0, 1, 3, 4 and 5 has `COMPLETE.json` with reason `max_steps` (wave 0: 6 runs at step 2,000, written 2026-12-04
+  12:19Z to 16:30Z; wave 1: 6 at step 500, 07:07Z to 08:44Z; wave 3: 12 at step 1,000, 11:40Z to 14:42Z; wave 4: 6 at
+  step 500, 21:51Z to 23:40Z; wave 5: 12 at step 500, 2026-12-04 22:38Z to 2026-12-05 00:14Z). Checked on S3 at
+  2026-12-05 20:39Z: each of the 12 runs of waves 6 and 7 has `COMPLETE.json` with reason `max_steps` at step 500
+  (wave 6: written 2026-12-05 03:52Z to 05:22Z; wave 7: 04:00Z to 05:33Z); none of the 24 runs of waves 8 and 9 has
+  `COMPLETE.json` (whether their pods are running or queued: not verified).
+  Not run, as of the owning session's entry of 05:42Z: a high lr with decay, and a high lr beyond 500 steps.
+  Page https://claude.ai/artifact/8dV36PBAS4MiYe7YrHhauc.
+
+## 2026-12-03 — chess RL: even-validation batch size x learning rate sweep, 20M 5B and 50M 5B on B1 (running)
+
+- **Goal (user):** redo the paper's Section 4 scaling-law fits (best batch size and learning rate against the rollout
+  and compute budget) on a complete grid in which every run validates at the same log-even budgets, at two model sizes;
+  the 50M tests whether the law carries over to another size. The earlier fits used validations every 32,768 rollouts
+  and an incomplete grid. Planned with the paper session on 12-03 20:07Z; batch 16 and the 10-update warmup were added
+  by the scaling session; the user's go came at about 21:30Z: run all of it on dedicated or borrowed capacity, pack
+  small batches and small models for GPU use, 4-GPU ScaleTrain jobs, keep the relevant checkpoints.
+- **Config:**
+  - Bases: the 20M and 50M pretrained on 5B tokens and SFT'd on the cot410 noinj traces,
+    `chess/bases/cot410noinj_{20m,50m}_5B@1875`. Data: `chess_rlb_b1full` (B1, 24,800 train and 300 validation puzzles).
+  - Recipe (`fastrl.py`, as the band ladders): GRPO with group size 16, PPO clip x TIS (cap 2), 4 updates per step,
+    constant learning rate after a 10-update warmup (`--warmup-updates 10`), no patience stop (`--patience 1000000`),
+    `--collapse 0.5`, `--fast`. No startup test gate (`7b7e8dac` passed the gate on the band ladders).
+  - Grid: 9 batch sizes x 6 learning rates per size = 54 cells per size, 108 cells. Batch = rollouts per update = prompts
+    per update x 16: 16, 32, 64, 128, 256, 512, 1,024, 2,048, 4,096 (1 to 256 prompts). Rates a factor sqrt 2 apart: 20M
+    4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4, 2.26e-4; 50M 2.83e-5, 4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4. Budget 2^21 =
+    2,097,152 rollouts; batch 16 runs to 2^18 = 262,144 (the small-budget corner). Batch 8 is not possible with groups
+    of 16.
+  - Validation: 37 target budgets 4,096 x 2^(k/4), k = 0 .. 36, each rounded to a 16th of its power of two (4,096,
+    4,864, 5,888, 6,912, 8,192, ... 1,507,328, 1,769,472, 2,097,152; `EV_AT`), then to a multiple of the run's step
+    (64 x prompts rollouts). Validations per run in the launched plans: 37 for batch 32 to 256, 35 for batch 512, 32 for
+    1,024, 28 for 2,048 (first at 8,192), 24 for 4,096 (first at 16,384), 25 for batch 16 (to 262,144). Each validation
+    scores the 300 puzzles with 32 samples (`--val-n 32`) and keeps its weights (`--save-val-ckpts`, `ckpts/r<rollouts>/`)
+    next to the resume checkpoint `ckpt.pt`.
+  - Packing (GPU share of a run, micro-batch rows, sampler KV budget in GB; `EV_SHARE`, `EV_MEM`):
+
+    | Batch | 20M | 50M |
+    |---|---|---|
+    | 16 | 1/4 GPU, 16 rows, 12 GB | 1/3 GPU, 8 rows, 12 GB |
+    | 32 | 1/4 GPU, 16 rows, 12 GB | 1/2 GPU, 16 rows, 24 GB |
+    | 64, 128 | 1/3 GPU, 16 rows, 16 GB | 1/2 GPU, 16 rows, 24 GB |
+    | 256 | 1/3 GPU, 16 rows, 16 GB | 1 GPU, 32 rows, 60 GB |
+    | 512 to 4,096 | 1/2 GPU, 32 rows, 24 GB | 1 GPU, 32 rows, 60 GB |
+
+    Estimated from the throughput measured on the band and 5B ladders (the tables in `launch_sweep.py`): 666 GPU-hours
+    for seed 0 (20M 200, 50M 466); the longest runs are the six 50M batch-32 runs at 31.1 h each.
+  - Seeds: seed 0 for every cell. Seed 1 by rule, decided by the driver as seed-0 results arrive: for each size and
+    target budget, the seed-0 cells that validate within an eighth of a doubling of the budget take part; the budget is
+    final once each of them has validated there or ended before it; every cell within 1.5 points of a final budget's
+    best is flagged. A flagged cell's seed-1 run goes to twice the last budget that flagged it, rounded up to a power
+    of two, at least 65,536 rollouts and at most the cell's budget. When a later budget flags a cell whose seed-1 run
+    has finished, the run's `COMPLETE.json` on S3 is renamed `COMPLETE_<old budget in rollouts>.json` and the run
+    continues in the same run dir from its `ckpt.pt` to the larger budget. (The comment in `rl_scale_plan.py` at
+    `5948948f` says 2 points; the driver's 1.5 is the value in use.)
+- **Code:** the pods run `7b7e8dac` (branch `jiahaoz`, also reachable from `jiahaoz-fkl`, not on the remote as of
+  2026-12-04; archive `s3://scale-ml/genai/rl-distill/code/rl-distill-code-7b7e8dac.tar.gz`). The plans are built on
+  the devbox by `plans/rl_scale_plan.py` (`ev_job`, `ev_jobs`) from `b36ddc86` (the sweep) and `5948948f` (`ev_job`
+  takes a budget, for the seed-1 runs), both on `jiahaoz`; the driver imports that file from the `jiahaoz` worktree's
+  working tree on every pass.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`EV_LRS`, `EV_PROMPTS`, `EV_AT`, `EV_SHARE`, `EV_MEM`, `ev_name`,
+  `ev_budget`, `ev_val_at`, `ev_job`, `ev_jobs`); `synth/launch_synth_st.sh`, `pack.py`, `fastrl.py`. The live sweep
+  runs from scripts outside the repo (figs originals, `figs/sweep2/`): `launch_sweep.py` (throughput tables, `info`,
+  `simulate`, `assign`; its `main` made the first packing), `sweep_driver.py` with the loop `run_driver.sh` (a pass
+  every 10 minutes: job states, seed-1 flags and continuations, submissions; writes `status.txt`, `driver.log`,
+  `driver_state.json`, and `DONE` at the end), `racer.py` (every 30 s: cancels the copy of a job pair that starts
+  second; `race_decisions.json`, `racer.log`), `build_sweep.py` + `template_sweep.html` with the loop
+  `autobuild_sweep.sh` (the page, every 15 minutes). Their trunk versions, which the live sweep does not run:
+  `synth/drivers/ev_sweep.py` (figs originals `launch_sweep.py` and `sweep_driver.py`, the latter as of 2026-12-04
+  22:51Z), `synth/drivers/racer.py` (figs originals `figs/sweep2/racer.py` and `figs/opd_b2/race_pairs.py`),
+  `synth/drivers/pods.py` (the pod helpers both use) and `synth/reports/ev_sweep_report.py` +
+  `ev_sweep_report.html` (figs originals `build_sweep.py` + `template_sweep.html` as of 2026-12-04 21:44Z).
+  Superseded: `seed1_wave.py`, `run_seed1.sh`, `sweep_driver.v1.py`; the first packing's race watcher was
+  `figs/opd_b2/race_pairs.py` (figs original).
+- **Runs:**
+  - Names: `{20m,50m}_5B_B1_b<prompts>x4_n16_lr<lr>_s<seed>_ev`, for example `50m_5B_B1_b8x4_n16_lr5.66e-05_s0_ev`
+    (batch 128). 108 seed-0 runs (ledger `figs/sweep2/runs.json`, with the first packing's pod of each run); seed-1
+    runs `..._s1_ev`, 38 planned by 12-04 22:54Z (29 to 65,536 rollouts, 9 to 131,072; `driver_state.json`).
+  - Where: `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/<name>/` (`best.json` with the validation
+    history and cumulative training TFLOPs, `ckpt.pt`, `ckpts/`, `best_hf/`, `COMPLETE.json`, `job.log`). W&B project
+    `synth-chess-rls`, run id `rls-<name>`; two runs carry `-r2` (see 12-03 22:05Z below). Job plans:
+    `s3://scale-ml/genai/rl-distill/synth/plans/<tag>.json` (local copies `figs/sweep2/plans/`); a finished job leaves
+    `synth/pods/<tag>.COMPLETE`. Supervisors: tmux `rl-<tag>`, state in the main checkout's
+    `.scale_train_supervisors/<tag>-2026120{3,4}/`.
+  - Job tags, all 4-GPU jobs with a 120 h deadline: `chess-sw0-{g,d}{0..5}` (first packing, g = borrowing, d =
+    dedicated), `chess-sw0r-{g,d}0` (one plan relaunched), `chess-swp0` .. `chess-swp12` (at most 4 jobs at a time),
+    `chess-swp13` .. `chess-swp50` so far (job pairs on both pools; odd numbers dedicated, even numbers borrowing).
+- **Operations (UTC):**
+  - 12-03 21:41: first packing. `launch_sweep.py` put the 108 runs into 6 plans (11, 22, 19, 20, 15 and 21 runs) by
+    simulated makespan and submitted each plan twice, once per pool (12 jobs).
+  - 12-03 21:42 to 21:48, incident: the race watcher that cancels the second copy was started with the system
+    python3, which fails on its f-string syntax (`race_chess-sw0.out`), so both copies of pods 0 to 4 ran for about 6
+    minutes and both synced to S3. Restarted with the venv python at 21:47:35, the watcher cancelled `chess-sw0-d0`,
+    `-d1`, `-d2`, `-d3`, `-g4` (both copies had started) and `-g5` (its dedicated copy started first) between 21:47:40
+    and 21:47:52. Kept: `g0`, `g1`, `g2`, `g3` (borrowing), `d4`, `d5` (dedicated). Clean-up: every S3 object of the 87
+    runs of plans 0 to 4 written before 21:48:40Z was deleted so that the surviving copies re-uploaded their own files.
+    Deletes under the instance role were refused (AccessDenied, shown only in the JSON output of
+    `aws s3api delete-objects`, which still exits 0): after the first pass a listing at 21:55Z still found 296 objects
+    older than the cutoff. The pass repeated with the `ml-worker` profile at 22:01:38Z deleted 289 pre-cutoff objects
+    with no request error. What remains: the first 6 minutes of those runs are logged twice in W&B.
+  - 12-03 22:05, bad GPU: on `chess-sw0-g3` the two 20M batch-512 runs sharing GPU 1 (lr 8e-5 and 1.13e-4) died
+    together three times with "CUDA error: unspecified launch failure". The job was cancelled by id, both run dirs were
+    emptied on S3, and plan 3 was relaunched as `chess-sw0r-{g,d}0` (the borrowing copy started first, on another node,
+    at 22:12). The two runs started again from scratch as `20m_5B_B1_b32x4_n16_lr8e-05_s0_ev` and
+    `20m_5B_B1_b32x4_n16_lr0.000113_s0_ev` with W&B ids `rls-<name>-r2`.
+  - 12-03 22:21, first restructure: the user's "reserve 4 gpu scale-train jobs at a time" was read as at most 4 jobs
+    at once; the first packing ran 6 and had submitted a second copy of each. Every `chess-sw0*` job was cancelled.
+    After the cancel, all 433 validation checkpoint folders then on S3 were checked complete, and every validation
+    recorded in a `best.json` had its weights. `sweep_driver.py` (first version, kept as `sweep_driver.v1.py`) took
+    over at 22:24: at most 4 jobs queued or running, no second copies; a job queued longer than 20 minutes x 2^(its
+    pool switches) is cancelled by id and resubmitted on the other pool; a submission without a job id after 2 minutes
+    counts as failed and its runs go back to the queue. The 108 runs (resuming from their checkpoints) went into 4
+    jobs of 20, 34, 25 and 29 runs, estimated 39 to 47 h each.
+  - 12-03 22:24 to 12-04 00:26: the driver counted 7 of the first 13 submissions as failed (no job id): `chess-swp2`,
+    `3`, `6`, `7`, `8` on borrowing, where the Train Service answered 500 "Unable to provision job resources" between
+    22:24 and 22:37, and `chess-swp4`, `5` on dedicated. `chess-swp0` and `chess-swp10` were cancelled after 34 and 55
+    minutes queued on dedicated and resubmitted on borrowing. The four jobs that ran (time = the driver pass that first
+    saw the pod running): `chess-swp1` (34 runs, dedicated, 23:20), `chess-swp9` (18 runs, dedicated, 23:31),
+    `chess-swp11` (27 runs, dedicated, 00:25), `chess-swp12` (29 runs, borrowing, 00:25; preempted 12-04 16:56 and
+    re-admitted 17:15).
+  - 12-04 21:05, second restructure (user: queued work should start as soon as possible, on either pool; this lifts
+    the cap of 4 jobs). The four jobs were cancelled (a job reads its plan only at start, so moving its queued runs to
+    another job would run them twice) and the 70 unfinished seed-0 runs were packed into 10 jobs in which every run
+    starts at once (`sweep_driver.pack_now`; 4 to 11 runs each, estimated 2.2 to 15.1 h). Each job is submitted to both
+    pools as a pair of copies and `racer.py` cancels the copy that starts second; a failed or dead copy gives its runs
+    back to the queue only if its twin is not active; a queued copy whose twin is gone gets a new twin on the other
+    pool. All 10 dedicated copies (`chess-swp13`, `15`, .. `31`) started first; their borrowing twins were cancelled
+    between 21:07:50 and 21:08:15.
+  - 12-04 21:31: first seed-1 flags (12 cells: 7 of the 20M, 5 of the 50M, at the 4,096 and 5,888 budgets); their runs
+    went out as `chess-swp33` (10 runs) and `chess-swp35` (2 runs, complete 22:17), each with a borrowing twin. Later
+    flags: `chess-swp37` .. `chess-swp50`.
+  - 12-04 22:42 and 22:54: first continuations. `20m_5B_B1_b8x4_n16_lr0.00016_s1_ev`,
+    `20m_5B_B1_b8x4_n16_lr0.000226_s1_ev` and `20m_5B_B1_b2x4_n16_lr8e-05_s1_ev` had finished at 65,536 rollouts and
+    were flagged at a later budget: `COMPLETE.json` renamed `COMPLETE_65536.json`, new budget 131,072.
+  - 12-04 22:51: driver change. Queued seed-1 runs are held until they fill 3.5 GPUs or the oldest has waited 45
+    minutes (`HOLD_GPUS`, `HOLD_MIN`), so that flags arriving a few per pass do not each start a job.
+- **Results (provisional; seed 0 only; `status.txt` of 12-04 22:54Z and the page data built 12-04 22:57Z):**
+  The running sweep overwrites both files (`status.txt` at every driver pass, the page data every 15 minutes), so the
+  22:54Z status and the 22:41Z and 22:57Z page data no longer exist. The items marked "not re-verified" below were
+  read from them at the time and could not be checked again on 2026-12-05.
+
+  | | 20M 5B | 50M 5B |
+  |---|---|---|
+  | Validation pass@1 before RL (median of the runs' step-0 validations) | 38.91% | 67.73% |
+  | Seed-0 runs ended | 20 of 54 (18 at their budget, 2 by `--collapse`) | 20 of 54 (18 at their budget, 2 by `--collapse`) |
+  | Budgets final (not re-verified) | 16 of 37 (status); 18 of 37 (page) | 9 of 37 (status); 10 of 37 (page) |
+  | Cells flagged for seed 1 | 19 | 19 |
+  | Best seed-0 validation so far | 75.81% (batch 2,048, lr 2.26e-4, at 1,769,472 rollouts) | 90.98% (batch 512, lr 8e-5, at 1,245,184 rollouts) |
+
+  Seed-0 compute done: 62.3% of the estimated GPU-hours (page). Seed 1: 38 runs planned; 4 complete, 7 waiting to
+  continue, 4 in the queue (status; not re-verified). Jobs at 22:54Z: 13 running, all on dedicated, and 5 pairs
+  queued. Of the 51 `chess-swp` submissions so far, 1 is complete, 19 were cancelled (13 lost their race, 4 at the second restructure,
+  2 to switch pool), 7 failed at submission, and 1 (`chess-swp38`, a race loser) is recorded as dead.
+
+  Best seed-0 cell at budgets that are final (pass@1 %, 300 puzzles x 32 samples; cells within 1.5 points of the best
+  in brackets):
+
+  | Rollouts | 20M 5B | 50M 5B |
+  |---|---|---|
+  | 4,096 | 45.83, batch 32, lr 1.13e-4 (6 cells) | 75.29, batch 64, lr 1.6e-4 (5 cells) |
+  | 8,192 | 48.29, batch 32, lr 1.6e-4 (9 cells) | 77.55, batch 64, lr 1.6e-4 (2 cells) |
+  | 16,384 | 53.47, batch 32, lr 1.6e-4 (2 cells) | 77.81, batch 64, lr 1.13e-4 (16 cells) |
+  | 32,768 | 54.26, batch 16, lr 5.66e-5 (9 cells) | not final |
+  | 65,536 | 57.89, batch 16, lr 4e-5 (5 cells) | not final |
+
+  Runs ended by `--collapse 0.5` (`COMPLETE.json` reason `collapse`; last validation in brackets): 20M batch 16 lr
+  2.26e-4 at 55,296 rollouts (9.02%), 20M batch 32 lr 2.26e-4 at 311,296 (18.61%), 50M batch 32 lr 1.13e-4 at
+  1,507,328 (32.94%), 50M batch 32 lr 1.6e-4 at 262,144 (0.0%).
+
+  No scaling exponent is recorded yet. The page fits use final budgets from 16,384 rollouts on: 10 such budgets for
+  the 20M and 2 for the 50M at the 22:57Z build (not re-verified), and the 20M's fitted batch exponent moved from
+  1.06 to 0.71 between the 22:41Z and 22:57Z builds (not re-verified: the two exponents are in no ledger, log or
+  session transcript).
+- **Status:** running. Page: https://claude.ai/artifact/VG7CCwRGnLDgquv4iAcVte (rebuilt by `autobuild_sweep.sh` into
+  the scaling session's scratchpad and republished by that session's half-hourly cron, which ends with the session; the
+  driver, the racer and the supervisors run without it). Expected end, from the scaling session on 12-04: seed 0 about
+  midday 12-05 UTC, then the seed-1 runs and continuations, `figs/sweep2/DONE` around 12-06. Open: the scaling session
+  may add lr 3.2e-4 for the 20M at batch 512 to 4,096 if the user approves (one more plan commit on `jiahaoz`). Until
+  `DONE` exists, `plans/rl_scale_plan.py` in the `jiahaoz` worktree must keep its `ev_*` names and behaviour, and
+  `7b7e8dac` must stay reachable, because every relaunch and every seed-1 submission resolves it. The paper session
+  builds the Section 4 figures from this sweep; its `20m5b.json` snapshot is expected to be replaced or supplemented.
+  To be added when the sweep ends: the final table and fits, the seed-1 run count, and the list of
+  `COMPLETE_<budget>.json` renames from `driver.log`.
+
+## 2026-12-03 — chess B3 same-size control: the original 50M / 100M 5B bases' B3 RL distilled into the same size's forward-KL student (48 runs) (done)
+
+- **Goal (user, 2026-12-03 about 21:50Z):** remove the model-size confound of the start-matched ladder, where the
+  teacher is always a bigger model than the student. Here teacher and student have the same size and differ only in
+  where they start: the teacher is the original 50M or 100M 5B base (B3 start 26.3 / 32.7) and its B3 RL checkpoints,
+  the student is the same size's forward-KL student (that base trained to match the 20M 5B base: B3 start 9.9 / 10.1,
+  no RL). The question: does distilling a better-started model of the same size beat the student's own RL at equal
+  compute?
+- **Config:** teachers: the existing teacher picks of the original bases' B3 ladders (`figs/opd_b3/teachers.json`, the
+  band wave's rule: the base without RL, the first saved checkpoint at 4,096 rollouts, and the best smoothed checkpoint
+  in every 2x bin of RL TFLOPs; both ladders were finished, so every pick is final): 12 for the 50M, 12 for the 100M.
+  Teacher paths `chess/bases/cot410noinj_<size>_5B@1875` (no RL) and
+  `runs/chess_rlb_b3full/rls/<size>_5B_B3_b<prompts>x4_n16_lr<lr>_lv/ckpts/r<rollouts>`. Students
+  `chess/bases/fkl20m_50m_5B` and `chess/bases/fkl20m_100m_5B`. Recipe: the start-matched distillation's
+  (`fkl_wave.py`): `fastrl.py --teacher` (PG-k1, TIS form), `--batch 32|128 --minibatches 1 --n 1 --micro 8
+  --lr 1.13e-4 --seed 0 --steps 500 --warmup-updates 10`, validation every 25 steps on 300 puzzles x 32 samples,
+  `--save-val-ckpts --patience 1000000 --collapse 0.5 --fast --decode-mem-gb 7`, data `chess_rlb_b3full`.
+  2 sizes x 12 teachers x 2 mb = 48 runs. The comparison is with the student's own RL: the start-matched RL ladder of
+  the same size (the 2026-12-02 start-matched ladder entry).
+- **Code:** `b2897e13` (branch `jiahaoz-opd`; the TIS form of `--teacher`), launched from the `rl-distill-opd` worktree.
+- **Scripts:** `synth/drivers/opd_waves.py b3same` on the trunk (figs original `figs/fkl_b3/samesize_wave.py`, the
+  script that launched these runs; it imports `fkl_wave.py` for the recipe, the packing and the racing). Ledger copy
+  `synth/ledgers/fkl_b3/launched_same.json`. Ledger `figs/fkl_b3/launched_same.json`, teacher picks
+  `figs/opd_b3/teachers.json` (the original B3 band wave's ledger), plans `figs/fkl_b3/plans/same-w0-p{0..23}.json`,
+  race log `figs/opd_b2/race_chess-opd-b3samew0.log` (all figs originals). Page: the section "Same size, different
+  start" of `synth/reports/matched_report.py` (figs original `figs/fkl_b3/build_page.py` + `template.html`).
+- **Runs:** 48 runs,
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b3full/opd/opd_b3fkl_{50m,100m}5B_<cell>_to_{50m,100m}fkl_mb{32,128}/`
+  (`<cell>` = `base` or `b<prompts>x4_lr<lr>_r<rollouts>`), W&B project `synth-chess-opd` (ids = run names). One wave
+  `chess-opd-b3samew0-`, launched 2026-12-03 21:58Z: 24 one-GPU pods with two runs each (a 100M-student and a
+  50M-student run, half a GPU each), every pod queued twice (`g<k>` borrowing, `d<k>` dedicated); the 24 races were
+  decided by 22:00Z (24 cancels, all confirmed). All 48 runs ended at step 500 (`COMPLETE.json` reason `max_steps`);
+  first `COMPLETE.json` 12-03 23:41Z, last 12-04 02:00Z. A 500-step run cost 17,900 to 23,400 TFLOPs (50M, mb 32),
+  71,700 to 93,600 (50M, mb 128), 28,100 to 50,700 (100M, mb 32), 112,300 to 202,000 (100M, mb 128).
+- **Results:** validation pass@1 % on B3 (300 puzzles x 32 samples, smoothed over a validation and its neighbours) at
+  step 500. "Gap" = the student minus its own RL frontier (start-matched ladder of the same size) at the same compute:
+  "total" counts the teacher's RL TFLOPs plus the distillation's, "dist." the distillation's alone. Numbers from the
+  page data built 2026-12-04 22:26Z.
+
+  | Size | Teacher checkpoint (rollouts per update, lr, rollouts) | Teacher RL TFLOPs | Teacher | mb 32: student | gap total | gap dist. | mb 128: student | gap total | gap dist. |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 50M | base (no RL) | 0 | 26.3 | 17.2 | +5.0 | +5.0 | 18.7 | +4.7 | +4.7 |
+  | 50M | 32, 8e-5, 4,096 | 3,657 | 26.8 | 17.1 | +4.0 | +4.4 | 19.6 | +4.8 | +4.8 |
+  | 50M | 32, 8e-5, 7,168 | 6,807 | 27.4 | 17.6 | +4.4 | +4.9 | 19.4 | +4.6 | +4.6 |
+  | 50M | 256, 8e-5, 20,480 | 18,043 | 28.4 | 18.9 | +5.8 | +6.7 | 21.2 | +5.5 | +7.2 |
+  | 50M | 256, 8e-5, 40,960 | 36,374 | 29.6 | 20.5 | +7.2 | +7.9 | 22.3 | +6.2 | +7.5 |
+  | 50M | 128, 5.66e-5, 81,920 | 73,776 | 31.4 | 20.7 | +5.0 | +8.5 | 23.3 | +7.1 | +9.3 |
+  | 50M | 512, 5.66e-5, 196,608 | 158,831 | 32.1 | 21.4 | +4.4 | +8.7 | 24.0 | +5.6 | +9.2 |
+  | 50M | 128, 5.66e-5, 327,680 | 284,144 | 33.4 | 22.8 | +3.6 | +10.1 | 26.7 | +6.8 | +12.7 |
+  | 50M | 512, 5.66e-5, 655,360 | 563,177 | 36.5 | 24.5 | +2.4 | +11.8 | 28.3 | +4.4 | +13.5 |
+  | 50M | 512, 5.66e-5, 1,310,720 | 1,127,479 | 39.1 | 26.3 | -0.8 | +13.6 | 29.9 | +1.9 | +15.1 |
+  | 50M | 256, 5.66e-5, 3,145,728 | 2,546,601 | 42.8 | 30.5 | -2.0 | +17.4 | 35.6 | +3.1 | +19.9 |
+  | 50M | 512, 5.66e-5, 4,194,304 | 3,335,480 | 44.1 | 30.7 | -3.6 | +17.6 | 35.8 | +1.1 | +20.2 |
+  | 100M | base (no RL) | 0 | 32.7 | 18.3 | +5.7 | +5.7 | 21.2 | +5.4 | +5.4 |
+  | 100M | 64, 8e-5, 4,096 | 6,988 | 34.1 | 19.7 | +7.1 | +7.1 | 22.6 | +6.8 | +6.8 |
+  | 100M | 64, 8e-5, 5,120 | 8,788 | 34.3 | 19.6 | +7.0 | +7.1 | 23.1 | +7.3 | +7.9 |
+  | 100M | 32, 5.66e-5, 12,288 | 18,953 | 34.6 | 19.7 | +6.7 | +7.2 | 23.3 | +7.5 | +8.2 |
+  | 100M | 32, 5.66e-5, 24,576 | 37,171 | 35.9 | 21.3 | +7.2 | +8.8 | 23.5 | +7.0 | +7.7 |
+  | 100M | 128, 8e-5, 40,960 | 70,337 | 38.0 | 21.7 | +6.5 | +9.1 | 25.2 | +7.9 | +9.3 |
+  | 100M | 128, 8e-5, 65,536 | 113,185 | 39.3 | 22.4 | +6.6 | +9.8 | 26.0 | +7.9 | +10.2 |
+  | 100M | 128, 5.66e-5, 163,840 | 267,945 | 41.3 | 22.9 | +4.8 | +10.3 | 27.1 | +8.5 | +11.3 |
+  | 100M | 128, 5.66e-5, 327,680 | 543,584 | 43.6 | 24.8 | +3.9 | +12.2 | 29.1 | +7.4 | +12.6 |
+  | 100M | 256, 5.66e-5, 655,360 | 1,197,115 | 48.3 | 28.5 | +3.8 | +15.6 | 32.9 | +6.7 | +16.4 |
+  | 100M | 256, 5.66e-5, 1,310,720 | 2,423,670 | 50.9 | 29.5 | -0.2 | +16.6 | 36.4 | +4.8 | +19.1 |
+  | 100M | 256, 5.66e-5, 2,097,152 | 3,828,133 | 52.7 | 31.6 | -1.0 | +18.6 | 36.6 | +4.0 | +19.3 |
+
+  | Size, mb | At or above own RL: total | distillation only | Gap total: range (median) | Gap dist.: range |
+  |---|---|---|---|---|
+  | 50M, mb 32 | 9 / 12 | 12 / 12 | -3.6 .. +7.2 (+4.2) | +4.4 .. +17.6 |
+  | 50M, mb 128 | 12 / 12 | 12 / 12 | +1.1 .. +7.1 (+4.8) | +4.6 .. +20.2 |
+  | 100M, mb 32 | 10 / 12 | 12 / 12 | -1.0 .. +7.2 (+6.1) | +5.7 .. +18.6 |
+  | 100M, mb 128 | 12 / 12 | 12 / 12 | +4.0 .. +8.5 (+7.1) | +5.4 .. +19.3 |
+
+  Over the 48 runs: 43 are at or above the student's own RL at equal total compute (median gap +5.2 points) and all 48
+  counting the distillation alone (median +9.3); in the start-matched ladder, where the teacher is bigger and starts at
+  the student's level, the counts were 0 and 65 of 138. Five mb-128 students end above the best point of their own RL
+  ladder: 50M 35.6 and 35.8 (ladder 34.8 at 3.89M TFLOPs), 100M 32.9, 36.4 and 36.6 (ladder 32.6 at 2.94M TFLOPs).
+  No student reaches its teacher: they end 6.7 to 21.4 points below it (median 11.7). From the no-RL teacher to the
+  strongest one the distance goes 9.1 -> 13.4 (50M, mb 32), 7.6 -> 8.3 (50M, mb 128), 14.4 -> 21.1 (100M, mb 32) and
+  11.5 -> 16.1 (100M, mb 128) points. mb 128 ends above mb 32 for all 24 teachers (median +3.6 points). From step 250
+  to step 500 the students still gain +1.3 to +7.2 points (median +3.0), against a median of +0.2 in the start-matched
+  ladder: they were still improving when the run ended. The ablation waves of 2026-12-04 (own entry) test whether the
+  500-step recipe is under-trained.
+  Caveat: for the strongest 100M teacher the total compute (3.88M and 4.03M TFLOPs) is past the end of the 100M
+  student's own ladder (2.94M), so the comparison uses the ladder's last value, 32.6.
+- **Status:** done 2026-12-04 02:00Z. On the page https://claude.ai/artifact/WK1tNDQr6xQ4vs37RbkMpv (section "Same size,
+  different start"). The 200M pair was not run: `samesize_wave.py` covers the 50M and 100M only (the reason is not
+  verified).
+
+## 2026-12-02 — chess B3 start-matched ladder: RL from the forward-KL students (48 runs) and their on-policy distillation (138 runs, 22 waves) (done)
+
+- **Goal (user):** repeat the B3 RL-versus-distillation process with models that all start at the 20M's level (the
+  forward-KL students of the 2026-12-02 forward-KL start-point control entry), to see whether a bigger model's RL
+  advantage, and distillation's, survive when the starting performance is matched. B3 only.
+- **Config, RL ladder:** the original bases' B3 ladder exactly (`rl_scale_plan.band_plans("b3")` at `7b7e8dac`) for the
+  three sizes; only the base, the run name and the W&B id change. Bases `chess/bases/fkl20m_{50m,100m,200m}_5B`, data
+  `chess_rlb_b3full` (24,800 train / 300 validation puzzles). `fastrl.py` GRPO with the PPO clip x TIS loss (cap 2),
+  `--n 16 --minibatches 4 --seed 0 --warmup-updates 10` then a constant lr, `--collapse 0.5 --patience 1000000 --fast`.
+  Eight batch sizes, 32 .. 4,096 rollouts per update (2 .. 256 prompts x 16), by two rates per size: 50M and 100M
+  5.66e-5 / 8e-5, 200M 4e-5 / 5.66e-5. Budgets 4,194,304 (50M), 2,097,152 (100M), 1,048,576 (200M) rollouts; a small
+  batch stops earlier, at min(the size's budget, 2^18 x its prompts per update) rollouts, which is at most 4,096 steps:
+  32 rollouts per update at 524,288 rollouts, 64 at 1,048,576, 128 at 2,097,152. Validation: 300 puzzles x 32 samples
+  at four budgets per doubling from 4,096 rollouts (`--val-at`), every validation's weights kept (`--save-val-ckpts`).
+  Run names `<size>_fkl_B3_b<prompts>x4_n16_lr<lr>_lv`; W&B project `synth-chess-rls`, ids `rls-<run>`. The 20M is
+  not distilled: its ladder is the existing `20m_5B_B3_*` one.
+- **Config, distillation:** teachers per size: the starting model (the forward-KL student, no RL), the first saved
+  checkpoint (4,096 rollouts) and the best smoothed checkpoint in every 2x bin of RL TFLOPs, each launched once no
+  unfinished run could still change it: 12 (50M), 12 (100M), 11 (200M) teachers. Students: the 20M 5B base
+  `chess/bases/cot410noinj_20m_5B@1875` and the 50M / 100M forward-KL students. Pairs: 50M -> 20M; 100M -> 20M, 50M;
+  200M -> 20M, 50M, 100M. Recipe: `fastrl.py --teacher` (PG-k1, TIS form), `--batch 32|128 --minibatches 1 --n 1`
+  (mb 32 or 128 prompts, one sample each, one update per step), lr 1.6e-4 (20M student) or 1.13e-4 (50M, 100M
+  students), `--steps 500 --warmup-updates 10`, validation every 25 steps (300 x 32), `--save-val-ckpts --collapse 0.5
+  --fast --decode-mem-gb 7`, `--micro` 16 (20M) or 8 (50M, 100M). 12 x 2 + 12 x 4 + 11 x 6 = 138 runs. Run names
+  `opd_b3fkl_<teacher>fkl_<cell>_r<rollouts>_to_<student>_mb<mb>` (`..._base_to_...` for a no-RL teacher); W&B project
+  `synth-chess-opd`, ids = run names.
+- **Code:** RL pods `7b7e8dac` (branch `jiahaoz`). Distillation pods `b2897e13` (branch `jiahaoz-opd`; the TIS form of
+  `--teacher`). Code archives `s3://scale-ml/genai/rl-distill/code/rl-distill-code-{7b7e8dac,b2897e13}.tar.gz`.
+- **Scripts:** the runs were launched by scripts outside git (the figs originals). With their trunk versions:
+  - `synth/drivers/pack_ladder.py --fkl` (figs original `figs/fkl_b3/pack_fkl.py`): the 48 RL runs in 10 pods; writes
+    the ledger `runs.json`.
+  - `synth/drivers/split_pods.py` (figs original `figs/fkl_b3/split_rl.py`): queued multi-GPU pods relaunched as
+    one-GPU pods queued twice.
+  - `synth/drivers/racer.py` (figs original `figs/opd_b2/race_pairs.py`): cancels the copy of a pod pair that starts
+    second. Logs: `figs/opd_b2/race_chess-fkl-b3s.log`, `figs/opd_b2/race_chess-opd-b3fklw<w>.log`.
+  - `synth/reports/matched_report.py` (figs original `figs/fkl_b3/build_page.py` + `template.html`): the page.
+  - `synth/drivers/opd_waves.py b3fkl` (figs original `figs/fkl_b3/fkl_wave.py`: teacher picks -> `teachers.json`,
+    wave launch, ledger `launched.json`).
+  - `figs/fkl_b3/autorun.sh` (every 30 minutes: `fkl_wave.py --launch`, then the page build) has no trunk version.
+  - Ledger copies on the trunk: `synth/ledgers/fkl_b3/{runs.json, teachers.json, launched.json}`.
+  - Ledgers and plans (figs originals): `figs/fkl_b3/{runs.json, teachers.json, launched.json}`, `figs/fkl_b3/plans/`
+    (10 `chess-fkl-b3-p*`, 36 `split-p*`, 44 `w<w>-p<k>`); the plans are also at
+    `s3://scale-ml/genai/rl-distill/synth/plans/<TAG>.json`.
+- **Runs:**
+  - RL: 48 runs, `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b3full/rls/{50m,100m,200m}_fkl_B3_b*x4_n16_lr*_lv/`.
+    Launched 2026-12-02 22:33Z as pods `chess-fkl-b3-p0..p9` (nine 4-GPU pods and one 1-GPU pod with the two 50M
+    batch-32 runs). The nine 4-GPU pods stayed queued for about 35 minutes, were cancelled, and their 46 runs were
+    relaunched at 23:09Z to 23:14Z as 36 one-GPU groups, each queued twice: `chess-fkl-b3s-g<k>` (borrowing) and
+    `chess-fkl-b3s-d<k>` (dedicated), k = 0..35; the 36 races were decided by 12-03 01:41Z (36 cancels, all confirmed).
+    All 48 runs ended at their budget (`COMPLETE.json` reason `max_steps`; none stopped by `--collapse`, none
+    restarted); first `COMPLETE.json` 12-03 06:51Z, last 12-04 15:31Z.
+  - Distillation: 138 runs, `.../runs/chess_rlb_b3full/opd/opd_b3fkl_*fkl_*`, in 22 waves `chess-opd-b3fklw0-`
+    (12-02 23:09Z) .. `chess-opd-b3fklw21-` (12-04 15:40Z): 44 one-GPU pods with 2 to 5 runs each (200M-teacher runs at
+    most three per GPU, the others at most five), every pod queued twice (`g<k>` borrowing, `d<k>` dedicated) and
+    raced. All 138 ended at step 500 (`max_steps`); first `COMPLETE.json` 12-03 00:17Z, last 12-04 17:18Z. A 500-step
+    run cost 7,400 to 23,400 TFLOPs (20M student, mb 32), 29,600 to 93,500 (20M, mb 128), 18,500 to 35,300 (50M,
+    mb 32), 73,800 to 141,000 (50M, mb 128), 39,500 to 50,900 (100M, mb 32) and 158,100 to 203,200 (100M, mb 128).
+  - Incidents: wave 6 (3 pods, 10 runs, 12-03 03:20Z): the launch returned no job id, so the race watcher decided
+    nothing (its log has only the start line) and both copies of each pod ran; no run was lost. Four cancels returned
+    False (wave 4 `d0`, `d1`; wave 5 `g0`, `g1`); whether those copies went on running: not verified.
+- **Results:** validation pass@1 % on B3 (300 puzzles x 32 samples), smoothed over a validation and its neighbours.
+  Compute is training TFLOPs as fastrl counts them (sampling, update and, for distillation, the teacher's forward);
+  pretraining, SFT and the forward-KL step are left out. Numbers from the run records on S3 (`best.json`) through the
+  page build of 2026-12-04 22:26Z.
+
+  RL, best pass@1 using at most that many TFLOPs (the frontier over a size's 16 runs):
+
+  | Model | Start | 128k | 256k | 512k | 1.024M | 2.048M | 4.096M |
+  |---|---|---|---|---|---|---|---|
+  | 20M 5B base (existing ladder, ends at 2.61M TFLOPs) | 10.2 (see below) | 15.0 | 16.7 | 18.3 | 20.6 | 23.6 | 24.8 |
+  | 50M start-matched | 9.9 | 16.1 | 18.4 | 21.9 | 27.1 | 31.5 | **34.8** |
+  | 100M start-matched | 10.1 | 15.2 | 18.1 | 19.6 | 23.2 | 27.9 | **32.6** |
+  | 200M start-matched | 10.2 | 14.6 | 15.8 | 18.1 | 20.6 | 25.4 | **28.6** |
+  | 50M original 5B base | | 31.9 | 33.1 | 35.6 | 38.6 | 41.3 | 44.1 |
+  | 100M original 5B base | | 39.3 | 40.6 | 43.2 | 47.1 | 50.1 | 52.7 |
+  | 200M original 5B base | | 43.4 | 44.9 | 46.9 | 49.7 | 53.2 | 55.7 |
+
+  "Start" is the mean first validation of a size's runs before any update (`teachers.json`); for the 20M it is the
+  128-sample evaluation of the forward-KL start-point control entry, and its ladder's first frontier point is 10.3 at
+  990 TFLOPs.
+
+  Best cells: 50M 34.8 at 512 rollouts per update, lr 5.66e-5, 4,194,304 rollouts (3.89M TFLOPs); 100M 32.6 at 512,
+  lr 8e-5, 2,097,152 rollouts (2.94M TFLOPs); 200M 28.6 at 512, lr 5.66e-5, 1,048,576 rollouts (3.18M TFLOPs). At equal
+  compute the start-matched 50M is ahead of the 20M from 128k TFLOPs on, the 100M from 128k on by less, and the 200M
+  is at or below the 20M up to 1.024M TFLOPs.
+
+  RL, every run: pass@1 at the end of the run (in brackets the run's best earlier value and its rollouts, where higher):
+
+  | Rollouts per update | 50M 5.66e-5 | 50M 8e-5 | 100M 5.66e-5 | 100M 8e-5 | 200M 4e-5 | 200M 5.66e-5 |
+  |---|---|---|---|---|---|---|
+  | 32 | 12.7 (15.5 at 262,144) | 7.9 (12.0 at 98,304) | 15.8 (16.3 at 229,376) | 8.2 (12.8 at 49,152) | 15.3 (15.8 at 458,752) | 8.7 (12.5 at 114,688) |
+  | 64 | 20.9 | 15.5 | 22.5 (22.6 at 786,432) | 15.5 (16.6 at 786,432) | 20.6 | 18.0 |
+  | 128 | 28.7 | 26.7 | 30.8 | 26.2 (26.4 at 1,835,008) | 28.3 | 24.0 |
+  | 256 | 31.1 | 32.3 | 31.1 | 30.2 | 28.3 | 28.1 |
+  | 512 | 34.8 | 34.3 | 31.5 | 32.6 | 28.2 | 28.6 |
+  | 1,024 | 33.7 | 33.5 | 27.9 | 29.8 | 24.5 | 27.1 |
+  | 2,048 | 30.4 | 30.9 | 24.4 | 28.6 | 21.9 | 21.4 |
+  | 4,096 | 27.3 | 31.0 | 9.8 (13.3 at 524,288) | 11.9 (13.5 at 458,752) | 12.2 (14.7 at 458,752) | 13.5 (15.1 at 393,216) |
+
+  Distillation, per pair and mb. "Gap" = the student's pass@1 at step 500 minus its own RL frontier (20M: the existing
+  20M ladder; 50M, 100M: the start-matched ladder) at the same compute, counted as teacher RL + distillation TFLOPs
+  ("total") or as the distillation's TFLOPs alone. The first five number columns are for the pair's strongest teacher.
+
+  | Teacher -> student | mb | Runs | Teacher | Student | Own RL, total | Gap, total | Gap, distillation only | Best student of the pair | Median gap, total | At or above own RL: total | distillation only |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | 200M -> 100M | 32 | 11 | 28.6 | 24.0 | 32.6 | -8.6 | +11.0 | 24.0 | -3.2 | 0 / 11 | 6 / 11 |
+  | 200M -> 100M | 128 | 11 | 28.6 | 25.2 | 32.6 | -7.4 | +8.7 | 25.2 | -6.3 | 0 / 11 | 4 / 11 |
+  | 200M -> 50M | 32 | 11 | 28.6 | 23.2 | 34.3 | -11.1 | +10.0 | 23.2 | -3.6 | 0 / 11 | 6 / 11 |
+  | 200M -> 50M | 128 | 11 | 28.6 | 24.0 | 34.3 | -10.3 | +7.9 | 24.2 | -6.1 | 0 / 11 | 4 / 11 |
+  | 200M -> 20M | 32 | 11 | 28.6 | 17.4 | 24.8 | -7.4 | +4.9 | 17.4 | -3.4 | 0 / 11 | 6 / 11 |
+  | 200M -> 20M | 128 | 11 | 28.6 | 18.7 | 24.8 | -6.1 | +4.6 | 18.7 | -4.7 | 0 / 11 | 4 / 11 |
+  | 100M -> 50M | 32 | 12 | 32.6 | 24.8 | 33.8 | -9.0 | +11.7 | 24.8 | -2.6 | 0 / 12 | 7 / 12 |
+  | 100M -> 50M | 128 | 12 | 32.6 | 27.0 | 33.8 | -6.8 | +11.3 | 27.0 | -4.9 | 0 / 12 | 5 / 12 |
+  | 100M -> 20M | 32 | 12 | 32.6 | 17.8 | 24.8 | -7.0 | +5.5 | 18.5 | -3.0 | 0 / 12 | 6 / 12 |
+  | 100M -> 20M | 128 | 12 | 32.6 | 19.2 | 24.8 | -5.6 | +5.7 | 19.6 | -3.5 | 0 / 12 | 5 / 12 |
+  | 50M -> 20M | 32 | 12 | 34.8 | 20.4 | 24.8 | -4.4 | +8.1 | 20.4 | -2.6 | 0 / 12 | 7 / 12 |
+  | 50M -> 20M | 128 | 12 | 34.8 | 21.1 | 24.8 | -3.7 | +7.6 | 21.1 | -2.8 | 0 / 12 | 5 / 12 |
+
+  Over all 138 runs: counting the teacher's RL compute, no distilled student reaches its own RL frontier (0 of 138;
+  gaps -11.1 to -1.2 points, median -3.8). Counting the distillation alone, 65 of 138 are at or above it (gaps -6.9 to
+  +11.9 points, median -0.4); the median student's score costs its own RL 0.7x the distillation's TFLOPs. Every student
+  ends below its teacher (0.1 to 14.8 points below, median 1.6). The 12 runs whose teacher had no RL end at 8.8 to 10.0
+  (no gain). mb 128 ends above mb 32 for 57 of the 69 teacher-student pairs (median +0.3 points). From step 250 to
+  step 500 the median gain is +0.2 points.
+- **Status:** done: RL 2026-12-04 15:31Z, distillation 2026-12-04 17:18Z. Page
+  https://claude.ai/artifact/WK1tNDQr6xQ4vs37RbkMpv; the version published 12-04 16:45Z lacked the last two runs, and
+  whether it was republished afterwards is not verified (the local build of 22:26Z has all runs). The `autorun.sh` loop
+  was still running on 2026-12-04 23:07Z (its log was last written at 22:58Z); all 138 runs are in the ledger, so it
+  only rebuilds the page. The same-size control (2026-12-03) and the under-training ablations (2026-12-04) on these
+  students have their own entries. B1 and B2 start-matched ladders: not run (only if the user asks).
+
+## 2026-12-02 — chess distillation vs RL: on-policy distillation on band B3, 150 runs in 20 waves (done; 150/150, 12 of them on superseded teachers)
+
+- **Goal (user, 2026-12-02):** the same comparison as on B1 and B2 (on-policy distillation into a smaller model
+  against that model's own RL at matched compute) on band B3, with teachers from the B3 RL ladder, launched in waves
+  while the ladder trains.
+- **Config:**
+  - Data `data/chess_rlb_b3full`; students `chess/bases/cot410noinj_<size>_5B@1875` (20M, 50M, 100M). Pairs: 50M ->
+    20M; 100M -> 20M, 50M; 200M -> 20M, 50M, 100M; each teacher at 32 and at 128 prompts per step.
+  - The B2 recipe unchanged: `fastrl.py --teacher DIR` (PG-k1, the TIS form: per-token advantage clip(log pi_teacher
+    - log pi_rollout, -5, 5), the RL PPO-clip x TIS loss, one rollout per prompt, one update per step, teacher
+    forward counted in TFLOPs); 500 steps; lr 1.6e-4 (20M student) or 1.13e-4 (50M, 100M); 10 warmup updates; seed
+    0; micro-batch 16 / 8 / 8; `--fast`; sampler memory 7 GB; validation every 25 steps (300 puzzles x 32 samples)
+    with the weights saved. The uncommitted IcePop form of `--teacher` was not used.
+  - Teacher rule as on B2: the base, the first saved checkpoint (4,096 rollouts) and the best smoothed checkpoint in
+    every 2x bin of RL TFLOPs from 1e4, used once the bin is final. Final table (`teachers.json` of 2026-12-03
+    18:44Z; 12 + 12 + 11 teachers, which is 138 runs), rollouts (smoothed pass@1 %):
+
+    | Teacher | Checkpoints |
+    |---|---|
+    | 50M | base (26.3), 4,096 (26.8), 7,168 (27.4), 20,480 (28.4), 40,960 (29.6), 81,920 (31.4), 196,608 (32.1), 327,680 (33.4), 655,360 (36.5), 1,310,720 (39.1), 3,145,728 (42.8), 4,194,304 (44.1; B 512, lr 5.66e-5; 3.34e6 RL TFLOPs) |
+    | 100M | base (32.7), 4,096 (34.1), 5,120 (34.3), 12,288 (34.6), 24,576 (35.9), 40,960 (38.0), 65,536 (39.3), 163,840 (41.3), 327,680 (43.6), 655,360 (48.3), 1,310,720 (50.9), 2,097,152 (52.7; B 256, lr 5.66e-5; 3.83e6) |
+    | 200M | base (39.0), 4,096 (39.9), 6,144 (40.0), 8,192 (40.4), 16,384 (41.8), 40,960 (44.0), 98,304 (45.4), 196,608 (47.4), 393,216 (51.7), 786,432 (54.9), 1,048,576 (55.7; B 256, lr 4e-5; 3.37e6) |
+
+  - Packing: runs are grouped per GPU as on B2 (3 per GPU with a 200M teacher, 5 otherwise, at most one 100M student
+    per GPU). How the groups became pods changed during the day, see Runs.
+- **Code:** `b2897e13` (branch `jiahaoz-opd`, worktree `rl-distill-opd`; on the trunk): `fastrl.py --teacher` in its
+  TIS form, the same file as in the B1 and B2 runs.
+- **Scripts:** `synth/fastrl.py`; `synth/reports/opd_report.py` (the page; figs original
+  `figs/bands/build_opd_band.py`). The runs were launched by scripts outside git (the figs originals); with their
+  trunk versions: `synth/drivers/split_pods.py` (figs original `figs/bands/split_pods.py`: relaunches queued
+  multi-GPU pods as one-GPU pairs), `synth/drivers/racer.py` (figs original `figs/opd_b2/race_pairs.py`: the
+  watcher), and `synth/drivers/opd_waves.py` with `synth/drivers/pick_teachers.py` (kinds `b3` and `b4`; both files
+  were added to the cleanup worktree on 2026-12-05; figs original `figs/bands/band_wave.py`, the wave driver for B3
+  and B4: mirrors the band's RL `best.json` files, picks teachers, writes plans, launches). Figs originals:
+  `figs/opd_b3/launched.json` (ledger: runs and waves) and `figs/opd_b3/teachers.json` (the picker's last table),
+  both copied to `synth/ledgers/opd_b3/`; `figs/opd_b3/plans/` (the plans as launched),
+  `figs/opd_b2/race_chess-opd-b3*.log` (watcher logs), `figs/bands/autobuild_opd_band.sh` and
+  `autobuild_opd_b3.log` (page rebuild loop).
+- **Runs:** 150 runs in `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b3full/opd/`, named
+  `opd_b3_<teacher>5B_b<prompts>x4_lr<lr>_r<rollouts, 8 digits>_to_<student>5B_mb<32|128>` or
+  `opd_b3_<teacher>5B_base_to_<student>5B_mb<32|128>`; W&B project `synth-chess-opd`. Per pair: 50M -> 20M 28, 100M
+  -> 20M 28, 100M -> 50M 28, 200M -> 20M, 50M and 100M 22 each; 75 at mb 32 and 75 at mb 128. 45 one-GPU groups in
+  20 waves (`chess-opd-b3w<wave>-`):
+
+  | Wave | Time (UTC) | Pods / groups / runs | Wave | Time (UTC) | Pods / groups / runs |
+  |---|---|---|---|---|---|
+  | 0 | 12-02 06:45 | 2 / 5 / 18 | 10 | 12-02 13:46 | 1 / 1 / 2 |
+  | 1 | 12-02 07:44 | 1 / 2 / 6 | 11 | 12-02 14:46 | 2 / 2 / 8 |
+  | 2 | 12-02 08:11 | 3 / 7 / 26 | 12 | 12-02 15:16 | 1 / 1 / 4 |
+  | 3 | 12-02 08:46 | 1 / 4 / 16 | 13 | 12-02 16:16 | 2 / 2 / 6 |
+  | 4 | 12-02 09:16 | 1 / 1 / 2 | 14 | 12-02 23:41 | 1 / 1 / 4 |
+  | 5 | 12-02 09:46 | 1 / 1 / 2 | 15 | 12-03 00:11 | 2 / 2 / 6 |
+  | 6 | 12-02 10:16 | 2 / 3 / 10 | 16 | 12-03 01:12 | 6 / 6 / 20 |
+  | 7 | 12-02 11:16 | 1 / 1 / 2 | 17 | 12-03 02:11 | 1 / 1 / 4 |
+  | 8 | 12-02 12:16 | 2 / 2 / 6 | 18 | 12-03 12:41 | 1 / 1 / 2 |
+  | 9 | 12-02 12:46 | 1 / 1 / 4 | 19 | 12-03 17:11 | 1 / 1 / 2 |
+
+  Pods: `band_wave.py` first packed a wave's groups into pods of up to 4 GPUs, alternately on dedicated and borrowed
+  GPUs, one copy each. Multi-GPU pods waited in the queue (4-GPU pods over an hour, 2-GPU pods 20-55 minutes, while
+  one-GPU pods started at once; comment in `band_wave.py`). At 07:46Z the pods of waves 0 and 1 were queued again as
+  pairs on both pools (`chess-opd-b3w0r-`, `chess-opd-b3w1r-`), and from wave 2 every pod was queued twice
+  (`...-g<k>` borrowed, `...-d<k>` dedicated) with the `race_pairs.py` watcher. At 09:19Z the 4-GPU pairs still
+  queued were cancelled and relaunched as 12 one-GPU pairs (`chess-opd-b3s0-{g,d}0..11`), and at 10:47Z a queued
+  2-GPU pair of wave 6 as 2 one-GPU pairs (`chess-opd-b3s1-`). From wave 7 on, every group is a one-GPU pod queued
+  twice. What became of the first submissions of waves 0 and 1 is not verified.
+- **Incidents:**
+  - Superseded teachers (the teacher-finality bug). Until 2026-12-02 15:19Z `band_wave.py` used `b2_wave.py`'s rule:
+    a bin was final once every RL run that already had files in the S3 mirror had trained past it. A B3 RL run that
+    was still queued did not hold the bin open, started later and beat the bin's teacher. 12 runs of waves 0 and 2
+    are on 4 such checkpoints:
+
+    | Superseded teacher (RL TFLOPs; score) | Runs | The final table's teacher for that bin (RL TFLOPs; score) |
+    |---|---|---|
+    | 50M, B 256, lr 8e-5, 4,096 rollouts (3.66e3; 26.2) | 2 (-> 20M) | 50M, B 32, lr 8e-5, 4,096 (3.66e3; 26.8) |
+    | 50M, B 64, lr 5.66e-5, 10,240 (9.30e3; 27.4) | 2 (-> 20M) | 50M, B 32, lr 8e-5, 7,168 (6.81e3; 27.4) |
+    | 100M, B 64, lr 8e-5, 6,144 (1.03e4; 34.3) | 4 (-> 20M, 50M) | 100M, B 32, lr 5.66e-5, 12,288 (1.90e4; 34.6) |
+    | 100M, B 64, lr 5.66e-5, 20,480 (3.43e4; 35.6) | 4 (-> 20M, 50M) | 100M, B 32, lr 5.66e-5, 24,576 (3.72e4; 35.9) |
+
+    The fix (15:19Z): `picks()` reads the band's planned runs from `figs/bands/runs_<band>.json` and keeps a bin open
+    until every planned run of the size, queued ones included, has trained past it or finished. The runs for the
+    final teachers were then launched, so B3 has 138 runs on final teachers plus these 12. The 12 are valid
+    distillations from real RL checkpoints (their teachers score 0.0-0.6 points below the final ones) and stay on
+    the page and in its counts.
+  - Race cancels: the B3 logs hold 43 cancels (28 for `b3w<wave>`, 1 for `b3w1r`, 14 for `b3s0` / `b3s1`); 42
+    returned True. The one False (2026-12-02 09:48:21Z, `chess-opd-b3w5-g0`) was a second cancel of a job the
+    watcher had already cancelled at 09:48:15Z (True), issued by a second watcher start at 09:48:17Z. No copy kept
+    running because of it.
+  - Doubled compute: in 10 pairs both copies had started when the watcher looked (9 in the wave logs, 1 in `b3s0`);
+    it kept the earlier and cancelled the later within its 30 s poll. The overlap per case was not measured.
+  - 6 borrowed one-GPU jobs of waves 16 and 17 were reclaimed on 2026-12-03 and resumed from their checkpoints
+    (running again by 06:10Z; session transcript). No B3 distillation crash is recorded.
+- **Results** (page data built 2026-12-03 18:43 UTC; all 150 runs at step 500; gap = final smoothed pass@1 minus the
+  student's own B3 RL frontier at teacher RL TFLOPs + distillation TFLOPs):
+  - 44 of 150 runs end at or above the student's own RL at equal total compute. All 44 are 20M students (100M -> 20M
+    17, 50M -> 20M 16, 200M -> 20M 11), 40 of them with teachers of at most 1e5 RL TFLOPs and none with a teacher
+    above 2.9e5; the largest margin is +1.75 points (200M base -> 20M at mb 32: 14.2). No 50M or 100M student reaches
+    its own RL. 114 of 150 are above own RL when only the distillation compute is counted. The median gap is -2.0
+    points.
+  - Per pair, for the strongest teacher (the last checkpoint in the table above): final smoothed pass@1 % of the
+    student, its own RL at equal total compute, and the gap; then the gap's range over all teachers.
+
+    | Pair | Strongest teacher (score) | mb 32: student / own RL / gap | mb 128: student / own RL / gap | Gap over all teachers, mb 32 (min / median / max) | mb 128 |
+    |---|---|---|---|---|---|
+    | 50M -> 20M | 44.1 | 18.6 / 24.8 / -6.2 | 20.8 / 24.8 / -4.0 | -6.2 / +0.3 / +1.3 | -4.3 / +0.1 / +0.9 |
+    | 100M -> 20M | 52.7 | 18.3 / 24.8 / -6.5 | 19.7 / 24.8 / -5.1 | -6.9 / +0.4 / +1.5 | -5.1 / +0.2 / +1.0 |
+    | 100M -> 50M | 52.7 | 36.4 / 44.1 / -7.8 | 39.4 / 44.1 / -4.8 | -7.8 / -2.7 / -1.5 | -6.0 / -2.8 / -0.6 |
+    | 200M -> 20M | 55.7 | 18.1 / 24.8 / -6.7 | 19.9 / 24.8 / -4.9 | -6.7 / +0.1 / +1.8 | -4.9 / -0.1 / +1.0 |
+    | 200M -> 50M | 55.7 | 34.8 / 44.1 / -9.4 | 36.3 / 44.1 / -7.8 | -9.4 / -2.5 / -0.9 | -7.8 / -2.6 / -1.0 |
+    | 200M -> 100M | 55.7 | 44.2 / 52.6 / -8.4 | 46.8 / 52.6 / -5.8 | -8.4 / -3.0 / -1.9 | -5.8 / -2.8 / -1.9 |
+
+  - Against B2, the 20M's deficit to its own RL with the strongest teacher is smaller (-4.0 to -6.7 points; B2 -9.0
+    to -14.6), because the 20M's own RL reaches only 24.8 on B3. The 20M student ends 23.3 to 37.6 points below its
+    strongest teachers (18.1-20.8 against teachers at 44.1-55.7).
+  - The last 50 steps add a median +0.08 (20M students), +0.02 (50M) and +0.19 (100M) points; steps 250 to 500 add
+    +0.7, +0.6 and +1.3.
+- **Status:** done. All 150 runs were complete on the page build of 2026-12-03 18:42 UTC; final build 18:43 UTC
+  (https://claude.ai/artifact/JPYUbp1PqipJ1CdysYAx5Q), rebuild loop stopped at 18:44 UTC. The page's "planned"
+  counter reads 138 (the runs of the final teacher table). Run dirs and their validation checkpoints are on S3.
+
+## 2026-12-02 — chess RL scaling: band B3 RL ladder, 64 runs packed into 11 four-GPU pods (done; 64/64)
+
+- **Goal (user, 2026-12-02):** the B2 ladder again on band B3 (Lichess rating 1600-1999), together with B4, with
+  several runs and GPUs packed into each ScaleTrain job to raise GPU use, on both dedicated and borrowed GPUs. The
+  ladder gives each size's RL frontier on B3 and the teachers for the B3 distillation.
+- **Config:**
+  - The runs are those of the B2 ladder (entry of 2026-12-01) on `data/chess_rlb_b3full` (24,800 train and 300
+    validation puzzles): bases `chess/bases/cot410noinj_<size>_5B@1875`; GRPO with group size 16, 4 updates per step;
+    B = 32, 64, ..., 4,096 rollouts per update; rates 8e-5 and 1.13e-4 (20M), 5.66e-5 and 8e-5 (50M, 100M), 4e-5 and
+    5.66e-5 (200M); budgets 8,388,608 / 4,194,304 / 2,097,152 / 1,048,576 rollouts (20M / 50M / 100M / 200M), with
+    the small batches stopping at 2^18 rollouts per prompt per update; validation on 300 puzzles x 32 samples at 4
+    rollout counts per doubling, weights saved at each; 10 warmup updates; seed 0; `--fast`; `--collapse 0.5`.
+  - Packing (`pack_band.py`), by GPU memory: the 20M two runs per GPU at the standard budget (8 runs; micro-batch 32,
+    sampler memory 24 GB) and three or two per GPU at the small-batch budgets (8 runs; micro-batch 16, 16 GB); the
+    50M two per GPU (16 runs; micro-batch 16, 24 GB); the 100M and 200M one per GPU at the standard budget (12 and
+    14 runs; micro-batch 24 and 16, 60 GB, as on B2) and two per GPU at the small-batch budgets (4 and 2 runs;
+    micro-batch 12 and 8, 24 GB). The micro-batch size does not change the update. GPU groups of similar expected
+    duration share a pod. The startup tests were dropped (the same code had passed them on B2).
+  - Scores and frontier as on B2: validation pass@1 in %, smoothed over 3 validations.
+- **Code:** `7b7e8dac` (local branch `jiahaoz`; on the trunk), the B2 ladder's commit.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`band_plans("b3")`); `synth/launch_synth_st.sh` (`GPUS=4`,
+  `DEADLINE_HOURS=120`); `synth/reports/ladder_report.py` (the page; figs original `figs/bands/build_band.py` +
+  `template_band.html`); `synth/drivers/pack_ladder.py` (figs original `figs/bands/pack_band.py`, the script that
+  launched these pods: packs the runs into pods, writes the plans and the ledger, launches with `--launch`). Figs
+  originals: `figs/bands/plans_b3/chess-b3-p0..10.json` (the plans as launched), `figs/bands/runs_b3.json` (the
+  launch ledger: tag, run, size, B, lr, budget, pool, share of a GPU; copy `synth/ledgers/bands/runs_b3.json`),
+  `figs/bands/autobuild_band.sh` (15-minute page rebuild loop) and `autobuild_b3.log`.
+- **Runs:** 64 runs in 11 four-GPU ScaleTrain pods `chess-b3-p0..10` (44 GPUs), launched 2026-12-02 06:16 UTC with a
+  120 h deadline. The 6 pods with the longest runs are on dedicated GPUs (p0-p5, 40 runs), the other 5 on borrowed
+  GPUs (p6-p10, 24 runs). Runs per pod: p0 8 (20M), p1 8 (50M), p2 8 (4 50M, 3 20M, 1 200M), p3 4 (3 200M, 1 100M),
+  p4 8 (3 100M, 3 20M, 2 200M), p5 4 (200M), p6 4 (200M), p7 5 (2 50M, 2 200M, 1 100M), p8 4 (100M), p9 4 (100M),
+  p10 7 (3 100M, 2 50M, 2 20M). Run dirs:
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b3full/rls/<size>_5B_B3_b<prompts>x4_n16_lr<lr>_lv/`; W&B
+  project `synth-chess-rls`. 63 runs ran to their budget; the 20M at B 32 and lr 1.13e-4 ended on the collapse rule
+  at 327,680 of 524,288 rollouts (`COMPLETE.json`: reason `collapse`, step 2,560). A second `COMPLETE.json` has
+  reason `collapse`: the 200M at B 32 and lr 5.66e-5, at its last step (4,096 = 524,288 rollouts, its budget; last
+  validation 14.8% unsmoothed). 62 of the 64 have reason `max_steps`.
+- **Incidents:** no run crashed (the page lists 1 supervisor attempt and no pod-log problem for all 64 runs). Borrowed
+  pods were reclaimed and resumed from their checkpoints, for example p9 and p10 at 2026-12-02 15:28Z, running
+  again by 16:37Z (session transcript); the number of reclaims per pod is not verified.
+- **Results** (page data built 2026-12-03 18:42 UTC; smoothed validation pass@1 %):
+
+  | Model | Before RL | Best at the standard budget | at B, lr | The other rate's best there | RL TFLOPs of the best run | B2 at the same budget |
+  |---|---|---|---|---|---|---|
+  | 20M | 10.3 | **24.8** at 8,388,608 rollouts | 2,048, 8e-5 | 24.6 (B 2,048, 1.13e-4) | 2.61e6 | 52.0 |
+  | 50M | 26.3 | **44.1** at 4,194,304 | 512, 5.66e-5 | 42.7 (B 1,024, 8e-5) | 3.34e6 | 72.4 |
+  | 100M | 32.7 | **52.7** at 2,097,152 | 256, 5.66e-5 | 52.6 (B 1,024, 8e-5) | 3.83e6 | 75.1 |
+  | 200M | 39.0 | **55.7** at 1,048,576 | 256, 4e-5 | 55.3 (B 256, 5.66e-5) | 3.37e6 | 75.3 |
+
+  Last smoothed score of every run (at its own budget; * = ended on the collapse rule at 327,680 rollouts; # =
+  reached its budget, `COMPLETE.json` reason `collapse` at the last step):
+
+  | B | 20M 8e-5 | 20M 1.13e-4 | 50M 5.66e-5 | 50M 8e-5 | 100M 5.66e-5 | 100M 8e-5 | 200M 4e-5 | 200M 5.66e-5 |
+  |---|---|---|---|---|---|---|---|---|
+  | 32 | 8.3 | 3.3* | 25.8 | 12.6 | 35.7 | 25.7 | 38.2 | 15.5# |
+  | 64 | 10.6 | 7.4 | 31.0 | 21.1 | 43.8 | 30.1 | 45.6 | 38.1 |
+  | 128 | 15.2 | 9.2 | 38.2 | 31.2 | 48.5 | 44.9 | 53.7 | 49.0 |
+  | 256 | 20.8 | 16.8 | 42.4 | 39.4 | 52.7 | 48.6 | 55.7 | 55.3 |
+  | 512 | 21.9 | 20.5 | 44.1 | 39.9 | 51.0 | 51.6 | 55.5 | 53.7 |
+  | 1,024 | 22.7 | 22.4 | 43.0 | 42.7 | 50.7 | 52.6 | 53.6 | 55.1 |
+  | 2,048 | 24.8 | 24.6 | 42.0 | 42.2 | 50.1 | 49.9 | 51.9 | 54.1 |
+  | 4,096 | 21.8 | 22.3 | 40.4 | 40.2 | 47.2 | 49.6 | 49.6 | 51.0 |
+
+  - RL adds 14.5 (20M), 17.8 (50M), 20.0 (100M) and 16.7 (200M) points over the base at the standard budget, and the
+    sizes stay further apart than on B2 (24.8 to 55.7 against 52.0 to 75.3).
+  - The two rates of a size end within 1.4 points of each other (0.2, 1.4, 0.1 and 0.4 points).
+  - Small batches end below the base: at B 32 every run except the 100M's lower-rate run (35.7 against 32.7) ends
+    below the score before RL, and at the higher rate so do the 20M at B 64 and B 128 and the 50M, 100M and 200M at
+    B 64.
+- **Status:** done. All 64 runs were complete on the page build of 2026-12-03 18:22 UTC; final build 18:42 UTC
+  (https://claude.ai/artifact/JqKZM1QpYX7xS1p1LU1d13), rebuild loop stopped at 18:44 UTC. Run dirs with their
+  validation checkpoints are on S3 and served as teachers for the B3 distillation.
+
+## 2026-12-02 — chess forward-KL start-point control: the 20M 5B base distilled into the 50M / 100M / 200M 5B bases, rounds 1 and 2 on devbox GPUs (done)
+
+- **Goal (user):** control the starting performance in the chess RL ladder, as the math 4B' control does: make the 50M,
+  100M and 200M 5B models start RL at the 20M's level by distilling the 20M 5B base into them, off-policy, with the
+  forward KL over the full vocabulary (85 words, no top-k). Round 2 (user): "as close to 0 KL as possible". Run on free
+  devbox GPUs, not on ScaleTrain.
+- **Config:**
+  - Teacher `chess/bases/cot410noinj_20m_5B@1875`; students start from `chess/bases/cot410noinj_{50m,100m,200m}_5B@1875`.
+  - Traces (`fkl_traces.py`): one temperature-1 sample of the 20M per prompt, on the RL train prompts of
+    `chess_rlb_b1full`, `chess_rlb_b2full`, `chess_rlb_b3full` (24,800 each; B4 left out). Round 1: 64,000 traces
+    (21,334 / 21,333 / 21,333 distinct B1 / B2 / B3 prompts, seed 0). Round 2: 320,000 traces (106,667 / 106,667 /
+    106,666 rows: every prompt of a band four times and the rest a fifth time, seed 1). Validation rows in both: the 300
+    RL validation prompts of each band (900 traces). The 20M's mean score on the round-2 train traces: B1 39.6%,
+    B2 20.5%, B3 10.0%.
+  - Trainer (`fkl.py`): loss sum_v p_T(v) (log p_T(v) - log p_S(v)) at the sampled response tokens, the teacher
+    recomputed on every batch (bf16 forwards, fp32 log-softmax). One pass over the traces in a fixed shuffled order,
+    batch 64, AdamW (0.9, 0.95), weight decay 0.01 off the norms, grad-norm clip 1.0, 100 warmup steps, then a cosine.
+    Rows per forward (`--chunk`): 16 (50M), 8 (100M, 200M).
+  - Round 1: 1,000 steps, cosine to 10% of the peak lr, peak lr = each student's SFT peak lr (50M 4e-3, 100M 4e-3,
+    200M 2e-3), validation every 25 steps, a checkpoint every 50.
+  - Round 2 (the lr sweep): 5,000 steps, `--min-lr-frac 0.01`, validation at steps 25 and 50 and every 100, a checkpoint
+    every 500. Peak lr 5e-4, 1e-3, 2e-3 (50M, 100M) and 2.5e-4, 5e-4, 1e-3 (200M); one step higher was added when the
+    highest rate won for every size (50M and 100M 4e-3, 200M 2e-3).
+  - Evaluation (`fkl_eval.py`): per band, n samples of each of the 300 RL validation puzzles; pass@k for k = 1..n, the
+    mean entropy and NLL of the model's own sampled tokens. n = 128 for the four bases, each round-1 final, the three
+    exported students and the 50M 4e-3 run; n = 32 for intermediate checkpoints.
+  - Picks (user: keep the best of the original three rates): **50M lr 2e-3, 100M lr 2e-3, 200M lr 1e-3**, each at step
+    5,000. The higher rates (50M and 100M 4e-3, 200M 2e-3) ended 0.0005, 0.0006 and 0.0010 nats lower and were not used.
+- **Code:** branch `jiahaoz-fkl` (from `jiahaoz` at `1e591147`; never pushed; merged into the trunk), tip `877556be`.
+  Round 1 ran the files as first committed (`4c00ed7b`, 12-02 17:00Z). Round 2 was launched at 18:44Z, after `eb54c18a`
+  (18:12Z: traces past a split's size, `fkl.py --val-at`) and `c3ec685d` (18:34Z: `fkl_traces.py --gpus`); `fkl.py`,
+  `fkl_traces.py`, `fkl_eval.py` and `tests/test_fkl.py` do not change between `c3ec685d` and `877556be` (the last three
+  commits change `reports/fkl_report.*` only).
+- **Scripts:** `synth/fkl_traces.py`, `synth/fkl.py`, `synth/fkl_eval.py`, `synth/tests/test_fkl.py` (3 tests; skipped
+  unless `FKL_BASES` and `FKL_TRACES` point at the devbox bases and a small trace set), `synth/reports/fkl_report.py` +
+  `fkl_report.html`. The launch commands were shell scripts outside git: `/tmp/jw_fkl/{launch.sh, launch_sweep.sh,
+  launch_sweep_hi.sh, start_evals.sh, eval_current_best.sh, eval_jobs.py, queue.sh}` (copies in the 2026-12-04 cleanup
+  backup, `volatile/jw_fkl-scripts-and-evals.tar.gz`); `synth/drivers/fkl_local.py` on the trunk prints the same commands.
+- **Runs:** 15 local runs, W&B project `synth-chess-fkl` (ids = run names), run dirs on the devbox's local disk
+  (`/tmp/jw_fkl/runs`, `/tmp/jw_fkl/runs2`: `val.jsonl`, checkpoints; not on EFS or S3).
+  - Round 1 (3 runs, GPUs 1, 3, 4; base evaluations on GPUs 5, 6; launched 12-02 about 17:00Z, last validation
+    17:23Z): `fkl_20m_to_50m_b64_s1000_lr4e-3`, `fkl_20m_to_100m_b64_s1000_lr4e-3`, `fkl_20m_to_200m_b64_s1000_lr2e-3`.
+  - Round 2 (12 runs, GPUs 1, 3, 4, 6; launched 18:44Z, the higher rates from 20:33Z, last validation 22:36Z):
+    `fkl2_20m_to_<size>_b64_s5000_lr<lr>`; 11 reached step 5,000, `fkl2_20m_to_200m_b64_s5000_lr5e-4` was stopped by
+    hand at step 2,500.
+  - Evaluations: 34 JSON files in `/tmp/jw_fkl/evals` (round 1 and the bases), 29 in `/tmp/jw_fkl/evals2` (round 2);
+    copies in the backup archive above.
+  - Kept on S3: the traces `s3://scale-ml/genai/rl-distill/synth/fkl/traces_20m_b1b2b3_{64k,320k}/` and the three
+    exported students `s3://scale-ml/genai/rl-distill/synth/chess/bases/fkl20m_{50m,100m,200m}_5B/` (written 12-02
+    22:32Z; each holds `fkl.json` with the source base, the run, step 5000 and the traces).
+- **Results:**
+
+  Validation forward KL to the 20M (nats per token, 900 validation traces). Round 1, step 0 -> step 1,000:
+
+  | Student (peak lr) | KL | Top-token agreement |
+  |---|---|---|
+  | 50M (4e-3) | 0.1594 -> 0.0299 | 86.2% -> 93.3% |
+  | 100M (4e-3) | 0.1987 -> 0.0294 | 84.8% -> 93.4% |
+  | 200M (2e-3) | 0.2895 -> 0.0288 | 82.2% -> 93.5% |
+
+  In round 1 the KL rose again after the warmup (50M 0.0556 at step 50 to 0.0644 at step 125; 100M 0.0573 at step 50 to
+  0.0649 at step 150; 200M 0.0577 at step 75 to 0.0610 at step 100): read as the peak rate being too high.
+
+  Round 2, KL at step 5,000 (bold: exported):
+
+  | Student | 2.5e-4 | 5e-4 | 1e-3 | 2e-3 | 4e-3 |
+  |---|---|---|---|---|---|
+  | 50M | | 0.0247 | 0.0219 | **0.0200** | 0.0195 |
+  | 100M | | 0.0241 | 0.0210 | **0.0190** | 0.0184 |
+  | 200M | 0.0246 | 0.0250 at step 2,500 (stopped) | **0.0187** | 0.0177 | |
+
+  Top-token agreement of the exported students: 94.6% (50M), 94.8% (100M), 94.8% (200M).
+
+  pass@1 and pass@64 (%), 128 samples x 300 validation puzzles per band, and the own-sample entropy (nats per token):
+
+  | Model | pass@1 B1 / B2 / B3 | pass@64 B1 / B2 / B3 | Entropy B1 / B2 / B3 |
+  |---|---|---|---|
+  | 20M 5B base (the teacher) | 39.3 / 19.6 / 10.2 | 99.4 / 91.3 / 77.8 | 0.535 / 0.533 / 0.539 |
+  | 50M 5B base | 67.7 / 45.9 / 25.4 | 99.1 / 97.6 / 90.6 | 0.469 / 0.463 / 0.472 |
+  | 100M 5B base | 73.3 / 51.9 / 32.5 | 99.8 / 97.4 / 90.5 | 0.451 / 0.444 / 0.453 |
+  | 200M 5B base | 80.3 / 60.3 / 38.5 | 99.7 / 97.3 / 93.5 | 0.409 / 0.402 / 0.409 |
+  | Round 1 50M (4e-3, step 1,000) | 35.7 / 17.4 / 9.0 | 98.9 / 90.4 / 77.8 | 0.565 / 0.564 / 0.571 |
+  | Round 1 100M (4e-3, step 1,000) | 36.0 / 17.2 / 9.4 | 99.0 / 91.5 / 79.6 | 0.564 / 0.563 / 0.569 |
+  | Round 1 200M (2e-3, step 1,000) | 37.4 / 18.0 / 9.4 | 99.3 / 92.2 / 79.4 | 0.563 / 0.562 / 0.567 |
+  | **Exported 50M** (`fkl20m_50m_5B`: 2e-3, step 5,000) | 38.1 / 18.7 / 9.8 | 98.9 / 92.4 / 80.0 | 0.556 / 0.555 / 0.561 |
+  | **Exported 100M** (`fkl20m_100m_5B`: 2e-3, step 5,000) | 38.3 / 19.1 / 9.7 | 99.7 / 92.9 / 80.8 | 0.555 / 0.553 / 0.560 |
+  | **Exported 200M** (`fkl20m_200m_5B`: 1e-3, step 5,000) | 39.1 / 19.2 / 10.4 | 99.2 / 93.7 / 80.2 | 0.555 / 0.553 / 0.559 |
+  | 50M 4e-3, step 5,000 (not used) | 38.1 / 18.7 / 9.6 | 98.9 / 92.4 / 79.8 | 0.555 / 0.554 / 0.560 |
+
+  The exported students are within 1.2 points of the 20M's pass@1 on every band (largest difference: 50M on B1, 38.1
+  against 39.3), 1.1 to 3.0 points above its pass@64 on B2 and B3, and their entropy is about 0.02 higher.
+- **Status:** done 2026-12-02 (last training validation 22:36Z, last evaluation file 23:09Z). The three exported
+  students are the starting models of the B3 start-matched ladder (its own entry, 2026-12-02). Page
+  https://claude.ai/artifact/DSx21J6rrwM9WrbRAiBMJg (`reports/fkl_report.py`) was last published before the final
+  evaluations and shows the 50M 4e-3 run, not the exported 2e-3 run. The validation curves (`val.jsonl`) exist only in
+  `/tmp/jw_fkl/runs*` and W&B. Not done: a temperature calibration of the students (offered, not requested).
+
+## 2026-12-02 — chess distillation vs RL: on-policy distillation on band B2, 138 runs in 13 waves (done; 138/138)
+
+- **Goal (user, 2026-12-02):** the B1 comparison of on-policy distillation against the student's own RL at matched
+  compute (entry of 2026-11-30), on band B2, with teachers from the B2 RL ladder (entry of 2026-12-01). Runs are
+  launched in waves while the ladder is still training, as soon as a teacher checkpoint can no longer change.
+- **Config:**
+  - Data `data/chess_rlb_b2full`; students `chess/bases/cot410noinj_<size>_5B@1875` (20M, 50M, 100M). Pairs: 50M ->
+    20M; 100M -> 20M, 50M; 200M -> 20M, 50M, 100M.
+  - The B1 recipe at 500 steps: `fastrl.py --teacher DIR` (PG-k1, the TIS form: per-token advantage clip(log
+    pi_teacher - log pi_rollout, -5, 5), the RL PPO-clip x TIS loss, one rollout per prompt, one update per step,
+    teacher forward counted in TFLOPs); 32 or 128 prompts per step; lr 1.6e-4 (20M student) or 1.13e-4 (50M, 100M);
+    10 warmup updates; seed 0; micro-batch 16 / 8 / 8; `--fast`; sampler memory 7 GB; validation every 25 steps (300
+    puzzles x 32 samples) with the weights saved. The uncommitted IcePop form of `--teacher` was not used.
+  - Teacher rule (as on B1): per teacher size the 5B base, the first saved checkpoint (4,096 rollouts, best raw
+    validation) and the best smoothed checkpoint in every 2x bin of RL TFLOPs from 1e4. A bin is used only once it
+    is final, meaning every run of that size has trained past it or finished. Final table (`teachers.json`, 12 + 12
+    + 11 teachers), rollouts (smoothed pass@1 %):
+
+    | Teacher | Checkpoints |
+    |---|---|
+    | 50M | base (46.0), 4,096 (49.7), 10,240 (51.4), 14,336 (51.9), 40,960 (54.8), 81,920 (57.4), 163,840 (61.3), 327,680 (63.7), 786,432 (67.9), 1,572,864 (69.3), 3,670,016 (71.7), 4,194,304 (72.4; B 1,024, lr 8e-5; 2.57e6 RL TFLOPs) |
+    | 100M | base (51.8), 4,096 (54.6), 5,120 (55.0), 10,240 (57.7), 20,480 (60.6), 40,960 (63.1), 81,920 (64.9), 163,840 (67.1), 393,216 (70.1), 786,432 (73.2), 1,572,864 (75.1; B 512, lr 5.66e-5; 2.18e6), 2,097,152 (75.1; B 512, lr 8e-5; 2.65e6) |
+    | 200M | base (60.2), 4,096 (62.2), 6,144 (62.3), 12,288 (63.6), 20,480 (65.5), 49,152 (68.6), 57,344 (68.9), 229,376 (70.5), 393,216 (73.6), 1,048,576 (75.3; B 256, lr 4e-5; 2.51e6), 1,048,576 (75.2; B 2,048, lr 5.66e-5; 2.89e6) |
+
+  - Runs: every teacher x every smaller student x 2 batch sizes = 24 (50M -> 20M) + 24 + 24 (100M -> 20M, 50M) + 22
+    + 22 + 22 (200M -> 20M, 50M, 100M) = 138; 69 at mb 32 and 69 at mb 128.
+  - Packing: a wave's new runs are grouped per GPU, 3 runs per GPU when the teacher is a 200M and 5 otherwise, at
+    most one 100M student per GPU. Each group is a one-GPU pod queued twice, on borrowed GPUs
+    (`chess-opd-b2w<wave>-g<k>`) and on dedicated GPUs (`-d<k>`); a watcher polls every 30 s and cancels the copy
+    that starts second.
+  - Gap, reference and smoothing as on B1: final smoothed pass@1 minus the student's own B2 RL frontier at (teacher's
+    RL TFLOPs + distillation TFLOPs).
+- **Code:** `b2897e13` (branch `jiahaoz-opd`, worktree `rl-distill-opd`; on the trunk): `fastrl.py --teacher` in its
+  TIS form, the same file as in the B1 runs.
+- **Scripts:** `synth/fastrl.py`; `synth/reports/opd_report.py` (the page; figs original
+  `figs/opd_b2/build_opd_b2.py` + `opd_template_b2.html`). The runs were launched by scripts outside git (the figs
+  originals); with their trunk versions: `synth/drivers/racer.py` (figs original `figs/opd_b2/race_pairs.py`: the
+  watcher), and `synth/drivers/opd_waves.py` with `synth/drivers/pick_teachers.py` (kind `b2`; both files were added
+  to the cleanup worktree on 2026-12-05; figs original `figs/opd_b2/b2_wave.py`, the wave driver: mirrors the B2 RL
+  runs' `best.json` from S3, picks teachers, writes the plans and launches the new groups). Figs originals:
+  `figs/opd_b2/launched.json` (ledger: run list and the waves with time, groups, runs) and
+  `figs/opd_b2/teachers.json` (the picker's last table), both copied to `synth/ledgers/opd_b2/`;
+  `figs/opd_b2/race_chess-opd-b2w<wave>.log` (13 watcher logs).
+- **Runs:** 138 runs in `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b2full/opd/`, named
+  `opd_b2_<teacher>5B_b<prompts>x4_lr<lr>_r<rollouts, 8 digits>_to_<student>5B_mb<32|128>` or
+  `opd_b2_<teacher>5B_base_to_<student>5B_mb<32|128>`; W&B project `synth-chess-opd`. 41 one-GPU groups in 13
+  waves, all on 2026-12-02 (UTC):
+
+  | Wave | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | Time | 04:02 | 04:11 | 05:12 | 06:44 | 07:44 | 08:10 | 08:46 | 09:16 | 09:46 | 10:16 | 11:16 | 11:46 | 13:46 |
+  | Groups | 22 | 1 | 2 | 2 | 1 | 1 | 1 | 1 | 2 | 1 | 1 | 2 | 4 |
+  | Runs | 78 | 4 | 6 | 6 | 2 | 2 | 4 | 4 | 8 | 2 | 4 | 6 | 12 |
+
+- **Incidents:**
+  - Teacher finality: `b2_wave.py` calls a bin final once every run that already has files in the S3 mirror has
+    trained past it; a run that is still queued does not hold the bin open. On B2 this caused no error: all 138
+    launched runs use a teacher of the final table (`launched.json` against `teachers.json` of 2026-12-02 18:37Z: 0
+    superseded). The same rule did launch runs on superseded teachers on B3 (12) and B4, and was fixed in
+    `band_wave.py` at 15:19Z (B3 entry); `b2_wave.py` itself was not changed.
+  - Race cancels: the 13 logs hold 42 cancels, 41 of which returned True. The one False (09:48:21Z,
+    `chess-opd-b2w8-d0`) was a second cancel of a job the watcher had already cancelled at 09:46:46Z (True); the
+    watcher for that wave was started a second time at 09:48:17Z (`race_pairs.py` was edited at 09:48Z, see the B4
+    entry). No copy kept running because of it.
+  - Doubled compute: in 16 of the 41 groups both copies had started by the time the watcher looked; it kept the
+    earlier one and cancelled the later within its 30 s poll. The overlap per case was not measured. No other
+    duplicate was found. No distillation run crashed (session's audit of 2026-12-02 16:13Z).
+- **Results** (page data built 2026-12-02 17:38 UTC; all 138 runs at step 500):
+  - 5 of 138 runs end at or above the student's own RL at equal total compute: all are 20M students (50M -> 20M 3,
+    100M -> 20M 2) with teachers of at most 6.9e4 RL TFLOPs; the best is +1.60 points. 94 of 138 are above own RL
+    when only the distillation compute is counted. The median gap is -4.6 points (page headline, the upper of the
+    two middle runs: -4.5).
+  - Per pair, for the strongest teacher (highest score; its RL TFLOPs are in the table above): final smoothed pass@1
+    % of the student, its own RL at equal total compute, and the gap; then the gap's range over all teachers.
+
+    | Pair | Strongest teacher (score) | mb 32: student / own RL / gap | mb 128: student / own RL / gap | Gap over all teachers, mb 32 (min / median / max) | mb 128 |
+    |---|---|---|---|---|---|
+    | 50M -> 20M | 72.4 | 38.4 / 51.1 / -12.7 | 42.6 / 51.6 / -9.0 | -12.7 / -2.0 / +1.6 | -9.0 / -2.4 / -0.1 |
+    | 100M -> 20M | 75.1 (lr 8e-5) | 38.4 / 51.6 / -13.2 | 41.5 / 51.6 / -10.1 | -13.2 / -2.4 / +1.3 | -10.1 / -3.3 / +0.2 |
+    | 100M -> 50M | 75.1 (lr 8e-5) | 64.1 / 72.4 / -8.3 | 66.6 / 72.4 / -5.8 | -8.3 / -4.9 / -1.0 | -9.4 / -5.0 / -2.9 |
+    | 200M -> 20M | 75.3 | 36.5 / 51.1 / -14.6 | 39.7 / 51.1 / -11.4 | -17.7 / -4.1 / -0.5 | -13.3 / -3.6 / -3.1 |
+    | 200M -> 50M | 75.3 | 63.0 / 71.7 / -8.7 | 64.8 / 72.4 / -7.6 | -10.3 / -3.9 / -3.2 | -8.4 / -6.7 / -2.7 |
+    | 200M -> 100M | 75.3 | 70.3 / 75.1 / -4.8 | 71.5 / 75.1 / -3.6 | -5.9 / -5.0 / -1.5 | -8.9 / -4.2 / -2.0 |
+
+    The second 200M teacher at 1,048,576 rollouts (75.2, with 2.89e6 RL TFLOPs the most expensive) gives -17.7 /
+    -13.3 (20M), -10.3 / -8.4 (50M) and -5.9 / -4.2 (100M) at mb 32 / mb 128. The second 100M teacher at 75.1
+    (1,572,864 rollouts) gives -13.1 / -9.1 (20M) and -7.4 / -5.2 (50M).
+  - The students have nearly stopped improving by step 500: the last 50 steps add a median +0.24 (20M students),
+    +0.12 (50M) and +0.05 (100M) points; steps 250 to 500 add +1.7, +0.9 and +0.8.
+  - The 20M student ends 29.8 to 38.8 points below its strongest teachers (36.5-42.6 against teachers at 72.4-75.3);
+    on B1 that distance was 19.7 to 27.7 points.
+- **Status:** done. All 138 runs were complete on the page build of 2026-12-02 17:28 UTC; the rebuild loop was
+  stopped at 17:38 UTC (final page https://claude.ai/artifact/X6tYaDDGixoRnLjULy2b14). Run dirs and their validation
+  checkpoints are on S3.
+
+## 2026-12-02 — chess RL scaling and distillation vs RL: band B4 RL ladder and on-policy distillation (stopped by the user after 10 hours; partial data only)
+
+- **Goal (user, 2026-12-02):** the B2 ladder and the distillation comparison on band B4 (Lichess rating 2000-2399),
+  launched together with B3. The user stopped B4 at 2026-12-02 16:30 UTC: "let's just stop the B4 completely. I think
+  it is just too hard."
+- **Config:**
+  - RL ladder: as B3 (entry of 2026-12-02) on `data/chess_rlb_b4full` (24,800 train and 300 validation puzzles): 4
+    sizes (20M, 50M, 100M, 200M; bases `chess/bases/cot410noinj_<size>_5B@1875`) x 2 rates x 8 batch sizes (B 32 to
+    4,096 rollouts per update), group size 16, 4 updates per step, the standard budgets (8,388,608 / 4,194,304 /
+    2,097,152 / 1,048,576 rollouts) with small batches stopping at 2^18 rollouts per prompt per update, validation
+    on 300 puzzles x 32 samples, `--collapse 0.5`. Same packing as B3: 64 runs in 11 four-GPU pods.
+  - Distillation: the B2 / B3 recipe unchanged: `fastrl.py --teacher DIR` (PG-k1, the TIS form), 500 steps, 32 or
+    128 prompts per step, lr 1.6e-4 (20M student) or 1.13e-4 (50M, 100M), validation every 25 steps; teachers per 2x
+    bin of RL TFLOPs, launched in waves by `band_wave.py`; 3 runs per GPU with a 200M teacher, 5 otherwise. The
+    uncommitted IcePop form of `--teacher` was not used.
+  - How hard the band is for the bases (session transcript at launch; not rechecked): they solve a B4 puzzle at
+    least once in 16 samples for 26% (20M), 38% (50M), 49% (100M) and 50% (200M) of the puzzles.
+- **Code:** RL `7b7e8dac` (local branch `jiahaoz`); distillation `b2897e13` (branch `jiahaoz-opd`). Both are on the
+  trunk.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`band_plans("b4")`); `synth/fastrl.py`;
+  `synth/reports/ladder_report.py` and `synth/reports/opd_report.py` (the pages; figs originals
+  `figs/bands/build_band.py`, `figs/bands/build_opd_band.py`). The runs were launched by scripts outside git (the
+  figs originals); with their trunk versions: `synth/drivers/pack_ladder.py` (figs original
+  `figs/bands/pack_band.py`), `synth/drivers/split_pods.py` (figs original `figs/bands/split_pods.py`),
+  `synth/drivers/racer.py` (figs original `figs/opd_b2/race_pairs.py`), and `synth/drivers/opd_waves.py` with
+  `synth/drivers/pick_teachers.py` (kind `b4`; both files were added to the cleanup worktree on 2026-12-05; figs
+  original `figs/bands/band_wave.py`). Figs originals: `figs/bands/plans_b4/chess-b4-p0..10.json`,
+  `figs/bands/runs_b4.json` (RL ledger; copy `synth/ledgers/bands/runs_b4.json`), `figs/opd_b4/launched.json`
+  (distillation ledger; copy `synth/ledgers/opd_b4/launched.json`), `figs/opd_b4/teachers.json` (the picker's last
+  table, 16:17Z), `figs/opd_b4/plans/`, `figs/opd_b2/race_chess-opd-b4*.log`, `figs/bands/autobuild_b4.log`,
+  `figs/bands/autobuild_opd_b4.log`.
+- **Runs:**
+  - RL: 64 runs in 11 four-GPU pods `chess-b4-p0..10`, launched 2026-12-02 06:16 UTC (p0-p5 dedicated, 40 runs;
+    p6-p10 borrowed, 24 runs; 120 h deadline), the same assignment of runs to pods as B3. Run dirs:
+    `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b4full/rls/<size>_5B_B4_b<prompts>x4_n16_lr<lr>_lv/`. At
+    the stop 7 runs had ended and 57 were cancelled mid-run. Of the 7, only one ran to its budget (20M, B 64, lr 8e-5:
+    1,048,576 rollouts, final 1.6 against 2.9 before RL). The other 6 ended on the collapse rule (`COMPLETE.json`
+    reason `collapse`): 20M B 32 at lr 8e-5 (114,688 rollouts) and 1.13e-4 (65,536), 20M B 64 lr 1.13e-4 (393,216),
+    20M B 128 lr 1.13e-4 (1,048,576), 100M B 64 lr 8e-5 (655,360), 200M B 64 lr 5.66e-5 (524,288).
+  - Distillation: 102 runs launched in 14 waves (`chess-opd-b4w<wave>-`, 31 one-GPU groups), in
+    `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b4full/opd/opd_b4_<teacher>5B_..._to_<student>5B_mb<32|128>/`.
+    Per pair: 50M -> 20M 16, 100M -> 20M 22, 100M -> 50M 22, 200M -> 20M, 50M and 100M 14 each. At the stop 81 runs
+    had reached step 500 and 21 were cancelled between steps 50 and 450.
+
+    | Wave | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | Time (UTC, 12-02) | 07:14 | 07:44 | 08:11 | 08:46 | 09:16 | 09:46 | 10:16 | 10:46 | 11:16 | 11:46 | 13:16 | 13:47 | 15:16 | 15:46 |
+    | Pods / groups | 1 / 3 | 1 / 2 | 1 / 1 | 2 / 3 | 2 / 3 | 2 / 4 | 1 / 2 | 1 / 1 | 1 / 1 | 2 / 2 | 3 / 3 | 1 / 1 | 2 / 2 | 3 / 3 |
+    | Runs | 8 | 6 | 4 | 14 | 10 | 12 | 6 | 2 | 4 | 6 | 10 | 2 | 6 | 12 |
+
+    The pods changed as on B3: multi-GPU pods at first, re-queued as raced pairs at 07:46Z (`chess-opd-b4w0r-`,
+    `chess-opd-b4w1r-`), a queued 2-GPU pair of wave 6 split into one-GPU pairs at 10:47Z (`chess-opd-b4s0-`), and
+    one-GPU pods queued twice from wave 7 on.
+  - Stop: all 11 RL pods and the 7 distillation pods still running were cancelled at 16:30 UTC (memory note of the
+    session). The partial run dirs stay on S3. Do not relaunch B4, run `band_wave.py b4` or publish B4 pages.
+- **Incidents:**
+  - Superseded teachers (the teacher-finality bug, fixed in `band_wave.py` at 15:19Z; see the B3 distillation entry).
+    The session counted 26 B4 runs on superseded teachers at the time of the fix (38 with B3's 12). Against the last
+    teacher table (16:17Z), 34 of the 102 launched runs use 8 checkpoints the table no longer lists: seven 100M
+    checkpoints with 4 runs each (B 64 lr 5.66e-5 at 14,336, 20,480 and 57,344 rollouts; B 128 lr 5.66e-5 at 5,120,
+    114,688 and 163,840; B 128 lr 8e-5 at 4,096) and one 200M checkpoint with 6 runs (B 512 lr 5.66e-5 at 4,096). For
+    18 of the 34 the table's replacement was final, for 16 it was not yet. The two counts (26 and 34) are not
+    reconciled; because the ladder was stopped, B4 never had a final teacher table (3 of 9, 4 of 11 and 6 of 10
+    picks were final for the 50M, 100M and 200M). Wave 13 (12 runs from three 100M teachers) is the only wave picked
+    by the fixed rule.
+  - Duplicate run (doubled compute): at 09:16:49Z the watcher decided wave 4's pair 0 for the borrowed copy and tried
+    to cancel `chess-opd-b4w4-d0`, which was still being submitted and had no job id (`-> no job id` in the log). The
+    dedicated copy was then submitted and ran next to the borrowed one. It was found at 09:47Z after both copies of
+    its 6 runs had run for 30 minutes, and cancelled by hand. `race_pairs.py` was changed at 09:48Z: `settle()` now
+    waits for the losing copy's job id before it decides a pair. The pod was a 2-GPU pod (plan
+    `figs/opd_b4/plans/w4-p0.json`: 6 runs at a third of a GPU each; the ledger lists wave 4 as 2 pods, 3 groups).
+  - Race cancels otherwise: 25 cancels in the B4 logs, 24 True and the one above; in 7 pairs both copies had started
+    and the later was cancelled within the 30 s poll (overlap not measured).
+  - No B4 run crashed up to the session's audit at 16:13Z.
+- **Results** (partial; pages built 2026-12-02 16:29 and 16:30 UTC; smoothed validation pass@1 %):
+
+  | Model | Before RL | Best smoothed score reached | at rollouts (B, lr) | Rollouts reached by the standard-budget runs at the stop |
+  |---|---|---|---|---|
+  | 20M | 2.9 | 4.2 | 3,145,728 (B 512, 8e-5) | 2,621,440-3,670,016 of 8,388,608 |
+  | 50M | 8.6 | 10.4 | 1,048,576 (B 2,048, 8e-5) | 1,048,576-1,310,720 of 4,194,304 |
+  | 100M | 10.9 | 12.1 | 327,680 (B 1,024, 5.66e-5) | 196,608-327,680 of 2,097,152 (borrowed pods); 1,572,864 for the two B 128 runs |
+  | 200M | 12.6 | 15.9 | 786,432 (B 512, 4e-5) | 655,360-786,432 (B 128-512, dedicated); 98,304-163,840 (B 1,024-4,096, borrowed) of 1,048,576 |
+
+  - After about 10 hours RL had added 1.3 (20M), 1.8 (50M), 1.1 (100M) and 3.3 (200M) points. Six small-batch runs
+    had collapsed to less than half their starting score.
+  - Distillation: the 102 runs' gaps to the student's own (partial) RL frontier lie between -1.6 and +0.6 points,
+    median -0.05. With a base as teacher, 500 steps moved the 20M from 2.99-3.22 to 3.25-3.52, the 50M from 8.46-8.84
+    to 8.23-9.41 and the 100M from 10.74-10.82 to 11.67-11.75. The picked teachers themselves were at most 3.0
+    points above their base (50M 8.6 to 10.4, 100M 10.9 to 11.7, 200M 12.6 to 15.6). These numbers support no
+    conclusion about distillation against RL on B4.
+- **Status:** stopped at the user's request on 2026-12-02 16:30 UTC; not to be relaunched. RL: 7 of 64 runs ended (1
+  at its budget, 6 collapsed), 57 cancelled. Distillation: 102 runs launched, 81 at step 500, 21 partial; the 54
+  runs of the last teacher table that were not launched (122 planned) never ran. Last pages:
+  https://claude.ai/artifact/NH3Agtm8qGXwaSxsnSYTwM (RL) and https://claude.ai/artifact/AJMDvDFo6yrh6H92JiEi1i
+  (distillation). Partial run dirs are on S3 under `runs/chess_rlb_b4full/{rls,opd}/`.
+
+## 2026-12-01 — chess RL scaling: band B2 RL ladder, 4 sizes x 2 rates x 8 batch sizes at the standard budgets (done; 64/64)
+
+- **Goal (user):** repeat the B1 5B ladder on a harder puzzle band, B2 (Lichess rating 1200-1599), at the standard
+  budgets, to get each size's RL frontier (score against training compute) on B2 and the teacher checkpoints for the
+  B2 distillation (entry of 2026-12-02).
+- **Config:**
+  - Data: `data/chess_rlb_b2full` (24,800 train and 300 validation puzzles). Bases:
+    `chess/bases/cot410noinj_<size>_5B@1875` for the 20M, 50M, 100M and 200M (pretrained on 5B tokens).
+  - RL: `fastrl.py`, GRPO with group size 16 (`--n 16`), 4 updates per step (`--minibatches 4`), PPO clip x TIS
+    (cap 2), 10 warmup updates, seed 0, `--fast`. B = rollouts per update = prompts x 16, for prompts 2, 4, ..., 256
+    (B 32, 64, ..., 4,096; `--batch 4 x prompts`).
+  - Rates (`BAND_LRS`): 20M 8e-5 and 1.13e-4; 50M and 100M 5.66e-5 and 8e-5; 200M 4e-5 and 5.66e-5.
+  - Budgets in rollouts (`BAND_BUDGET`): 20M 8,388,608; 50M 4,194,304; 100M 2,097,152; 200M 1,048,576. A run stops
+    earlier, at 2^18 rollouts per prompt per update, when that is less: B 32 at 524,288, B 64 at 1,048,576, B 128 at
+    2,097,152, B 256 at 4,194,304 (`band_budget`). At the full budget: 8 runs of the 20M, 10 of the 50M, 12 of the
+    100M, 14 of the 200M.
+  - Validation: 300 puzzles x 32 samples at 4 rollout counts per doubling from 4,096 rollouts (`F_AT`, where they
+    fall on a step boundary) and at the end; weights saved at every validation (`--save-val-ckpts`). No patience
+    stop; `--collapse 0.5` ends a run after 3 validations in a row below half its first validation's score.
+  - One run per GPU: micro-batch 64 / 32 / 24 / 16 samples (20M / 50M / 100M / 200M), sampler memory 60 GB. Each pod
+    first ran the `fastrl` startup tests (`GATE_WU`).
+  - Scores: validation pass@1 in %, smoothed over 3 validations. Frontier at a budget: the best smoothed score among
+    the runs with a validation within a quarter-doubling below it.
+- **Code:** `7b7e8dac` (2026-12-01 08:21Z, local branch `jiahaoz`; on the trunk). It added `band_plans`, `band_job`
+  and `band_budget` to `plans/rl_scale_plan.py`.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`band_plans("b2")`: one plan per run); `synth/launch_synth_st.sh`
+  (one call per plan, `GPUS=1`); `synth/reports/ladder_report.py` (the page; figs original
+  `figs/bands/build_band.py` + `template_band.html`); the launch ledger `synth/ledgers/bands/runs_b2.json` (figs original
+  `figs/bands/runs_b2.json`: tag, run, size, B, lr, budget, steps, estimated hours, pool, deadline). Figs originals
+  with no trunk version: `figs/bands/plans/chess-b2-*.json` (the 64 plans as launched; `band_plans("b2")` builds
+  them), `figs/bands/autobuild_b2.sh` (15-minute page rebuild loop) and `autobuild_b2.log`.
+- **Runs:** 64 one-GPU ScaleTrain pods `chess-b2-<size>-b<prompts>-<lo|hi>` (lo / hi = the size's lower / higher
+  rate), launched 2026-12-01 08:25 UTC. 32 on dedicated GPUs (20M 12, 50M 10, 100M 10) and 32 on borrowed GPUs (20M
+  4, 50M 6, 100M 6, 200M 16); deadline 96 h (20M, 50M) and 48 h (100M, 200M). Run dirs:
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b2full/rls/<size>_5B_B2_b<prompts>x4_n16_lr<lr>_lv/`; W&B
+  project `synth-chess-rls`. All 64 ran to their budget.
+- **Incidents:**
+  - 24 of the 32 borrowed runs were preempted at about 2026-12-01 18:15Z and resumed from their last validation
+    checkpoint when capacity returned (session transcript).
+  - 2 runs crashed, both 200M at B 1,024, with a CUDA "illegal instruction" error while sampling (the fast sampler's
+    CUDA-graph replay, `model._replay`): the lr 5.66e-5 run three times (2026-12-01 20:18Z, 20:48Z and 22:38Z in the
+    pod log) and the lr 4e-5 run once. All 4 crashes were on one node. The lr 5.66e-5 run was relaunched by its
+    supervisor and resumed from step 128; the lr 4e-5 run was cancelled and resubmitted so that it landed on another
+    node (2026-12-02, about 03:10Z per the session transcript). Both resumed from their last checkpoint and finished.
+    Two other 200M runs finished on that node without errors.
+  - `chess-b2-200m-b4-lo` shows 2 supervisor attempts with no error in its pod log; the cause is not verified.
+- **Results** (page data built 2026-12-02 13:43 UTC; smoothed validation pass@1 %):
+
+  | Model | Before RL | Best at the standard budget | at B, lr | The other rate's best there | RL TFLOPs of the best run | B1 at the same budget |
+  |---|---|---|---|---|---|---|
+  | 20M | 20.9 | **52.0** at 8,388,608 rollouts | 2,048, 1.13e-4 | 51.9 (B 512, 8e-5) | 2.91e6 | 80 |
+  | 50M | 46.0 | **72.4** at 4,194,304 | 1,024, 8e-5 | 70.9 (B 1,024, 5.66e-5) | 2.57e6 | 91.3 |
+  | 100M | 51.8 | **75.1** at 2,097,152 | 512, 8e-5 | 74.8 (B 512, 5.66e-5) | 2.65e6 | 91.8 |
+  | 200M | 60.2 | **75.3** at 1,048,576 | 256, 4e-5 | 75.2 (B 2,048, 5.66e-5) | 2.51e6 | 92.7 |
+
+  The B1 column is from the session's completion summary (2026-12-02 13:48Z). Last smoothed score of every run (at
+  its own budget, see Config):
+
+  | B | 20M 8e-5 | 20M 1.13e-4 | 50M 5.66e-5 | 50M 8e-5 | 100M 5.66e-5 | 100M 8e-5 | 200M 4e-5 | 200M 5.66e-5 |
+  |---|---|---|---|---|---|---|---|---|
+  | 32 | 25.8 | 12.4 | 55.3 | 43.9 | 62.3 | 50.5 | 65.2 | 50.0 |
+  | 64 | 32.3 | 22.9 | 60.1 | 54.1 | 67.9 | 58.4 | 69.9 | 62.5 |
+  | 128 | 40.7 | 36.7 | 67.3 | 63.4 | 71.7 | 69.8 | 73.8 | 70.5 |
+  | 256 | 46.4 | 45.5 | 68.5 | 68.5 | 74.3 | 70.8 | 75.3 | 73.2 |
+  | 512 | 51.9 | 46.7 | 69.1 | 67.5 | 74.8 | 75.1 | 75.0 | 74.2 |
+  | 1,024 | 50.3 | 51.3 | 70.9 | 72.4 | 74.7 | 74.7 | 73.7 | 74.5 |
+  | 2,048 | 51.2 | 52.0 | 70.9 | 70.6 | 73.0 | 75.0 | 72.8 | 75.2 |
+  | 4,096 | 48.6 | 50.3 | 70.6 | 69.4 | 68.3 | 49.5 | 72.2 | 72.8 |
+
+  - The two rates of a size end within 1.5 points of each other at the standard budget (0.02, 1.5, 0.3 and 0.1
+    points for the 20M, 50M, 100M and 200M).
+  - At B 32 the higher rate ends below the score before RL for every size (12.4, 43.9, 50.5 and 50.0 against 20.9,
+    46.0, 51.8 and 60.2), after peaking early (20M 23.4 at 32,768 rollouts; 200M 64.6 at 57,344).
+  - The 100M at B 4,096 and lr 8e-5 fell from 68.8 (917,504 rollouts) to 49.5 at its budget. No run hit the collapse
+    stop.
+- **Status:** done. The page built 2026-12-02 13:43 UTC shows 64 of 64 runs complete
+  (https://claude.ai/artifact/AKyS5bwfrgtinBoCiZtcaM); the rebuild loop was stopped at 13:48 UTC. Run dirs with
+  their validation checkpoints are on S3 and served as teachers for the B2 distillation.
+
+## 2026-12-01 — chess data: equal-size decontaminated band RL sets B1-B4, 24,800 train + 300 validation puzzles each (done)
+
+- **Goal (user, 2026-12-01):** RL data for the harder rating bands at B1's size, so that the band ladders (the model
+  sizes on B2, B3 and B4) train on as many puzzles as the B1 runs did. The released RL pool holds fewer puzzles in the
+  harder bands (19,045 / 10,450 / 6,007 in B2 / B3 / B4 against B1's 25,100, validation puzzles included; 2026-11-22
+  entry), so B2 to B4 are topped up from the public Lichess puzzle database, with no overlap with the SFT data, the
+  benchmark or the validation sets and no puzzle that could come from the pretraining games. For the ladders these
+  sets take the place of the 3,000-puzzle band sets of the 2026-11-22 entry.
+- **Config:**
+  - Bands by Lichess puzzle rating: B1 800-1199, B2 1200-1599, B3 1600-1999, B4 2000-2399.
+  - B1 is unchanged: `chess_rlb_b1full`, built 2026-11-23 from `rl_bands.py --n-train 0` (the released RL pool after
+    its decontamination, all 24,800 B1 train puzzles).
+  - Inputs: the released Hugging Face datasets of the pre2post-chess paper (arXiv 2607.16097):
+    `chess_puzzle_training_datasets` (`rl/rl_dataset.csv`, `rl/rl_dataset_easy_skewed.csv`, `sft/sft_dataset.csv`) and
+    `chess_puzzle_benchmark` (`think/test_B1..B5.parquet`); the public Lichess puzzle database
+    `database.lichess.org/lichess_db_puzzle.csv.zst` (CC0, downloaded 2026-12-01 07:49Z); the Lichess game export API
+    `https://lichess.org/api/games/export/_ids` for the source game of each top-up puzzle (at most 300 ids per request,
+    one request at a time, cached by game id).
+  - Candidates (`rl_bands_eq_cands.py`): database puzzles that share no PuzzleId, no position (piece placement and side
+    to move, the first two FEN fields) and no source game with the released RL pool, the released SFT pool (all 91,619
+    puzzles; the bases were trained on 40,937 of them) or the benchmark B1 to B5, with NbPlays >= 50, Popularity >= 50,
+    RatingDeviation <= 100, a solution of at most 12 moves and the puzzle at ply 20 or later.
+  - Top-ups (`rl_bands_eq.py`, seed 0): for B2, B3 and B4, keep the band's released train puzzles, drop those whose
+    position is in the SFT pool or the benchmark, then sample candidates to the band's released distribution over
+    (rating in 50-point bins) x (solution length), 1.6 candidates per puzzle needed. Each candidate's game is fetched
+    and the candidate is kept only if the game was not played in 2022, its moves reach the puzzle position (the context
+    is the first ply - 1 moves, as in the released data) and the prompt fits the context limit. Then exactly the needed
+    number per stratum is drawn, to 24,800 train puzzles per band. The validation sets are the released ones, 300
+    puzzles per band, unchanged.
+  - Why no 2022 games and no early positions: the paper's appendix gives the pretraining corpus as Lichess 2022 Blitz
+    and Rapid games, decontaminated by position only against the paper's own released puzzles. A puzzle from any other
+    2022 game could therefore be in the pretraining data, and an opening position could occur in those games.
+  - Tokenised sets: `python datagen/rl_band_data.py --base-data /tmp/synth/data/chess_cot410_noinj --bands <band CSV
+    dir> --band B<k> --out /tmp/synth/data/chess_rlb_b<k>full`, then uploaded.
+- **Code:** branch `jiahaoz`, both commits ancestors of the trunk, not on the remote as of 2026-12-04 (local
+  remote-tracking refs). `7b7e8dac` (2026-12-01 08:21Z) adds `datagen/rl_bands_eq.py` (133 lines) and
+  `datagen/rl_bands_eq_cands.py` (22 lines) together with `band_plans`; `1e591147` (09:25Z) caches the exported games
+  by game id (the earlier per-batch cache key changed with every process, so a rerun fetched everything again). The
+  builds themselves ran from the scaling session's scratchpad copies `lichess_cands.py` and `build_eq_bands.py`
+  (B2 first, alone, from `build_eq_b2.py`); the session states that the committed builder is the same code.
+- **Scripts:** `synth/datagen/rl_bands_eq_cands.py --hf <released files> --db <lichess_db_puzzle.csv> --out
+  <cands.parquet>`; `synth/datagen/rl_bands_eq.py [--hf --bands --cands --cache --out]` (writes `train.csv`, `val.csv`,
+  `stats.json`); `synth/datagen/rl_band_data.py`; `synth/datagen/rl_bands.py` (the released-pool split it starts
+  from). At `1e591147` the two new scripts had their paths as constants (`/tmp/jw_chess/...`); the trunk
+  `rl_bands_eq.py` takes them as arguments with the same defaults, and the trunk `rl_bands_eq_cands.py` requires
+  `--hf`, `--db` and `--out`. One-off audit, outside git: `audit_band.py` in the scaling session's
+  scratchpad (copy in the 2026-12-04 cleanup backup, `volatile/scratchpad-05a40725-80d1-4256-88d2-18c773cc73cb.tar.gz`).
+- **Runs:** none (CPU data builds on the devbox, 2026-12-01 from about 07:49Z to 09:36Z). Outputs:
+  - Band CSVs: `s3://scale-ml/genai/rl-distill/synth/chess/rl_bands_eq/{train.csv (132,402,816 bytes), val.csv
+    (1,879,691 bytes), stats.json}`, uploaded 09:34Z. Local `/tmp/jw_chess/rl_bands_eq` and the game cache
+    `/tmp/jw_chess/lichess/games` are volatile.
+  - Tokenised sets: `s3://scale-ml/genai/rl-distill/synth/data/chess_rlb_{b1,b2,b3,b4}full/{meta.json, rl.npy,
+    rlval.npy, test.npy}`: b1 uploaded 2026-11-23 06:10Z, b2 2026-12-01 08:25Z, b3 and b4 09:34Z. The b2 set was built
+    from the B2-only first build (`rl_bands_eq_b2`), the b3 and b4 sets from the final build (`rl_bands_eq`).
+  - A public copy of these band sets (for example on the Hugging Face Hub) is not recorded in the ledgers, the memory
+    notes or the session transcript: not verified that one exists.
+- **Results:** Counts from `stats.json` and the four `meta.json` files on S3 (read 2026-12-04).
+
+  | | B1 | B2 | B3 | B4 |
+  |---|---|---|---|---|
+  | Rating band | 800-1199 | 1200-1599 | 1600-1999 | 2000-2399 |
+  | Released train puzzles kept | 24,800 (whole set) | 18,736 | 10,139 | 5,706 |
+  | Released puzzles dropped (position in the SFT pool or the benchmark) | 0 (see below) | 9 | 11 | 1 |
+  | Added from the Lichess database | 0 | 6,064 | 14,661 | 19,094 |
+  | Candidates whose game was fetched | none | 9,692 | 23,441 | 30,538 |
+  | of these dropped: game played in 2022 | none | 1,523 | 4,191 | 6,087 |
+  | of these dropped: moves do not reach the position, or prompt too long | none | 11 | 24 | 43 |
+  | of these dropped: game not available | none | 0 | 0 | 0 |
+  | Added puzzles drawn outside their stratum | none | 0 | 0 | 2 |
+  | Rating median, added / released | not applicable | 1396 / 1396 | 1780 / 1778 | 2271 / 2270 |
+  | Solution moves median, added / released | not applicable | 4.0 / 4.0 | 4.0 / 4.0 | 6.0 / 6.0 |
+  | Train puzzles | 24,800 | 24,800 | 24,800 | 24,800 |
+  | Validation puzzles | 300 | 300 | 300 | 300 |
+  | `meta.json` rl split: mean `turns` | 1.86 | 2.32 | 2.51 | 3.25 |
+  | `meta.json` rl split: mean `response_len` | 13.56 | 17.44 | 18.79 | 24.43 |
+  | `meta.json` rl split: mean `prompt` | 193.1 | 190.5 | 190.5 | 206.1 |
+
+  - Kept + dropped + the 300 validation puzzles equals the band's released count in the 2026-11-22 entry (B2 19,045,
+    B3 10,450, B4 6,007), and B1's 25,100 there is 24,800 + 300.
+  - The `test` split is the same in all four sets: 1,480 benchmark puzzles (B1 to B5), with identical statistics in
+    the four `meta.json` files.
+  - Decontamination audit by the session (`audit_band.py`; reported in the memory note `chess-rl-band-datasets` and the
+    transcript, not rerun for this entry): no shared PuzzleId, position or source game between the B2 to B4 train sets
+    and the SFT pool, the benchmark B1 to B5 or any validation set; rating quartiles of the added and the released
+    puzzles within about 2 points. B1 keeps 6 puzzles whose position also occurs in the SFT pool (`rl_bands.py`
+    compared whole FEN strings); they were left in because the B1 runs were already done.
+  - Also from the transcript only (09:36Z), not verified here: the B2 train set used for the tokenised b2 set is
+    identical to B2 in the final build, and B1 rebuilds byte-identically.
+- **Status:** done. The sets are the RL data of the band ladders B2 (launched 2026-12-01 08:25Z), B3 and B4 and of
+  their distillation runs; `chess_rlb_b1full` is the data of the 5B ladder and the even-validation sweep (separate
+  entries). B4 was stopped on 2026-12-02 as too hard; its set stays on S3.
+
+## 2026-11-30 — chess distillation vs RL: on-policy distillation into smaller models on band B1, 130 runs (done)
+
+- **Goal (user, 2026-11-30 19:13Z):** at matched training compute, is a small model better off distilling on-policy
+  from a larger RL-trained model or doing its own RL? Pairs: 100M -> 20M and 50M, 50M -> 20M; from 2026-12-01 also
+  200M -> 20M, 50M and 100M. The comparison charges the distilled student the teacher's RL compute plus the
+  distillation compute, so teachers are taken all along the teacher's RL compute axis.
+- **Config:**
+  - Data: `data/chess_rlb_b1full` (band B1, Lichess puzzle rating 800-1199; 24,800 train and 300 validation puzzles).
+    Students: the 5B-token bases `chess/bases/cot410noinj_<size>_5B@1875` (20M, 50M, 100M), no RL.
+  - Loss: `fastrl.py --teacher DIR` (PG-k1, the TIS form). The student samples one rollout per prompt (`--n 1`), the
+    teacher scores the sampled tokens, and each token's advantage is clip(log pi_teacher - log pi_rollout, -5, 5). No
+    reward, no group normalisation, every row is trained. The loss is the RL one (PPO clip x TIS weight
+    min(pi_old / pi_rollout, 2)); with one update per step (`--minibatches 1`) the PPO ratio is 1. The teacher's
+    forward is counted in the training TFLOPs. The uncommitted IcePop form of `--teacher` was not used for any run.
+  - Per step 32 or 128 prompts (`--batch 32|128`, "mb 32" / "mb 128"); lr 1.6e-4 (20M student) and 1.13e-4 (50M and
+    100M students), which is twice the student's lower RL ladder rate, the same at both batch sizes; 10 warmup
+    updates; seed 0; micro-batch 16 (20M) or 8 (50M, 100M); `--fast`; sampler memory 7-10 GB per run so that several
+    runs share a GPU.
+  - Length: 250 steps at first, validation every 25 steps (300 puzzles x 32 samples; weights saved at every
+    validation), then every run continued to 500 steps. Four runs went from 250 to 2,000 steps instead (validation
+    every 125 steps).
+  - Teachers: the size's 5B base (no RL), the first saved RL checkpoint (4,096 rollouts; the run with the best raw
+    validation there), and the best smoothed checkpoint in every 2x bin of RL training TFLOPs from 1e4 upward, over
+    all runs of that size's B1 5B ladder. Scores are validation pass@1 in %, smoothed over 3 validations.
+
+    | Teacher | Checkpoints: B (rollouts per update), lr, rollouts (RL TFLOPs; smoothed pass@1) |
+    |---|---|
+    | 50M (10) | base (0; 67.7); B 64 lr 8e-5: 4,096 (3.56e3; 73.3), 12,288 (9.75e3; 78.7), 24,576 (1.79e4; 80.0); B 128 lr 8e-5: 57,344 (3.91e4; 82.5); B 128 lr 5.66e-5: 98,304 (7.12e4; 84.0), 229,376 (1.45e5; 85.3); B 512 lr 5.66e-5: 524,288 (3.04e5; 87.7); B 2,048 lr 8e-5: 1,048,576 (5.62e5; 89.2); B 512 lr 5.66e-5: 2,097,152 (9.41e5; 90.8) |
+    | 100M (11) | base (0; 73.1); B 32 lr 8e-5: 4,096 (5.92e3; 79.8), 6,144 (8.78e3; 80.8), 14,336 (1.87e4; 82.2); B 64 lr 8e-5: 28,672 (4.0e4; 84.4); B 128 lr 5.66e-5: 57,344 (7.26e4; 86.3); B 256 lr 8e-5: 131,072 (1.5e5; 88.8), 229,376 (2.35e5; 89.1), 458,752 (4.35e5; 90.4); B 1,024 lr 8e-5: 1,572,864 (1.23e6; 91.4); B 2,048 lr 5.66e-5: 2,097,152 (1.8e6; 91.8) |
+    | 200M (11) | base (0; 80.3); B 64 lr 5.66e-5: 4,096 (1.12e4; 84.4), 7,168 (1.81e4; 85.8), 10,240 (2.54e4; 86.5); B 128 lr 5.66e-5: 32,768 (7.50e4; 87.9), 65,536 (1.38e5; 88.9); B 256 lr 5.66e-5: 131,072 (2.65e5; 90.2); B 128 lr 4e-5: 327,680 (6.11e5; 91.5); B 512 lr 5.66e-5: 524,288 (9.05e5; 92.3); B 512 lr 4e-5: 1,572,864 (2.39e6; 93.3), 2,097,152 (3.01e6; 93.5) |
+
+    The 50M and 100M lists are constants of `plans/opd_plan.py` (`TEACHERS`, `EARLY_TEACHERS`). The 200M list was
+    picked by `pick_teachers.py` from the finished 200M ladder on 2026-12-01 03:00Z and stored in
+    `teachers_200m.json`. The picker has no finality check: it was run only after every 200M RL run had finished.
+  - Reference: a student's own RL frontier on B1 (the best smoothed pass@1 reached at or below a given training
+    TFLOPs, over the runs of its 5B ladder; for the 20M the two ladder rates 8e-5 and 1.13e-4 of the 20M-5B grid).
+    The frontiers end at 80.0 (20M, 1.85e6 TFLOPs), 91.3 (50M, 1.61e6), 91.8 (100M, 1.80e6) and 93.5 (200M, 3.01e6).
+    Gap = the distilled student's last smoothed score - its own RL frontier at (teacher's RL TFLOPs + distillation
+    TFLOPs). Where that total is beyond the end of the student's frontier, the frontier's last value is used.
+- **Code:** branch `jiahaoz-opd` (worktree `rl-distill-opd`). `2297c88e` (2026-11-30 20:28Z) added `fastrl.py
+  --teacher`, its tests and `plans/opd_plan.py`. The pods ran `33d025d9` (node 0 and its fix), `04dff113` (node 1)
+  and `b2897e13` (node 2, node 2b and the continuation to 500 steps). `fastrl.py` is identical in all of these
+  commits; only `plans/opd_plan.py` changed after `2297c88e`. `b2897e13` is on the trunk (`cleanup/jiahaoz`).
+- **Scripts:** `synth/fastrl.py` (`--teacher`); `synth/plans/opd_plan.py` (`node_plan`, `node1_plan`, `node2_plan`:
+  the pod plans; teacher lists; run names); `synth/reports/opd_report.py` (the page; figs original
+  `figs/opd/build_opd.py` + `opd_template.html`); `synth/drivers/pick_teachers.py` (the 200M teacher picker; figs
+  original `figs/opd/pick_teachers.py`); `synth/ledgers/opd/teachers_200m.json` (its output; figs original
+  `figs/opd/teachers_200m.json`); `synth/ledgers/opd/node/c500/runs.json` (the continuation's ledger: 104 run names
+  under `continue`, 22 under `fresh`; figs original `figs/opd/node/c500/runs.json`). Figs originals with no trunk
+  version: `figs/opd/launch_after_200m.sh` + `launch_200m.log` (waits for the 200M ladder, picks, launches node 2),
+  `figs/opd/node/opd-node.json`, `opd-node1.json`, `opd-fix.json`, `opd-node2.json`, `opd-node2b.json`,
+  `opd-n2b-p0..3.json` (the pod plans as launched), `figs/opd/node/c500/opd-c500-p0..16.json` and
+  `c500/g1/opd-c500-g0..33.json` (the continuation's plans), `figs/opd/node/c500/race.py` + `race.log` (its race
+  watcher; the trunk's race watcher `synth/drivers/racer.py` comes from other originals).
+- **Runs:** 130 runs, all on ScaleTrain, in `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/opd/`, named
+  `opd_<teacher>5B_b<prompts>x4_lr<lr>_r<rollouts, 8 digits>_to_<student>5B_mb<32|128>` or
+  `opd_<teacher>5B_base_to_<student>5B_mb<32|128>`; W&B project `synth-chess-opd`. Per pair (teachers x 2 batch
+  sizes): 50M -> 20M 20, 100M -> 20M 22, 100M -> 50M 22, 200M -> 20M 22, 200M -> 50M 22, 200M -> 100M 22.
+
+  | Stage | Pods (tag) | Launched (UTC) | Code | Runs | Outcome |
+  |---|---|---|---|---|---|
+  | Node 0 | `chess-opd-node0` (borrowed GPUs, cancelled before it started), then `chess-opd-node0d`: one dedicated 8-GPU pod, 6 runs per GPU | 2026-11-30 20:34; pod up 20:44 | `33d025d9` | 52 runs to 250 steps: 100M -> 20M 18, 100M -> 50M 18, 50M -> 20M 16 | 47 finished; 5 blocked (see incidents); pod stopped 2026-12-01 about 00:14 |
+  | Fix | `chess-opd-fix0`: 1 dedicated GPU, 5 runs | 2026-12-01 about 00:14 | `33d025d9` | the 5 blocked runs, without the startup tests | finished 01:41 (pod completion receipt) |
+  | Node 1 | `chess-opd-node1`: 4 dedicated GPUs, 4 runs per GPU | 2026-11-30 about 23:20 | `04dff113` | 12 runs to 250 steps from the base and 4,096-rollout teachers (4 per pair), and 4 continuations from 250 to 2,000 steps (20M student, mb 128; teachers 100M at 6,144 and 14,336 rollouts, 50M at 12,288 and 24,576) | finished 2026-12-01 01:26 (pod completion receipt) |
+  | Node 2 | `chess-opd-node2`: one dedicated 8-GPU pod, 6 runs per GPU, no startup tests | 2026-12-01 03:01 | `b2897e13` | 66 runs to 250 steps: 200M -> 20M, 50M, 100M, 11 teachers x 2 batch sizes each | 44 finished; pod cancelled about 06:09 (see incidents) |
+  | Node 2b | `chess-opd-node2b` (one dedicated 8-GPU pod), then `chess-opd-n2b-p0..3` (four 2-GPU pods on borrowed GPUs) | 2026-12-01 18:01 and 18:06 | `b2897e13` | the 22 unfinished node 2 runs (11 into the 20M, 7 into the 50M, 4 into the 100M) | neither started; cancelled 18:04 and 18:41; the 22 runs moved into the continuation |
+  | Continuation to 500 steps | `chess-opd-c500-p0..16` (17 two-GPU pods on borrowed GPUs, submitted 18:44-18:45, queued 1.5 h, cancelled 20:14-20:15 before any started), then 34 one-GPU pods, each queued twice: `chess-opd-c500-g0..33` (borrowed, submitted 20:16-20:18) and `-d0..33` (dedicated, submitted 20:22-20:28); the race watcher ran from 20:27:55 | 2026-12-01 18:44, 20:16, 20:22 | `b2897e13` | 126 runs: 104 resumed from their step-250 checkpoint and the 22 never-run ones from step 0 ("fresh"); 3 runs per GPU with a 200M teacher, 5 otherwise, at most one 100M student per GPU | all 34 groups ran on their dedicated copy; 130 of 130 runs complete on the page built 2026-12-02 03:20 |
+
+  Before a finished run was continued, its `COMPLETE.json` was moved to `COMPLETE_250.json` in the same S3 run dir
+  (the 4 runs to 2,000 steps at 2026-11-30 23:20Z, the 104 runs to 500 steps at about 2026-12-01 18:43Z; the S3
+  timestamps were checked on one run dir of each kind). So `COMPLETE_250.json` holds the 250-step record of 108 runs,
+  and `COMPLETE.json` the final one (step 500 or 2,000). The four 2,000-step runs were not part of the continuation.
+- **Incidents:**
+  - Node 0: the startup-test job at the head of the plan hung. It blocked the run waiting on its GPU slot and the 4
+    runs that later started on that GPU (started 21:36-21:41Z, never wrote a line). The pod was stopped once its
+    other 47 runs had finished, and the 5 runs were rerun on `chess-opd-fix0` without the tests.
+  - Node 2: with 6 runs per GPU, 4 runs with 100M students ran out of GPU memory (one at 03:07Z, three at about
+    03:33Z). Every process started on the pod after 03:07Z hung before W&B setup (21 of 21: the 4 retries and 17
+    queued runs). The session's guess, not confirmed, is that the pod's GPU-sharing service broke at the first
+    out-of-memory error. The pod was cancelled with 44 of 66 runs done. Three of the 4 crashed runs later resumed from
+    their step-25 or step-50 checkpoint and the fourth started over. These 4 are the only crashed B1 distillation
+    runs (session's audit of 2026-12-02 16:13Z); all 4 reached step 500.
+  - Continuation race: `race.log` has 34 cancels of the borrowed copies between 2026-12-01 20:28Z and 2026-12-02
+    00:48Z. 22 returned True. 12 returned False (groups 3-9 and 29-33): for these the watcher had read a job id cut
+    to 10 characters after `job_`. The watcher still wrote each copy's STOP file and killed its supervisor. Whether
+    ScaleTrain removed those 12 queued jobs is not verified; the session's checks reported no group running twice at
+    every half-hourly status, and at 2026-12-02 01:09Z that all 34 borrowed copies were cancelled.
+  - Doubled compute: none confirmed. Work that was redone: the 4 crashed node 2 runs (from step 25 or 50, one from
+    step 0); the 5 blocked node 0 runs and the 17 hung node 2 runs never trained before their rerun. The 12
+    unverified cancels above are the only open case. GPU-hours were not totalled.
+- **Results** (page data built 2026-12-03 20:20 UTC; 126 runs at step 500, 4 at step 2,000):
+  - 6 of 130 runs end at or above the student's own RL at equal total compute: all are 20M students with teachers of
+    at most 3.9e4 RL TFLOPs (gaps +1.95, +1.60, +1.17, +1.09, +0.70, +0.36 points; 5 at mb 32, 1 at mb 128). 86 of
+    130 are above own RL when only the distillation compute is counted. The median gap over the 130 runs is -3.9
+    points (the page headline takes the upper of the two middle runs: -3.8).
+  - Per pair, final smoothed pass@1 % of the student, its own RL at equal total compute, and the gap, for the
+    strongest teacher (the last checkpoint in the table above), and the range of the gap over all teachers:
+
+    | Pair | Strongest teacher (score) | mb 32: student / own RL / gap | mb 128: student / own RL / gap | Gap over all teachers, mb 32 (min / median / max) | mb 128 |
+    |---|---|---|---|---|---|
+    | 50M -> 20M | 90.8 | 67.0 / 77.8 / -10.7 | 71.1 / 77.8 / -6.7 | -10.7 / -2.3 / +1.6 | -6.9 / -4.0 / +0.7 |
+    | 100M -> 20M | 91.8 | 67.5 / 79.4 / -11.9 | 70.7 / 80.0 / -9.3 | -12.9 / -4.5 / +2.0 | -9.7 / -5.6 / -2.6 |
+    | 100M -> 50M | 91.8 | 86.4 / 91.3 / -4.9 | 87.1 / 91.3 / -4.2 | -8.9 / -3.6 / -1.3 | -12.0 / -3.9 / -1.4 |
+    | 200M -> 20M | 93.5 | 65.8 / 80.0 / -14.2 | 68.3 / 80.0 / -11.7 | -16.3 / -7.6 / -1.4 | -12.4 / -6.3 / -4.1 |
+    | 200M -> 50M | 93.5 | 87.2 / 91.3 / -4.1 | 89.0 / 91.3 / -2.3 | -6.5 / -4.2 / -1.9 | -7.6 / -3.4 / -2.3 |
+    | 200M -> 100M | 93.5 | 89.4 / 91.8 / -2.3 | 90.5 / 91.8 / -1.3 | -5.9 / -2.4 / -1.3 | -8.6 / -2.2 / -1.3 |
+
+  - The 20M student stays 19.7 to 27.7 points below its strongest teachers after 500 steps (65.8-71.1 against
+    teachers at 90.8-93.5); the 50M and 100M students end 3.0-6.3 points below the 200M teacher at 93.5.
+  - Steps 250 to 500 added a median +2.5 points for 20M students (60 runs), +1.0 for 50M students (44 runs) and +0.8
+    for 100M students (22 runs); the last 50 steps added +0.36, +0.08 and +0.02.
+  - The four runs to 2,000 steps (20M student, mb 128) end at 62.7, 64.8, 63.3 and 66.2 (58.9, 59.6, 59.1 and 61.0 at
+    step 500), which is 7.5, 5.1, 4.0 and 1.2 points below the 20M's own RL at equal total compute; at step 500 the
+    same runs were 2.4, 2.2, 0.2 and 0.3 points below. The gap to RL widens with longer distillation from an early
+    teacher.
+  - With a base as teacher (no RL anywhere; 12 runs), 500 steps move the 20M from 40.5-42.0 to 49.4-55.9, the 50M
+    from 68.5-70.1 to 71.2-76.8 and the 100M from 73.7-74.2 to 78.4-80.1, all below own RL at equal compute (gaps
+    -2.3 to -12.0).
+- **Status:** done. All 130 runs are complete (first shown complete on the page build of 2026-12-02 03:20 UTC; final
+  build 2026-12-03 20:20 UTC, page https://claude.ai/artifact/4Aex4jz83KimWiRaGzTysw). Run dirs, saved validation
+  checkpoints and `COMPLETE_250.json` records are on S3. The same comparison on the harder bands is in the B2, B3 and
+  B4 entries of 2026-12-02.
+
+## 2026-11-30 — chess RL: the 5B ladder on B1 (50M, 100M and 200M pretrained on 5B tokens, 2 rates x 8 batch sizes, 48 runs) and the 50M continuation to 4M rollouts (done 2026-12-01 12:10Z)
+
+- **Goal:** the model-size ladder on the stronger bases. For the 50M, 100M and 200M pretrained on 5B tokens: the best
+  validation pass@1 at every rollout budget (the frontier), over eight batch sizes at two learning rates per size, with
+  validations dense enough (four per doubling of rollouts) to read the best batch size at every budget. The 20M 5B
+  runs of the earlier batch size x learning rate grid serve as the fourth size. On 2026-12-01 the user set standard
+  budgets per size (20M 8M, 50M 4M, 100M 2M, 200M 1M rollouts, roughly matched in training compute); the 50M was then
+  continued from 2M to 4M.
+- **Config:**
+  - Bases: `chess/bases/cot410noinj_{50m,100m,200m}_5B@1875` (pretrained on 5B tokens, SFT on the cot410 noinj traces,
+    exported at SFT step 1875 with `export.py` on 2026-11-30). Data: `chess_rlb_b1full` (B1, 24,800 train and 300
+    validation puzzles).
+  - Grid: 3 sizes x 2 rates x 8 batch sizes = 48 runs, seed 0. Batch = rollouts per update = prompts per update x 16:
+    32, 64, 128, 256, 512, 1,024, 2,048, 4,096 (2 to 256 prompts). Rates: 50M and 100M 5.66e-5 and 8e-5; 200M 4e-5 and
+    5.66e-5. Budgets (`G_BUDGET`): 524,288 rollouts at batch 32, 1,048,576 at batch 64, 2,097,152 from batch 128.
+  - How the rates were chosen (session transcript, 2026-11-30 05:50Z): from the 1B ladder, each size's position
+    R = B / lr^2 of its best cells (geometric mean over the budgets 64k, 256k, 1M and 2M), relative to the 20M: 1.0,
+    1.67, 1.91 and 4.85 for 20M, 50M, 100M and 200M. The rate lr = 8e-5 x sqrt(R(20M) / R(size)) gives 8.0e-5, 6.2e-5,
+    5.8e-5 and 3.6e-5, rounded to the sqrt-2 grid as 8e-5, 5.66e-5, 5.66e-5 and 4e-5; the second rate is one sqrt-2 step
+    up. The two-phase protocol that `rl_scale_plan.py` describes (phase A, `five_a_plans`: five rates x five batch sizes
+    to 256k, 75 runs, to pick the rates) was written but not launched; only phase B ran, with the rates above.
+  - Recipe (`lv_job`): GRPO with groups of 16, PPO clip x TIS (cap 2), 4 updates per step, constant rate after a
+    10-update warmup. Per run: `fastrl.py --base <base> --data data/chess_rlb_b1full --batch <4 x prompts>
+    --minibatches 4 --n 16 --micro <32 for 50M | 24 for 100M | 16 for 200M> --lr <lr> --seed 0 --steps <budget / (64 x
+    prompts)> --val-rollouts <budget> --val-at <F_AT values on a step boundary below the budget> --val-n 32
+    --save-val-ckpts --warmup-updates 10 --patience 1000000 --collapse 0.5 --fast --decode-mem-gb 60 --wandb-project
+    synth-chess-rls --wandb-id rls-<run>`, after the test gate `tests/run.py -q -x test_fastrl.py -k "val_n_and_val_ckpts
+    or val_at or val_rollouts_and_collapse or leaves_out or (train_and_resume and not two_rank) or warmup_updates"`.
+  - Validation: `F_AT` = 1, 1.25, 1.5 and 1.75 x each power of two from 4,096 rollouts, plus step 0 and the budget; 300
+    puzzles x 32 samples each; every validation's weights kept (`ckpts/r<rollouts, 8 digits>/`). Validations per run:
+    30 at batch 32, 34 at 64, 38 at 128 and 256, 36 at 512, 33 at 1,024, 29 at 2,048, 25 at 4,096.
+  - The `_lv` suffix of the run names marks runs that validate at log-spaced rollout counts instead of every 32,768
+    rollouts, with 32 samples per puzzle and every validation's weights kept. It is used by the 2026-11-26 small-batch
+    runs (`lv_plans`, `LV_AT`, about two per doubling to 512k), the 200M 1B runs (`G_AT`), this ladder (`F_AT`) and the
+    band ladders B2 to B4 (`F_AT`). The 25 `20m_5B_noinj_*_lv` run dirs that were already on S3 before this launch
+    belong to the 2026-11-26 runs; no name of this ladder collides with them.
+  - Pods: one run per one-GPU pod (two-GPU pods had stayed queued for hours). At launch 24 pods were dedicated (all 16
+    of the 200M, the 100M at batch 128 to 512, the 50M at batch 128) and 24 allowed borrowing (`borrow_split.txt` in
+    the scaling session's scratchpad). The session's estimate was 600 to 630 GPU-hours.
+  - 50M continuation: the 7 runs 5.66e-5 x batch 512, 1,024, 2,048, 4,096 and 8e-5 x batch 512, 1,024, 2,048 continue in
+    their run dirs from 2,097,152 to 4,194,304 rollouts (8e-5 x 4,096 was not continued). Their `COMPLETE.json` on S3
+    was renamed `COMPLETE_2M.json` first (2026-12-01 00:45Z). One dedicated 4-GPU pod, two runs per GPU (`share` 0.5),
+    `--micro 16 --decode-mem-gb 24`, no test gate, `--val-rollouts 4194304`, further validations at 2,097,152,
+    2,621,440, 3,145,728 and 3,670,016.
+- **Code:** all 49 pods ran `65f758d8` (branch `jiahaoz`, an ancestor of the trunk; archive
+  `s3://scale-ml/genai/rl-distill/code/rl-distill-code-65f758d8.tar.gz`). `faa849b9` (2026-11-30 04:38Z) added
+  `five_a_plans`, `five_b_plans`, `lv_job` and `pack_seq` to `plans/rl_scale_plan.py`; `65f758d8` (05:57Z) added `F_AT`
+  and made `lv_job` take the validation budgets.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`F_AT`, `FIVE_B_MICRO`, `G_BUDGET`, `f_base`, `f_name`, `f_job`,
+  `lv_job`, `five_b_plans`; `five_a_plans` not used), `synth/launch_synth_st.sh`, `synth/pack.py`, `synth/fastrl.py`.
+  There is no launcher file: the plans were written by an inline Python heredoc
+  (`five_b_plans(size, lrs)` with `LRS = {"50m": (5.66e-5, 8e-5), "100m": (5.66e-5, 8e-5), "200m": (4e-5, 5.66e-5)}`,
+  one JSON per pod into `/tmp/synth/plans25`) and submitted by a shell loop over `borrow_split.txt`:
+  `while read tag plan borrow; do CODE_REF=65f758d8 TAG=$tag GPUS=1 PLAN=$plan ALLOW_BORROWING=$borrow bash
+  launch_synth_st.sh; done` (transcript, 2026-11-30 05:53Z to 06:05Z). The ledger was also written inline. Kept
+  outside git (figs originals): the ledger `figs/fiveb/runs.json` (`launched`, `code`, 48 rows of tag, run, size, B,
+  lr, budget, borrow, plan), the plans `figs/fiveb/plans/` (48 `f5b-<size>-b<i>.json` and `f5b-50m-ext4m.json`), the
+  page builder `figs/fiveb/build5b.py` + `template5b.html` + `fits5b.py`, the loop `autobuild5b.sh` with `watch5b.py`
+  (stopped), and the one-off fits `joint_fit.py`, `joint_fit2.py`. On the trunk the page builder is
+  `synth/reports/ladder_report.py b1 --runs <ledger>` with `synth/reports/curves.py`.
+- **Runs:** 48 runs `<size>_5B_noinj_b<prompts>x4_n16_lr<lr>_lv` (for example `100m_5B_noinj_b32x4_n16_lr8e-05_lv`)
+  under `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, each with `best.json`, `COMPLETE.json`,
+  `ckpt.pt`, `ckpts/r<rollouts>/`; W&B `rl-distill/synth-chess-rls`, ids `rls-<run>`.
+  - Tags `chess-5b<size>-b<i>`, i = 2 x (batch index) + (rate index): b0 is batch 32 at the lower rate, b15 is batch
+    4,096 at the higher rate. Plans on S3 `s3://scale-ml/genai/rl-distill/synth/plans/<tag>.json`; supervisor dirs
+    `.scale_train_supervisors/chess-5b<size>-b<i>-20261130/`.
+  - Submitted 2026-11-30 06:02:44Z to 06:04:50Z. The first run finished at 13:04Z (100M batch 1,024 at 8e-5), the
+    last at 2026-12-01 02:58Z (200M batch 128 at 4e-5). All 48 ended `COMPLETED_RECEIPTS` on the first job attempt; no
+    job crash or retry. The borrowed pods were preempted and requeued 80 times in total, across 17 of the 48 supervisors
+    (IN_PROGRESS -> QUEUED transitions in `supervisor.out`), and resumed from `ckpt.pt`.
+  - GPU-hours, measured 2026-12-01 05:01Z from the pod status spans (`gpuh.json`, scaling session's scratchpad): 482.5
+    for the 48 runs (50M 113.2, 100M 128.4, 200M 240.9). The continuation pod is not in that figure: it had used 16.9
+    GPU-hours by 05:01Z and ran on 4 GPUs until 12:10Z; its final figure was not measured.
+  - To free GPUs, five restart pods of the score-centering experiment were stopped at 06:00Z (entry of 2026-11-29).
+  - Continuation: tag `chess-5b50m-ext4m` (plan `figs/fiveb/plans/f5b-50m-ext4m.json`, on S3
+    `synth/plans/chess-5b50m-ext4m.json`; supervisor dir `chess-5b50m-ext4m-20261201`), submitted 2026-12-01 00:46Z,
+    the 7 runs complete between 08:14Z and 12:10Z, pod `COMPLETED_RECEIPTS` at 12:10Z. The ledger was rewritten at
+    00:46Z so that the 7 rows carry this tag, budget 4,194,304 and `borrow: false`; it therefore now reads 31 dedicated
+    and 17 borrowed rows, against 24 and 24 at launch.
+- **Results:** Smoothed validation pass@1 in percent (mean of 3 neighbouring validations; 300 B1 validation puzzles x
+  32 samples), from the page data built 2026-12-01 12:38Z. Page: https://claude.ai/artifact/DKdDKrS51Vi9nqXF4W1i9R
+  (published file `chess_5b.html` in the scaling session's scratchpad). Spot checks of `best.json` and `COMPLETE.json`
+  on S3 on 2026-12-04 agree with the page.
+  - Frontier: the best score at each budget over the runs with 16 or more updates there, with its batch and rate. In
+    parentheses the frontier of the same size pretrained on 1B tokens (from the 1B ladder page). The 20M column is the
+    reference: the 16 runs of the earlier 20M 5B grid at 8e-5 and 1.13e-4.
+
+    | Budget (rollouts) | 20M 5B | 50M 5B | 100M 5B | 200M 5B |
+    |---|---|---|---|---|
+    | 0 (base) | 38.545 | 67.73 | 73.08 | 80.32 |
+    | 16,384 | 50.44, 64 @ 1.13e-4 (36.91) | 79.49, 64 @ 8e-5 (68.15) | 83.05, 32 @ 5.66e-5 (72.38) | 86.35, 64 @ 5.66e-5 (76.31) |
+    | 65,536 | 56.36, 32 @ 8e-5 (43.30) | 82.91, 128 @ 8e-5 (73.52) | 87.20, 32 @ 5.66e-5 (77.55) | 88.88, 128 @ 5.66e-5 (80.06) |
+    | 262,144 | 64.19, 128 @ 8e-5 (51.25) | 86.19, 512 @ 8e-5 (77.88) | 89.01, 128 @ 5.66e-5 (81.73) | 91.28, 128 @ 4e-5 (84.53) |
+    | 1,048,576 | 73.44, 512 @ 1.13e-4 (60.51) | 89.20, 2,048 @ 8e-5 (82.37) | 90.81, 2,048 @ 5.66e-5 (84.96) | 92.70, 512 @ 5.66e-5 (88.09) |
+    | 2,097,152 | 76.40, 512 @ 8e-5 (63.11) | 90.63, 1,024 @ 8e-5 (84.03) | 91.78, 2,048 @ 5.66e-5 (86.99) | 93.48, 512 @ 4e-5 (89.27) |
+    | 4,194,304 | 78.35, 512 @ 8e-5 (64.48) | 91.32, 2,048 @ 8e-5 (no 1B run) | not run | not run |
+    | 8,388,608 | 79.98, 512 @ 8e-5 (65.76) | not run | not run | not run |
+
+  - Pretraining on 5B instead of 1B tokens raises the frontier at every budget and size in the table. The gap is 12.93
+    to 14.22 points for the 20M. For the larger sizes it shrinks as the budget grows from 16,384 to 2,097,152 rollouts:
+    11.34 to 6.60 points for the 50M, 10.67 to 4.79 for the 100M, 10.04 to 4.21 for the 200M.
+  - Each run's last smoothed score, at its own budget (batch 32: 524,288; batch 64: 1,048,576; the others 2,097,152,
+    except the starred 50M runs at 4,194,304). Columns are the batch size.
+
+    | Size @ rate | 32 | 64 | 128 | 256 | 512 | 1,024 | 2,048 | 4,096 |
+    |---|---|---|---|---|---|---|---|---|
+    | 50M @ 5.66e-5 | 81.20 | 83.67 | 86.51 | 90.09 | 91.19* | 90.59* | 90.53* | 89.69* |
+    | 50M @ 8e-5 | 71.07 | 74.05 | 80.19 | 87.32 | 89.29* | 91.05* | 91.32* | 88.94 |
+    | 100M @ 5.66e-5 | 83.06 | 89.02 | 89.58 | 90.27 | 91.42 | 90.69 | 91.78 | 88.16 |
+    | 100M @ 8e-5 | 74.51 | 79.97 | 86.03 | 90.10 | 91.57 | 91.47 | 90.58 | 71.45 |
+    | 200M @ 4e-5 | 82.89 | 88.24 | 91.47 | 92.00 | 93.48 | 92.65 | 91.99 | 90.98 |
+    | 200M @ 5.66e-5 | 75.43 | 82.33 | 88.42 | 90.86 | 92.73 | 92.55 | 92.93 | 91.79 |
+
+  - Best batch size per rate at four budgets: the batch with the highest score and, in parentheses where that batch is
+    not at the edge of the range, the peak of a parabola in log2 batch through it and its two neighbours (the page's
+    `best_batch`).
+
+    | Size @ rate | 262,144 | 1,048,576 | 2,097,152 | 4,194,304 |
+    |---|---|---|---|---|
+    | 50M @ 5.66e-5 | 256 (189) | 1,024 (1,004) | 1,024 (848) | 512 |
+    | 50M @ 8e-5 | 512 (474) | 2,048 (1,659) | 1,024 (1,212) | 2,048 |
+    | 100M @ 5.66e-5 | 128 (155) | 2,048 (1,595) | 2,048 (1,700) | not run |
+    | 100M @ 8e-5 | 256 (319) | 1,024 (971) | 512 (693) | not run |
+    | 200M @ 4e-5 | 128 (162) | 512 (590) | 512 (564) | not run |
+    | 200M @ 5.66e-5 | 512 (542) | 512 (577) | 2,048 (1,722) | not run |
+
+  - 50M continuation, the 7 runs at 2,097,152 and at 4,194,304 rollouts (both smoothed on the final page): 5.66e-5 x
+    batch 512 90.16 -> 91.19, 1,024 90.42 -> 90.59, 2,048 89.54 -> 90.53, 4,096 88.69 -> 89.69; 8e-5 x batch 512 89.04
+    -> 89.29, 1,024 90.63 -> 91.05, 2,048 90.08 -> 91.32. The 50M frontier rises from 90.63 at 2M to 91.32 at 4M.
+  - Runs that ended 5 or more points below their own smoothed peak, all at the higher of their size's two rates: 50M
+    @ 8e-5 batch 32 (79.95 -> 71.07), 64 (84.23 -> 74.05), 128 (85.69 -> 80.19); 100M @ 8e-5 batch 32 (84.63 -> 74.51),
+    64 (85.59 -> 79.97), 4,096 (88.80 at 786,432 rollouts -> 71.45); 200M @ 5.66e-5 batch 32 (85.34 -> 75.43), 64 (87.73
+    -> 82.33). The largest fall at a lower rate is 4.66 points (100M @ 5.66e-5 batch 32). These falls did not lower the
+    frontier (the collapse audit in the entry of 2026-11-29: 0 of 146 frontier points lowered by 0.5 points or more).
+  - Training compute read from `COMPLETE.json` (`flops_total_tflops`) for four runs: 100M @ 5.66e-5 batch 512 to 2M
+    1,667,738 TFLOPs; 200M @ 4e-5 batch 512 to 2M 3,008,240; 50M @ 5.66e-5 batch 512 941,464 at 2M and 1,576,268 at 4M;
+    50M @ 8e-5 batch 2,048 949,369 at 2M and 1,605,406 at 4M.
+- **Status:** done. 48 of 48 runs complete (2026-12-01 02:58Z) and the 7 continued 50M runs complete (12:10Z); the page
+  was last built 2026-12-01 12:38Z and its build loop is stopped. The ladder is the B1 reference of the band ladders
+  B2 to B4 and the source of the teacher checkpoints of the B1 distillation runs (separate entries). Not measured: the
+  final GPU-hours of the continuation pod.
+
+## 2026-11-29 — chess RL stability: score centering and the no-std (Dr. GRPO) advantage on restarts of 5 crashed runs, with the crash analyses (done: negative result; branch `jiahaoz-sc` not merged)
+
+- **Goal:** test whether a change to the loss removes the late crashes of the chess RL runs. In the five runs used
+  here the smoothed validation pass@1 fell 16.8 to 70.5 points below the run's best, with the onset between 3.0M and
+  6.5M rollouts. Two changes were tried, each as a restart of a crashed run from a checkpoint saved 0.75M rollouts
+  (786,432) before the crash onset, next to a control restart with the unchanged recipe: (a) score centering (arXiv
+  2609.20807, eqs. 9 and 12) on top of the clipped objective; (b) the Dr. GRPO advantage (arXiv 2503.20783): reward
+  minus the group mean, without the division by the group's standard deviation. The entry also records the crash
+  analyses that picked the five runs and the later audits of the ladders.
+- **Config:**
+  - The five crashed runs (20M model, data `chess_rlb_b1full`: B1, 24,800 train and 300 validation puzzles), their
+    restart points, and the three restart arms. Peak and trough are the smoothed scores (3 validations) of the original
+    run from the crash list (`crashes_10.json`, below).
+
+    | Pods (ctl, sc, nostd) | Original run | Batch (rollouts per update) | lr | Restart at (rollouts) | Crash onset | Original peak -> trough |
+    |---|---|---|---|---|---|---|
+    | x0, x1, x10 | `20m_1B_noinj_b32x4_n16_lr8e-05_wu10` | 512 | 8e-5 | 2,621,440 | 3,407,872 | 64.2 -> 40.8 |
+    | x2, x3, x11 | `20m_1B_noinj_b64x4_n16_lr0.000113_wu10` | 1,024 | 1.13e-4 | 2,359,296 | 3,145,728 | 63.1 -> 41.6 |
+    | x4, x5, x12 | `20m_1B_noinj_b128x4_n16_lr0.000113_wu10` | 2,048 | 1.13e-4 | 5,242,880 | 6,029,312 | 64.4 -> 43.8 |
+    | x6, x7, x13 | `20m_1B_noinj_b64x4_n16_lr8e-05_wu10` | 1,024 | 8e-5 | 6,029,312 | 6,815,744 | 65.3 -> 48.5 |
+    | x8, x9, x14 | `20m_5B_noinj_b256x4_n16_lr0.000113_wu10` | 4,096 | 1.13e-4 | 3,670,016 | 4,456,448 | 70.5 -> 0.0 |
+
+  - Arms: `ctl` (no extra flag), `sc` (`--score-centering`), `nostd` (`--no-std`). Each restart loads the weights of
+    `runs/chess_rlb_b1full/rls/<original run>/ckpts/r<restart rollouts, 8 digits>` as `--base`, with a fresh AdamW and a
+    new 10-update warmup. It trains 2,621,440 more rollouts (`SCX_BUDGET`) and validates every 131,072 rollouts
+    (`SCX_VAL`), 21 validations with the one at the restart.
+  - Flags (from `scx_plans` at `b3d9b92d`): `fastrl.py --batch <4 x prompts> --minibatches 4 --n 16 --micro 64 --lr <lr>
+    --seed 0 --steps <2,621,440 / (64 x prompts)> --val-rollouts 131072 --val-n 32 --save-val-ckpts --warmup-updates 10
+    [--score-centering | --no-std] --patience 1000000 --collapse 0.5 --decode-mem-gb 44`, without `--fast`. Recipe
+    otherwise as the grid runs: GRPO with groups of 16, PPO clip x TIS (cap 2), 4 updates per step. One run per one-GPU
+    pod, borrowing allowed. Each pod first ran a test gate: `GATE_SC` (the grid gate `GATE_WU` plus the tests
+    matching `score_centering or full_logprobs`) for the `ctl` and `sc` arms, `GATE_NOSTD` (`GATE_WU` plus `no_std`)
+    for the `nostd` arm.
+  - Score centering as implemented (`fastrl.score_centering`): on mini-batches 2 to 4 of a step (the first is on-policy,
+    where the term is zero) the loss adds `A x sum_v sg(pi_v x 1[v passes the clip]) x log pi_v` over the whole chess
+    vocabulary (85 tokens, no top-k), which subtracts the expected weighted score under pi_old. A token `v` passes where
+    the clipped surrogate has a gradient. The run logs `actor/sc_clipped_mass`, the clipped probability mass the term
+    cancels (a token mean). No-std as implemented: `grpo_advantage(scores, n, std=False)` returns `r - group mean`.
+- **Code:** branch `jiahaoz-sc` (local only, forked from `jiahaoz` at `d11e5d3c`; worktree `rl-distill-jiahaoz-sc`;
+  tag `archive/jiahaoz-sc-20261204` -> `b3d9b92d`). Not merged into the chess trunk: `--score-centering`, `--no-std`,
+  `Qwen2.train_logprobs(full=True)`, `scx_plans` and their tests exist only on this branch.
+  - `7f8b7d07` (2026-11-29 19:37Z): `fastrl --score-centering`, `model.Qwen2.train_logprobs(full=True)` (the full
+    log-softmax), `scx_plans` with the `ctl` and `sc` arms; 4 files, +165 / -13 lines. Pods x0 to x9 ran it (archive
+    `s3://scale-ml/genai/rl-distill/code/rl-distill-code-7f8b7d07.tar.gz`).
+  - `b3d9b92d` (2026-11-30 00:08Z): `fastrl --no-std`, the `nostd` arm; 3 files, +40 / -10 lines. Pods x10 to x14 ran it
+    (archive `rl-distill-code-b3d9b92d.tar.gz`).
+  - Tests in `tests/test_fastrl.py` at `b3d9b92d`: `test_score_centering_cancels_drift`,
+    `test_score_centering_is_a_no_op_on_policy`, `test_full_logprobs_match`, `test_score_centering_train_and_resume`,
+    `test_no_std_advantage`, `test_no_std_train_and_resume`. The session reported all passing locally, with the expected
+    update under a constant advantage below 1e-12 with the term and about 1e-2 without it; the test gate passed on the
+    pods (16 of 16 tests on the no-std pods). These results come from the session transcript; the tests were not rerun for
+    this entry.
+- **Scripts:** on the branch only: `synth/plans/rl_scale_plan.py` (`SCX_RUNS`, `SCX_BUDGET`, `SCX_VAL`, `scx_plans`,
+  `GATE_SC`, `GATE_NOSTD`), `synth/fastrl.py`, `synth/model.py`, `synth/tests/test_fastrl.py`. Launch, from the
+  transcript: `for k in 0..9: CODE_REF=7f8b7d07 TAG=chess-scx-x$k GPUS=1 PLAN=/tmp/synth/plans23/scx-x$k.json
+  ALLOW_BORROWING=true bash launch_synth_st.sh`, and the same with `CODE_REF=b3d9b92d` for k = 10..14. The local plan
+  dir `/tmp/synth/plans23` is volatile; the 15 plans are on S3 as
+  `s3://scale-ml/genai/rl-distill/synth/plans/chess-scx-x<k>.json`. Comparison scripts (figs originals, outside git,
+  they print tables and store nothing): `figs/scx_compare.py`, `figs/nostd_compare.py`.
+- **Runs:** 15 runs on 15 one-GPU pods. Tags `chess-scx-x0` .. `x9` (submitted 2026-11-29 19:37Z to 19:38Z, supervisor
+  dirs `.scale_train_supervisors/chess-scx-x<k>-20261129/`) and `chess-scx-x10` .. `x14` (2026-11-30 00:09Z,
+  `chess-scx-x<k>-20261130/`). Run names `<original run>_from<restart / 1024>k_<ctl|sc|nostd>`, for example
+  `20m_1B_noinj_b32x4_n16_lr8e-05_wu10_from2560k_ctl`, under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`; W&B `rl-distill/synth-chess-rls`, ids `rls-<run>`.
+  10 of the 15 have `COMPLETE.json` (reason `max_steps`). Five were stopped and cancelled at 2026-11-30 06:00Z to free
+  GPUs for the 5B ladder: x8, x9 and x14 (the three arms of the 20M-5B run), x11 and x12 (the no-std arms of the two
+  20M-1B runs at 1.13e-4). The 15 pods used 79.7 GPU-hours (`gpuh.json` in the scaling session's scratchpad, measured
+  2026-12-01 05:01Z from the pod status spans).
+- **Results (restarts):** Validation pass@1 in percent on the 300 B1 validation puzzles x 32 samples, single
+  validations (not smoothed), read from each run's `best.json` on S3 on 2026-12-04. "+x" is rollouts since the restart.
+  The last column is the original run over the same span of absolute rollouts.
+
+  | Run | At restart | Control: lowest; last | Score centering: lowest; last | No-std: lowest; last | Original: lowest; last in the span |
+  |---|---|---|---|---|---|
+  | 20M-1B 512 @ 8e-5 | 62.0 | 51.5 at +1.75M; 52.6 at +2.5M | 23.1 at +0.375M; 51.8 at +2.5M | 39.0 at +2.0M; 46.4 at +2.5M | 37.8; 44.7 |
+  | 20M-1B 1,024 @ 1.13e-4 | 64.2 | 40.6 at +2.5M (the last) | 28.1 at +0.25M; 48.6 at +2.5M | 43.9 at +1.5M; 46.2 at +1.75M (stopped; control 45.0 there) | 39.6; 44.6 |
+  | 20M-1B 2,048 @ 1.13e-4 | 61.9 | 41.2 at +2.25M; 41.3 at +2.5M | 27.0 at +0.25M; 50.4 at +2.5M | 45.3 at +2.125M (stopped, the last; control 41.9 there) | 41.9; 48.7 |
+  | 20M-1B 1,024 @ 8e-5 | 64.6 | 44.7 at +2.5M (the last) | 21.6 at +0.375M; 51.5 at +2.5M | 37.4 at +2.5M (the last) | 41.4 at 8.0M, where the original ended |
+  | 20M-5B 4,096 @ 1.13e-4 | 69.4 | 44.8 at +1.375M (stopped) | 47.0 at +1.25M (stopped) | 50.5 at +0.625M (stopped; control 50.8 there) | 50.6 at +1.25M; later 0.0 from 6,029,312 rollouts, stopped at 6,553,600 |
+
+  - Score centering made the runs worse. On the four 20M-1B restarts it fell 34.8 to 43.0 points from the restart score
+    within 0.25M to 0.375M rollouts (to 21.6 to 28.1), then recovered to 48.6 to 51.8 at +2.5M, still 10 to 16 points
+    below the restart score. On the 20M-5B restart it was at 61.3 at +0.125M against the control's 67.7. At +2.5M it is
+    above the control in three of the four 20M-1B pairs (by 6.8 to 9.1 points) only because the control's own crash
+    comes later in the window.
+  - The controls crashed too, although they restarted with a fresh optimizer: the four 20M-1B controls ended 9.4 to 23.7
+    points below their restart score, and the 20M-5B control was 24.6 points down when stopped at +1.375M, earlier than
+    the original run (67.1 at the validation nearest +0.5M, where the control had 55.0).
+  - No-std did not prevent the crash. At its last validation each no-std arm was 15.7 to 27.2 points below the restart
+    score. Against the control at the same point it was lower in three pairs (by 6.3, 7.3 and 0.3 points) and higher in
+    the two stopped 20M-1B pairs at 1.13e-4 (by 1.2 and 3.4 points).
+  - Training signals, as reported by the owning session (peer answer, memory note `chess-rl-scaling-sweep`, transcript
+    2026-11-29 23:41Z and 2026-11-30 02:39Z; the W&B series were not re-read for this entry): with score centering the
+    KL to pi_old and the clip fraction ran 30 to 100 times the control's (the term cancels the pull of the clip toward
+    pi_old), the clipped mass rose from about 1e-3 to 5e-3, and the response length fell to 240 to 490 tokens; with
+    no-std the KL and the clip fraction stayed at the control's level. The owning session recorded no final result for
+    the no-std arm; its interim statement (02:39Z) was that no-std does not prevent the crash and at best delays it
+    slightly on one run.
+- **Results (crash analyses):** One-off scripts and their outputs, outside git. Scratchpad files are in the scaling
+  session's scratchpad (session `05a40725`), copied into the 2026-12-04 cleanup backup
+  (`volatile/scratchpad-05a40725-80d1-4256-88d2-18c773cc73cb.tar.gz`); figs originals are in `figs/` (backup
+  `figs.tar.gz`).
+  - Crash list, 2026-11-29 18:50Z: scratchpad `find_crashes.py` (same file as `figs/find_chess_crashes.py`), over the
+    20M-1B, 20M-5B and 50M-1B runs. A run crashed when its smoothed score (3 validations) falls DROP or more points
+    below its own running best; the onset is the first validation 5 points under that best.
+
+    | DROP (points) | Crashed runs | 20M-1B | 20M-5B | 50M-1B | File |
+    |---|---|---|---|---|---|
+    | 5 | 46 | 29 | 6 | 11 | `crashes_5.json` |
+    | 7 | 35 | 25 | 4 | 6 | `crashes_7.json` (= `figs/chess_crashes_20m_50m_drop7.json`) |
+    | 10 | 27 | 18 | 4 | 5 | `crashes_10.json` = `crashes.json` (= `figs/chess_crashes_20m_50m_drop10.json`) |
+    | 15 | 19 | 11 | 3 | 5 | `crashes_15.json` |
+    | 20 | 9 | 5 | 1 | 3 | `crashes_20.json` |
+
+    `crash_ckpts.json` (19:15Z) adds to the 27 DROP-10 rows the saved checkpoints before the onset; 17 of the 27 runs
+    have saved checkpoints. The five restarted runs were taken from these.
+  - Signatures: `figs/crash_signatures.py` -> `figs/chess_crash_signatures.json` (27 rows; W&B medians before the crash
+    and from onset to trough). Classes: 8 length collapse, 1 length collapse with entropy collapse, 3 entropy blow-up,
+    1 length blow-up, 14 without a class. Three of the four restarted 20M-1B runs are length collapses and the fourth
+    (batch 1,024 at 1.13e-4) is the length collapse with entropy collapse (median response length 1,286 -> 460,
+    1,187 -> 560, 1,209 -> 530 and 1,161 -> 645 tokens, in the table's order); the 20M-5B run is an entropy blow-up
+    (entropy 0.57 -> 1.00, length 1,383 -> 1,322).
+  - `figs/lr2_updates_check.py` -> `figs/lr2_updates_check.json` (392 runs): tests whether crashes start at a fixed
+    value of lr^2 x updates. They do not: six of the seven 20M-1B crashes at batch 256 and up (those at 8e-5 and
+    1.13e-4, onset from 1,802,240 rollouts) have their onset at 3.76e-5 to 4.59e-5 and the seventh, batch 256 at 1.6e-4
+    (onset at 1,179,648 rollouts), at 1.18e-4; over all 18 20M-1B crashes the value spans 2.6e-5 to 1.57e-4, and runs
+    that never crashed reach 2.1e-4.
+  - `figs/crash_1b_vs_5b.py` -> `figs/crash_1b_vs_5b.json` (2026-11-30 16:56Z, while the 5B ladder was still running):
+    85 pairs of runs at the same size, batch and rate from the 1B and the 5B pretraining, compared up to the rollouts
+    both had reached. Crashes of 10+ points, 1B against 5B: 20M 9 against 3 (40 pairs), 50M 0 against 0 (16), 100M 1
+    against 2 (16), 200M 1 against 0 (13). Dips of 5+ points: 20M 13 against 5, 50M 3 against 2, 100M 1 against 3, 200M
+    2 against 1.
+  - Other one-offs, recorded by name only: scratchpad `crash_diag.py` (W&B training metrics in rollout windows for
+    collapsing and stable runs), `figs/plateau_vs_crash.py` (whether the frontier past 2M is held down by crashes or by
+    a plateau).
+  - Job-crash audit of the ladders, 2026-12-02 16:13Z (scratchpad `audit_crashes.py`; counts from the transcript): 6 of
+    716 runs (240 RL, 476 distillation) had a job crash. RL: 0 of the 48 5B-ladder runs, 2 of the 64 B2 runs (both 200M
+    batch-64 runs, on one faulty node), 0 on B3 and B4 at that time; the other 4 are distillation runs. About 130
+    preemptions.
+  - Score-collapse audit of the ladders (scratchpad `collapse_audit.py`, 2026-12-02). A run counts as collapsed when its
+    last smoothed validation is 2 or more points below its peak, or 1 or more points and at least half of the peak's
+    gain over the base score. The audit asks whether collapses lowered the frontier: the page frontier against a "held"
+    frontier that takes every run at its best validation so far. Recomputed for this entry on the final page data with
+    the script's definitions:
+
+    | Ladder (page built) | Collapsed runs | Frontier points lowered by 0.5+ points | Largest gap (points) |
+    |---|---|---|---|
+    | B1 5B ladder (2026-12-01 12:38Z, 48 done) | 18 (13 of the 48 ladder runs, 5 of the 16 20M reference runs) | 0 of 146 | 0.41 |
+    | B2 (2026-12-02 13:43Z, 64 done) | 12 | 0 of 156 | 0.29 |
+    | B3 (2026-12-03 18:42Z, 64 done) | 15 | 0 of 156 | 0.39 |
+    | B4 (2026-12-02 16:29Z, 7 done, 57 stopped) | 20 | 4 of 137 (all at 100M) | 0.75 |
+
+    The session's own run at 2026-12-02 16:16Z, on pages still in progress for B3 and B4, gave B1 18 / 0 of 146 / 0.4,
+    B2 12 / 0 of 156 / 0.3, B3 8 so far, B4 20 / 6 of 137 / 1.0.
+- **Status:** done, negative. Score centering collapses every restart within 0.13M to 0.4M rollouts and no-std does not
+  remove the crash, so neither flag is on the trunk; `jiahaoz-sc` stays unmerged, kept by the tag
+  `archive/jiahaoz-sc-20261204`. The cause of the crashes is not established. In the 5B ladder that followed, every
+  run that ended 5 or more points below its own peak was at the higher of its size's two rates (entry of 2026-11-30),
+  and collapsed runs did not lower the B1 to B3 frontiers by 0.5 points anywhere (table above).
+
+## 2026-11-28 — chess RL: scaling-law fits over the five batch size x learning rate grids, and the standard RL budgets per model size (fits as of the page data of 2026-12-04 22:37Z; budgets set 2026-12-01)
+
+- **Goal (user):** laws for choosing RL hyperparameters from the grids of 2026-11-23 to 11-28, after DeepSeek LLM
+  (arXiv 2401.02954, section 3.1): which batch size and learning rate are best at each compute budget, how that
+  moves with model size and pretraining, and how the best score grows with compute. Then one rollout budget per
+  model size at about equal training compute, for later ladders and for comparing RL with distillation.
+- **Config (how the fits are made, `rls_report.laws()`):**
+  - Inputs per model: every cell of the page (batch size B in rollouts per update, learning rate lr), its validation
+    scores smoothed over three neighbouring validations, and its trained TFLOPs at each validation (the FLOPs
+    standard of 2026-11-23: updates of zero-advantage groups not counted).
+  - A budget is a validation rollout count from 16,384 on (`LAW_FROM`; 8,192 is still inside the warmup transient).
+    A cell counts at a budget once it has taken 16 updates there (`MIN_UPDATES`). A budget counts when at least a
+    third of the model's runs, and at least 8, have a score there; past 2M only the eight continued cells count,
+    and a budget enters once all eight have reached it.
+  - Band position at a budget: B*/lr*^2 = the peak of a quadratic in log2(B / lr^2) fitted to every cell's smoothed
+    score, weighted exp(-(best - score) / 4). The budget is "bracketed" when some cell lies at least a factor 2 in
+    B/lr^2 beyond the peak on each side; only bracketed budgets enter the fit B*/lr*^2 = a x^b.
+  - Best batch and best rate, DeepSeek's way: power laws B_opt = a x^b and lr_opt = a x^b through every
+    near-optimal (budget, cell), meaning a smoothed score within 1.5 points of the budget's best (`NEAR`); the cells
+    of a budget share its weight.
+  - Best score: the best cell's smoothed score against x, as a log-linear fit S = a + b log10 x and as the ScaleRL
+    sigmoid (arXiv 2510.13786) S0 + (top - S0) / (1 + (mid / x)^b), with S0 the score before RL fixed and the
+    asymptote at most 100.
+  - x is the rollouts or the trained TFLOPs. Every fit weighs each doubling of rollouts the same (a budget's weight
+    is 1 / the number of budgets in its doubling). Scatter is the weighted rms residual, in decades or in points.
+- **Code:** `synth/reports/rls_report.py` on `jiahaoz`. The fits were built up in `acf5bf5b` .. `c5381322`
+  (2026-11-23 21:35Z to 22:10Z, first scaling-law section), `122776b7` (2026-11-24, the near-optimal batch and lr
+  laws), `4eb573a1` (2026-11-26 18:50Z: every fit from 16k, equal weight per doubling, the 16-update minimum),
+  `88bfd610` and `9cdcefb4` (2026-11-28: the budgets past 2M, `merged()`), `d11e5d3c` (2026-11-28 18:05Z, the last
+  change to the file before the trunk base `5948948f`). The numbers below are read from the data embedded in the
+  live page as built 2026-12-04 22:37Z; the live worktree was at `5948948f` with no uncommitted change to
+  `rls_report.py`. The standard budgets are `BAND_BUDGET` in `synth/plans/rl_scale_plan.py` from `7b7e8dac`
+  (2026-12-01 08:21Z).
+- **Scripts:** `synth/reports/rls_report.py` (`laws()`, `collect()`, `cell()`, `rescored()`) +
+  `synth/reports/rls_report.html`, and `synth/reports/curves.py` (`merged()`, which was in `rls_report.py` up to
+  `5948948f`); page https://claude.ai/artifact/GThxRm9GDZXrJFHT53C6kC. The page's rebuild
+  wrappers (`rebuild.sh`, `math_block.py`) exist only in the scaling session's scratchpad, not in the repo.
+  `synth/plans/rl_scale_plan.py` (`BAND_BUDGET`, `BAND_LRS`, `band_budget()`).
+- **Runs:** no runs of its own. Inputs are the grids' entries of 2026-11-23 to 11-28: 20M-1B (`_wu10`, `_lv`, the six
+  first-grid cells, the 8M continuations; 53 cells on the page), 50M-1B (`_wu10`, `_lv`; 37 cells), 20M-5B (`_wu10`,
+  `_lv`, 8M continuations; 40 cells), 100M-1B (`_fast`, `_lv`; 40 cells), 200M-1B (31 cells). All B1 data
+  (`chess_rlb_b1full`), GRPO with group size 16, constant lr.
+- **Results:**
+  - The fits per model (exponent b of x^b against rollouts / against trained TFLOPs):
+
+    | model | score before RL | budgets (bracketed) | band position B*/lr*^2: exponent (scatter in decades, rollouts axis) | B*/lr*^2 at 1,048,576 rollouts | best batch: exponent | best rate: exponent | best score: points per decade of rollouts | sigmoid asymptote (rollouts axis) |
+    |---|---|---|---|---|---|---|---|---|
+    | 20M 1B | 27.85 | 91 (78) | 0.633 / 0.653 (0.099) | 7.85e10 | 0.771 / 0.790 | +0.026 / +0.026 | 11.34 | 69.5 +- 0.3 |
+    | 50M 1B | 56.10 | 67 (67) | 0.620 / 0.696 (0.048) | 1.55e11 | 0.556 / 0.624 | -0.007 / -0.008 | 7.55 | 90.8 +- 0.7 |
+    | 20M 5B | 38.55 | 84 (79) | 0.584 / 0.617 (0.059) | 5.45e10 | 0.526 / 0.556 | -0.019 / -0.021 | 11.64 | 87.0 +- 0.7 |
+    | 100M 1B | 58.81 | 67 (67) | 0.618 / 0.697 (0.060) | 2.02e11 | 0.517 / 0.582 | -0.003 / -0.003 | 6.82 | 91.6 +- 0.3 |
+    | 200M 1B | 65.82 | 15 (15) | 0.560 / 0.628 (0.038) | 4.21e11 | 0.549 / 0.614 | -0.038 / -0.042 | 6.47 | 95.6 +- 1.2 |
+
+    The 20M-1B and 20M-5B fits include the budgets past 2M (to 8,388,608 and 6,553,600 rollouts); the others end at
+    2,097,152. The 200M has 15 budgets because its runs validate at log-spaced budgets.
+  - The best cell per budget (smoothed pass@1 %, with the cell's batch and rate):
+
+    | rollouts | 20M 1B | 50M 1B | 20M 5B | 100M 1B | 200M 1B |
+    |---|---|---|---|---|---|
+    | 16,384 | 36.91 (64, 8e-5) | 68.15 (128, 1.6e-4) | 51.83 (64, 1.13e-4) | 72.38 (32, 5.66e-5) | 76.31 (32, 4e-5) |
+    | 32,768 | 40.30 (256, 1.6e-4) | 70.83 (256, 1.6e-4) | 53.97 (64, 1.13e-4) | 75.13 (64, 8e-5) | 78.25 (256, 8e-5) |
+    | 65,536 | 43.30 (256, 1.6e-4) | 73.52 (256, 1.6e-4) | 57.74 (32, 5.66e-5) | 77.55 (256, 1.13e-4) | 80.06 (64, 4e-5) |
+    | 131,072 | 48.46 (16, 4e-5) | 75.45 (512, 1.13e-4) | 61.59 (32, 5.66e-5) | 80.18 (256, 1.13e-4) | 82.43 (512, 8e-5) |
+    | 262,144 | 51.25 (128, 8e-5) | 77.88 (128, 5.66e-5) | 64.83 (64, 5.66e-5) | 81.73 (1,024, 1.13e-4) | 84.53 (512, 5.66e-5) |
+    | 524,288 | 55.24 (256, 8e-5) | 80.43 (512, 1.13e-4) | 69.00 (128, 8e-5) | 83.64 (128, 4e-5) | 86.28 (1,024, 5.66e-5) |
+    | 1,048,576 | 60.51 (512, 1.13e-4) | 82.37 (512, 8e-5) | 74.02 (128, 5.66e-5) | 84.96 (1,024, 1.13e-4) | 88.09 (2,048, 5.66e-5) |
+    | 2,097,152 | 63.11 (512, 8e-5) | 84.03 (1,024, 8e-5) | 76.34 (512, 8e-5) | 86.99 (256, 4e-5) | 89.27 (2,048, 5.66e-5) |
+    | trained TFLOPs of the best cell at 2,097,152 | 5.67e5 | 1.159e6 | 5.96e5 | 2.055e6 | 3.717e6 |
+
+    The single best cell jumps along the band from budget to budget (100M: batch 1,024 at 1.13e-4 at 1M, batch 256
+    at 4e-5 at 2M), which is why the fits use the band position and the near-optimal set, not the single best cell.
+  - **The band, B proportional to lr^2.** At a fixed budget the near-best cells lie along a diagonal of the grid on
+    which the best rate grows by about sqrt 2 per doubling of the batch (first seen in the preliminary grid: the best
+    rate about doubles per 4x batch), so B/lr^2 is the coordinate across the band and every cell with the same
+    B/lr^2 within the grid's 4x range of rates scores about the same. How well the exponent 2 is pinned: the
+    scaling session's check (memory note on related work, not recomputed here) found the slope k in B proportional
+    to lr^k between 1.2 and 3.0 depending on the estimator: consistent with 2, not pinned.
+  - **B/lr^2 against compute.** The band position grows as a power of the budget with nearly the same exponent for
+    every model: 0.56 to 0.63 against rollouts and 0.62 to 0.70 against trained TFLOPs, with a scatter of 0.04 to
+    0.10 decades around the fit. An earlier estimate on the 20M-1B alone (2026-11-24, before the warmup rerun and the
+    fit rules of `4eb573a1`) was C^0.84; it is superseded.
+  - **Batch and rate separately.** Through the near-optimal cells the best batch grows as rollouts^0.52 to 0.56 for
+    four models (0.77 for the 20M-1B) and the best rate has an exponent between -0.04 and +0.03. The rate is flat
+    only in the sense that it is not identified within the grid's 4x range: the band covers that range at most
+    budgets. The practical reading the user accepted: fix a rate inside the band and give the extra compute to the
+    batch.
+  - **Learning rate against model size.** The band position at 1,048,576 rollouts rises with model size at 1B
+    pretraining: 7.85e10 (20M), 1.55e11 (50M), 2.02e11 (100M), 4.21e11 (200M). At a fixed batch that is a lower
+    rate for a larger model: the scaling session's figures of 2026-11-30 (memory note, from 7.7e10 / 1.5e11 / 2.0e11
+    / 4.2e11) are lr 8.2e-5 / 5.9e-5 / 5.1e-5 / 3.5e-5 at batch 512, roughly parameters^-0.36. The same note
+    records, not recomputed here: the shift is mostly depth (6 to 24 layers) and little width (512 to 768), and the
+    per-step ppo_kl at batch 512 and 8e-5 rises from 9.5e-6 (20M) to 2.4e-5 (200M). Taking the best (batch, rate)
+    pair jointly hides this, because a larger model is then accommodated by a larger batch. More pretraining moves
+    the band the other way: 5.45e10 for the 20M-5B against 7.85e10 for the 20M-1B at 1,048,576 rollouts.
+  - **Best score against compute.** Log-linear slopes of 6.5 to 11.6 points per decade of rollouts (steeper for the
+    20M, which starts lower). For the two models with budgets past 2M the sigmoid fits better than the straight
+    line (entry 2026-11-28, 8M continuations); the sigmoid asymptotes of the three models that end at 2M rest on an
+    extrapolation.
+  - **The 200M batch prediction** (entry 2026-11-26, 200M): the band law fitted on a small sweep to 262,144 rollouts
+    predicted the best grid batch at 524,288 to 2,097,152 rollouts exactly in 3 of 6 checks and within one grid rung
+    in 5 of 6 on smoothed scores (6 of 6 on raw validations), losing at most 0.88 points.
+- **Standard budgets (user, 2026-12-01):** 20M 8M rollouts, 50M 4M, 100M 2M, 200M 1M (2^23, 2^22, 2^21, 2^20;
+  `BAND_BUDGET`). They cost about the same training compute, 1.4e6 to 1.9e6 trained TFLOPs at roughly 0.23 / 0.45 /
+  0.86 / 1.43 TFLOPs per rollout (memory note of 2026-12-01), so a comparison of RL with distillation across sizes
+  happens at about equal FLOPs. Cross-check from the run counters (`best.json` trained TFLOPs at the standard
+  budget, the 5B runs on B1 that reached it): 20M-5B at 8M median 1.99e6 (1.90e6 to 2.35e6, 7 runs), 50M-5B at 4M
+  1.59e6 (1.54e6 to 1.75e6, 7 runs), 100M-5B at 2M 1.70e6 (1.53e6 to 2.33e6, 12 runs), 200M-5B at 1M 1.66e6 (1.58e6
+  to 1.98e6, 14 runs); on the 1B grids the best cell has 2.32e6 at 8M (20M), 2.055e6 at 2M (100M) and 2.067e6 at 1M
+  (200M). The counters thus give 1.5e6 to 2.4e6, a little above the note's range. Rules that go with the budgets
+  (same note): no batch above 4,096 is needed (the best batches stay at or below about 2k), and batch 4,096 at the
+  higher of a size's two rates is avoided, because 5B runs blew up there. The rates per size are `BAND_LRS`: 8e-5
+  and 1.13e-4 (20M), 5.66e-5 and 8e-5 (50M, 100M), 4e-5 and 5.66e-5 (200M). New ladders (other bands, other
+  pretraining amounts) take these budgets.
+- **Status:** the fits are current to the page data of 2026-12-04 22:37Z and move only if the page's inputs change.
+  A complete even-validation grid to replace them for the paper's Section 4 is running (entry 2026-12-03). Limits:
+  the fits take the band exponent 2 as given (see above) and cover B1 data and group size 16 only.
+
+## 2026-11-28 — chess RL: 20M 1B and 20M 5B continued from 2M to 8M rollouts, eight cells each (done 2026-11-30 01:37Z)
+
+- **Goal (user, 2026-11-28 about 06:50Z):** does the best score against compute keep rising log-linearly past 2M
+  rollouts or bend into a sigmoid? Continue the 20M-1B and the 20M-5B from 2^21 to 2^23 = 8,388,608 rollouts.
+- **Config:**
+  - Cells (`EXT_CELLS`), the same for both models: lr 8e-5 at batch 256, 512, 1,024, 2,048 and 4,096 rollouts per
+    update, and lr 1.13e-4 at batch 1,024, 2,048 and 4,096. Eight cells per model, 16 runs. They bracket the band's
+    predicted position (B/lr^2 growing as rollouts^0.6) by a factor 2 on each side at 4M and 8M.
+  - Each run continues from its 2M `ckpt.pt` in its own run dir, with the grid's flags (seed 0,
+    `--warmup-updates 10`) and without `--fast`, `--steps` raised to 2^23 rollouts, plus `--val-rollouts 262144` (a
+    validation every 262,144 rollouts), `--val-n 32`, `--save-val-ckpts` (weights of every validation past 2M in
+    `ckpts/r<rollouts>/`), a whole GPU and `--decode-mem-gb 44`; the `test_fastrl.py` gate runs first. The run's
+    COMPLETE.json is moved to `COMPLETE_2M.json` on S3 first, so the 2M receipt is kept under that name.
+  - `fastrl.py` starts a new `best.json` record when `--val-n` changes on resume and keeps the old one under the key
+    `previous`; the restart validates the 2M checkpoint again with 32 samples. `rls_report.merged()` (`9cdcefb4`)
+    joins the two records; without it the page lost the 0 to 2M curve of the continued runs.
+- **Code:** branch `jiahaoz`. `3573acff` (2026-11-28 06:57Z, `ext_plans`) for the first pods (e and s) and so for all
+  eight 20M-5B continuations; `9cdcefb4` (10:09Z) for the eight 20M-1B `_wu10` continuations (pods w). The page's
+  rule for budgets past 2M is `88bfd610`.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`ext_plans()`, `ext_job()`, `EXT_CELLS`, `EXT_BUDGET`, `EXT_VAL`),
+  `synth/fastrl.py`, `synth/reports/curves.py` (`merged()`; it was in `rls_report.py` up to `5948948f`),
+  `synth/reports/rls_report.py` (the "To 8M rollouts" paragraph `EXT_P`, and `laws()`, which past 2M counts only
+  these eight cells and takes a budget once all eight have reached it).
+- **Runs and the renames on S3** (`s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/<run>/`; all
+  listed objects were checked on the 24 run prefixes involved):
+  - First launch, 06:58Z: pods chess-rls20e-e0 .. e8 (borrowed 2-GPU pods: e0 to e6 with two runs each, e7 with one
+    run, e8 with one 2-GPU run; 16 runs). For the 20M-1B it continued the ORIGINAL 20-step-warmup runs
+    `20m_1B_noinj_b<P>x4_n16_lr<lr>`; for the 20M-5B the grid's runs
+    `20m_5B_noinj_b<P>x4_n16_lr<lr>_wu10`. COMPLETE.json of those 16 runs was moved to `COMPLETE_2M.json` at 06:57Z.
+    Pod e8 held the 1B batch-2,048 run at 1.13e-4 on 2 GPUs (its checkpoint holds two ranks).
+  - 08:50Z: e0, e1 and e3 to e6 had been queued for two hours; they were stopped and their runs relaunched one per
+    one-GPU pod as chess-rls20e-s0 .. s11. e2 (the two 1B batch-1,024 runs, running from 07:28Z), e7 (5B batch 4,096
+    at 1.13e-4) and e8 (running from 08:52Z) stayed.
+  - 10:09Z, the switch to the `_wu10` runs for the 1B: the page shows the 10-update-warmup reruns
+    `20m_1B_noinj_b<P>x4_n16_lr<lr>_wu10` up to 2M, and the originals differ from them by up to 6.8 points at 2M
+    (batch 256 at 8e-5: 41.1 against 47.9; 3.1 at batch 512 at 8e-5; 2.0 or less in the other six cells), so the
+    1B continuations were restarted from the `_wu10` runs' 2M checkpoints as one-GPU pods chess-rls20e-w0 .. w7 (w4
+    was submitted with the others at about 10:10Z; its launch command hung after the job reached the cluster, and a
+    new supervisor adopted the job at 10:50Z). Pods e2, e8, s0, s2, s6, s9 and s10 (the 1B originals) were stopped
+    and cancelled. The `_wu10` runs' COMPLETE.json was moved to `COMPLETE_2M.json` (10:08Z), and **the eight 1B
+    originals' COMPLETE.json was restored** from `COMPLETE_2M.json` (10:08Z, `last_step` 2,097,152; their
+    `COMPLETE_2M.json` copies of 06:57Z remain too).
+  - What the aborted first launch left behind: three 1B originals had trained past 2M before the switch, batch
+    1,024 at 8e-5 and at 1.13e-4 to 2,621,440 rollouts and batch 2,048 at 1.13e-4 to 2,359,296. Their `ckpt.pt` and
+    `best.json` on S3 (written 09:33Z to 09:44Z, a 32-sample record with the 2M record under `previous`) and a
+    `ckpts/` prefix are from past 2M, while their restored COMPLETE.json says 2,097,152. Their 16-sample 0 to 2M
+    record is intact under `previous`.
+  - Final state: each of the eight 1B `_wu10` runs has `COMPLETE_redo.json` (2026-11-24, the redo budget),
+    `COMPLETE_2M.json` and COMPLETE.json (8M). Each of the eight 5B runs has `COMPLETE_2M.json` and COMPLETE.json.
+    Completion receipts: 1B pods w0 .. w7 2026-11-28 23:07Z to 2026-11-29 20:37Z; 5B pods s1, s3, s4, s5, s7, s8, s11
+    2026-11-29 08:22Z to 2026-11-30 01:37Z and e7 2026-11-29 07:56Z. 29 supervisor dirs
+    `.scale_train_supervisors/chess-rls20e-<pod>-20261128/`. W&B ids unchanged (`rls-<run name>`).
+- **Results** (validation pass@1 %, 300 B1 puzzles x 32 samples; the 2M column is the 32-sample re-validation of the
+  2M checkpoint at the restart; "peak" is the run's highest validation over 0 to 8M with its rollouts; source: the
+  runs' `best.json`):
+
+  | model | rollouts per update | lr | 2,097,152 | 4,194,304 | 6,291,456 | 8,388,608 | peak |
+  |---|---|---|---|---|---|---|---|
+  | 20M 1B | 256 | 8e-5 | 48.0 | 45.2 | 51.5 | 54.1 | 60.0 at 1,540,096 |
+  | 20M 1B | 512 | 8e-5 | 62.8 | 47.6 | 52.3 | 54.3 | 64.5 at 1,802,240 |
+  | 20M 1B | 1,024 | 8e-5 | 62.8 | 64.7 | 63.8 | 41.4 | 65.6 at 5,505,024 |
+  | 20M 1B | 2,048 | 8e-5 | 60.6 | 63.3 | 64.1 | 62.1 | 65.0 at 6,815,744 |
+  | 20M 1B | 4,096 | 8e-5 | 58.1 | 63.9 | 64.5 | 65.3 | 66.2 at 8,126,464 |
+  | 20M 1B | 1,024 | 1.13e-4 | 62.2 | 40.4 | 46.7 | 51.2 | 64.5 at 2,359,296 |
+  | 20M 1B | 2,048 | 1.13e-4 | 62.0 | 62.8 | 59.2 | 49.9 | 65.5 at 4,718,592 |
+  | 20M 1B | 4,096 | 1.13e-4 | 60.5 | 63.6 | 64.3 | 63.5 | 65.9 at 7,077,888 |
+  | 20M 5B | 256 | 8e-5 | 73.9 | 77.2 | 76.6 | 75.3 | 78.9 at 6,029,312 |
+  | 20M 5B | 512 | 8e-5 | 76.3 | 79.1 | 78.6 | 80.0 | 80.1 at 7,864,320 |
+  | 20M 5B | 1,024 | 8e-5 | 75.0 | 77.3 | 79.6 | 79.6 | 80.1 at 7,864,320 |
+  | 20M 5B | 2,048 | 8e-5 | 73.3 | 75.5 | 77.8 | 78.2 | 78.8 at 6,553,600 |
+  | 20M 5B | 4,096 | 8e-5 | 70.8 | 73.6 | 75.7 | 77.2 | 77.2 at 8,126,464 |
+  | 20M 5B | 1,024 | 1.13e-4 | 74.7 | 76.8 | 77.8 | 77.7 | 78.2 at 7,602,176 |
+  | 20M 5B | 2,048 | 1.13e-4 | 75.0 | 76.7 | 78.4 | 79.7 | 80.2 at 7,864,320 |
+  | 20M 5B | 4,096 | 1.13e-4 | 70.1 | 67.1 | 0.0 | stopped | 71.4 at 2,031,616 |
+
+  All eight 1B runs and seven 5B runs reached 8,388,608 rollouts (reason `max_steps`). The 5B run at batch 4,096 and
+  1.13e-4 collapsed (score 0.0) and was stopped by `--collapse` at 6,553,600 rollouts.
+  - The frontier bends. Best smoothed score per budget on the page (data built 2026-12-04 22:37Z), 20M-1B: 63.11 at
+    2,097,152 (batch 512 at 8e-5), 63.99 at 3,145,728 and 64.48 at 4,194,304 (1,024 at 8e-5), 64.80 at 6,291,456 and
+    65.76 at 8,388,608 (4,096 at 8e-5, 2.32e6 trained TFLOPs): +2.65 points for the last two doublings. 20M-5B: 76.34
+    at 2,097,152 (512 at 8e-5), 77.17 at 3,145,728 (1,024 at 8e-5), 78.35 at 4,194,304 (512 at 8e-5), 78.96 at
+    6,291,456 and 79.38 at 6,553,600 (1,024 at 8e-5); the 5B's fits end at 6,553,600 because one of its eight cells
+    stopped there. Fits of the best score against rollouts from 16,384 on: the sigmoid leaves a weighted rms
+    residual of 0.62 points for the 20M-1B and 0.58 for the 20M-5B, the log-linear fit 1.53 and 0.99; the sigmoid's
+    asymptote is 69.5 +- 0.3 (20M-1B) and 87.0 +- 0.7 (20M-5B).
+  - The best batch keeps growing with the budget: for the 20M-1B the best cell moves from batch 512 at 2M to 1,024
+    at 3M to 4M and 4,096 at 6M to 8M (at 6M and 8M the largest batch of the grid, so the band is no longer
+    bracketed there and those budgets are left out of the band-position fit).
+  - Late crashes: several 20M-1B runs lose 9 to 22 points long after their peak (batch 512 at 8e-5: 62.8 at 2M,
+    47.6 at 4M; batch 1,024 at 1.13e-4: 62.2, then 40.4; batch 1,024 at 8e-5: 63.8 at 6M, 41.4 at 8M; batch 2,048 at
+    1.13e-4: 59.2, then 49.9), without tripping the collapse stop. Among these eight runs the crash comes earlier
+    the smaller the batch and the higher the rate. These crashes are the subject of the entry of 2026-11-29 (score
+    centering and no-std restarts).
+- **Status:** done. The 8M budget for the 20M became the standard RL budget of that size on 2026-12-01 (entry
+  2026-11-28, scaling laws and standard budgets).
+
+## 2026-11-27 — chess distillation code: on-policy distillation in `fastrl.py` (`--teacher`, PG-k1 in the TIS form; `--distill-loss`, `--off-policy-steps`, `--lr-decay`) and `plans/opd_plan.py` (done)
+
+- **Goal (user):** on-policy distillation inside the chess RL trainer, so that RL of a small model can be compared with RL
+  of a bigger model distilled into the small one at matched training FLOPs (the chess version of the math OPD runs). On
+  2026-12-04 the user asked for loss and schedule variants, to test whether the 500-step distillation is under-trained.
+- **Config (what the code does):**
+  - `fastrl.py --teacher DIR` (PG-k1, **TIS form**; written 2026-11-27, committed 2026-11-30 as `2297c88e`): on-policy
+    distillation instead of GRPO. The teacher (fp16, same vocabulary and dataset build, both asserted) scores the sampled
+    tokens in the update's micro-batches. Each trained token's advantage is its own
+    clip(log pi_teacher - log pi_rollout, -5, 5) (`K1_CLIP = 5.0`), the negative k1 estimate of KL(pi || pi_teacher):
+    no reward, no group normalisation, every row trained. The loss (PPO clip x truncated importance weight, `tis_cap`
+    2.0 in the chess configs), the mini-batches and the warmup are the RL ones; the judge's scores are logged only.
+    The teacher's forward counts in the training TFLOPs (`tflops/teacher`, included in `tflops/total`) and its time in
+    `timing_s/reward`. Logged: `distill/k1` (token mean of log pi_rollout - log pi_teacher) and `distill/k1_clipfrac`
+    (share of tokens with |k1| > 5). The checkpoint stores `teacher`; a resume with another `--teacher` fails an assert.
+  - `--distill-loss rkl` (`625bbc50`): instead of the policy gradient, each sampled token's loss is the exact reverse KL
+    of the next-token distributions, sum_v pi(v) (log pi(v) - log pi_teacher(v)) over the whole vocabulary, on the
+    student's own rollouts, token-meaned over the mini-batch; no clip, no TIS.
+    `model.Qwen2.train_logprobs(..., full=True)` returns the whole next-token distribution. Logged as `distill/rkl`.
+    The checkpoint stores `distill_loss`.
+  - `--distill-loss fkl` and the first `--off-policy-steps N` (`c4784ff5`): the exact forward KL,
+    sum_v pi_teacher(v) (log pi_teacher(v) - log pi(v)), logged as `distill/fkl`; steps 1..N sampled their rollouts
+    from the teacher (its own `model.Decoder`) with the same loss in both phases. This version was replaced 8 minutes
+    later.
+  - `--off-policy-steps N` as kept (`5252d9b3`): steps 1..N sample from the teacher and minimise the exact forward KL on
+    the teacher's sequences; later steps sample from the student and use `--distill-loss`. The optimizer state carries
+    over; with `--warmup-updates W` the lr ramps again over the first W updates after the switch. `distill/off_policy`
+    logs the phase. There is no "hybrid" loss value: the two-phase recipe is `--off-policy-steps N --distill-loss rkl`.
+  - `--lr-decay F` (`86e2d561`; needs `--warmup-updates`): after the warmup the lr falls on a cosine from lr to F x lr at
+    the run's last update (`--steps`); with `--off-policy-steps` the schedule runs once per phase. `actor/lr` logs the
+    optimizer's lr. The checkpoint stores `lr_decay`.
+  - `plans/opd_plan.py` (first version in `2297c88e`, then `87a83e84`, `33d025d9`, `04dff113`, `b2897e13`): plans for the
+    B1 distillation of the 5B ladder's RL checkpoints. Recipe: `--minibatches 1 --n 1` (one sample per prompt, one
+    optimizer step per batch), mb 32 and 128 prompts, lr 2x the student's lower RL rate (20M student 1.6e-4; 50M and 100M
+    students 1.13e-4), 250 steps, 10 warmup updates then constant, validation every 25 steps on 300 puzzles x 32 samples,
+    every validation's weights kept, `--collapse 0.5`, `--fast`. Generators: `opd_plans` (one run per one-GPU pod),
+    `node_plan` (one packed 8-GPU pod, 6 runs per GPU, 7 GB sampler budget each), `node1_plan` (4 GPUs: base and
+    first-checkpoint teachers, 12 runs, and four 20M mb-128 runs continued to 2,000 steps), `node2_plan` (the 200M
+    teacher into the 20M / 50M / 100M 5B bases). The plan gate adds the teacher tests to the RL gate. The later band,
+    start-matched and same-size waves build the same command from their own wave scripts with `--steps 500`.
+  - Known limits (stated by the session that wrote the 12-04 flags): `--distill-loss fkl` alone (on-policy forward KL)
+    was never used in a run. `--lr-decay` together with `--off-policy-steps` is implemented, not tested and never run
+    (`test_lr_decay` covers one phase). `--lr-decay` with a resume at a larger `--steps` is not intended: the schedule is
+    computed from `--steps`, and the resume assert checks `lr_decay` but not `--steps`.
+  - **IcePop form: not on the trunk.** An IcePop form of `--teacher` was drafted on 2026-12-03 as uncommitted edits to
+    `fastrl.py` and `tests/test_fastrl.py` on top of `b2897e13` in the `rl-distill-opd` worktree (file times 17:32Z and
+    17:33Z; saved as `icepop-uncommitted-on-b2897e13.patch` in the 2026-12-04 cleanup backup): advantage
+    clip(log pi_teacher - log pi_old, -5, 5), and the token weight pi_old / pi_rollout where it lies in [0.5, 2] and 0
+    outside, in place of TIS; a resume assert refuses `--teacher` checkpoints written before it. It was never run on a
+    pod (single-process tests only: 23 passed), it is not on the trunk, and whether to commit it is a pending user
+    decision. Every chess distillation run in this log used the TIS form.
+- **Code:** `2297c88e` (2026-11-30 20:28Z, branch `jiahaoz-opd`): `fastrl.py --teacher`, its tests and the first
+  `plans/opd_plan.py`; the fastrl and test changes are the 2026-11-27 working-tree files copied unchanged.
+  `87a83e84`, `33d025d9` (11-30), `04dff113` (11-30 23:19Z), `b2897e13` (12-01 00:22Z): `plans/opd_plan.py` only.
+  Branch `jiahaoz-opd-rkl` (from `b2897e13`, tip `86e2d561`, on origin): `625bbc50` (12-04 04:38Z), `c4784ff5` (06:39Z),
+  `5252d9b3` (06:47Z), `48314f56` (07:23Z, test helper only), `86e2d561` (19:22Z). All are in the trunk through the merge
+  of `jiahaoz-opd-rkl`. Commits pinned by pods: `33d025d9`, `04dff113`, `b2897e13` (B1 distillation nodes); `b2897e13`
+  (B2 / B3 / B4 distillation waves, the B3 start-matched and same-size waves, the 2,000-step continuation wave);
+  `625bbc50` (waves `b3rklw1`, `b3lrw5`); `c4784ff5` (cancelled wave `b3hybw2`); `5252d9b3` (wave `b3hybw3`);
+  `86e2d561` (wave `b3cosw4`).
+- **Scripts:** `synth/fastrl.py`, `synth/model.py` (`train_logprobs(full=)`), `synth/plans/opd_plan.py`. Tests:
+  `synth/tests/test_fastrl.py` (`test_teacher_logprobs_are_the_sampled_tokens`,
+  `test_opd_moves_the_student_to_the_teacher`, `test_train_logprobs_full_holds_the_sampled_ones`,
+  `test_kl_loss_is_the_exact_kl`, `test_opd_rkl_moves_the_student_to_the_teacher`,
+  `test_off_policy_steps_sample_from_the_teacher`, `test_lr_decay`) and `synth/tests/test_chess.py`
+  (`test_teacher_scores_the_sampled_tokens`).
+- **Runs:** two local smoke runs on one devbox GPU on 2026-11-27 (21:21Z to 21:26Z), outputs under `/tmp/jw_opd`
+  (no longer present on 2026-12-04; W&B was off). Teacher: `best_hf` of the 1B run
+  `200m_1B_noinj_b128x4_n16_lr5.66e-05_lv`; student: `chess/bases/cot410noinj_20m_1B@1875`; data `chess_rlb_b1full`;
+  `--batch 128 --minibatches 4 --n 16 --micro 32 --lr 1.6e-4 --fast --decode-mem-gb 20 --val-n 1`, 3 steps (2,048
+  rollouts per step). No ScaleTrain run belongs to this entry; the experiments that used the code have their own entries.
+- **Results:**
+
+  | 200M -> 20M smoke (2026-11-27) | Value |
+  |---|---|
+  | `distill/k1` at the first step | 0.43 nats per token |
+  | Tokens at the +-5 clip | 2% |
+  | Peak GPU memory (20 GB sampler budget) | 19.7 GB |
+  | Time per step | about 20 s |
+  | Training TFLOPs per step | 2,393, of which the teacher's forward 1,645 (about 2/3) |
+  | Cost against an RL step, per rollout | about 3.4x |
+  | Validation pass@1 % (1 sample per puzzle, noisy) | 23.7 -> 35.0 in 3 steps |
+
+  Tests: on 2026-11-27 the `--teacher` draft passed 23 single-GPU `test_fastrl.py` tests and 2 chess tests; the 2-GPU
+  tests were not run. On 2026-12-04 `tests/test_fastrl.py` on 2 GPUs: 30 passed at `625bbc50`, 32 passed at `c4784ff5`,
+  10 failed at `5252d9b3` as committed (the hand-built trainer of the test helper `dp_update` lacked attributes; fixed by
+  `48314f56`), 33 passed in 22 minutes on the tree that became `86e2d561`. None of these were re-run for this entry.
+- **Status:** done. Open: the IcePop decision above.
+
+## 2026-11-26 — chess RL: batch size x learning rate, 200M 1B, two-phase grid with a batch-size prediction written before phase B (done 2026-11-27 16:07Z)
+
+- **Goal:** the fourth model size, at a fraction of a full grid's cost, and a test of the scaling law as a recipe:
+  run a small sweep (small batches, short budget, all rates), pick the rates from it, predict the best batch size at
+  the large budgets from the fitted band position, then run the large budgets and compare.
+- **Config:**
+  - Base `chess/bases/cot410noinj_200m_1B@1875` (the 200M pretrained on 1B tokens, the cot410 noinj SFT at step
+    1875), data `chess_rlb_b1full`. GRPO, PPO clip x TIS cap 2, group size 16, 4 updates per step, constant lr after
+    the 10-update warmup, seed 0, `--fast`, `--decode-mem-gb 60`, micro-batch 16 rows, one run per GPU,
+    `--patience 1000000`, `--collapse 0.5`. Validation on 300 B1 puzzles x 32 samples at log-spaced budgets, about two
+    per doubling (`G_AT`: 4,096, 6,144, 8,192, 12,288, ... 393,216, 524,288, 786,432, 1,048,576, 1,572,864, then the
+    run's budget; a run takes the multiples of its step); every validation's weights kept (`--save-val-ckpts`). The
+    runs are named `_lv` for the log-spaced validations.
+  - Phase A (`giant_a_plans()`, 25 runs): batch 32, 64, 128, 256, 512 rollouts per update by all five rates 4e-5 ..
+    1.6e-4, to 2^18 = 262,144 rollouts.
+  - Rate choice (`choose_giant_lrs()`): per rate, the best batch's score (smoothed over three neighbouring
+    validations) at each budget from 65,536 to 262,144, averaged over those budgets; the two adjacent rates with the
+    highest sum go to phase B. Recomputed from the phase-A validations in the runs' `best.json`: 81.87 (4e-5), 82.01
+    (5.66e-5), 81.95 (8e-5), 81.11 (1.13e-4), 79.59 (1.6e-4); the pair 5.66e-5 + 8e-5 wins by 0.08 points over 4e-5 +
+    5.66e-5.
+  - Phase B (`giant_b_plans()`, 16 jobs): all eight batch sizes, 32 .. 4,096, at 5.66e-5 and 8e-5 (`G_LRS`), to
+    `G_BUDGET`: 2^21 rollouts from batch 128, 2^20 at 64, 2^19 at 32. The ten phase-A runs at those rates continue
+    from 262,144 in their run dirs (COMPLETE.json moved to `COMPLETE_256k.json` on S3 at 2026-11-26 17:18Z; checked
+    on one run prefix); the six runs at batch 1,024, 2,048 and 4,096 are new.
+- **Code:** branch `jiahaoz`. Phase A `d69b9d8b` (2026-11-26 05:49Z). Phase B `0ce3f2d9` (17:18Z, which sets `G_LRS`
+  to the chosen rates).
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`giant_a_plans()`, `giant_b_plans()`, `choose_giant_lrs()`, `g_job()`,
+  `g_name()`, `lv_job()`, `pack2()`, `G_AT`, `G_A_PROMPTS`, `G_A_BUDGET`, `G_BUDGET`, `G_LRS`, `GIANT_BASE`,
+  `GIANT_MICRO`), `synth/fastrl.py`, `synth/reports/rls_report.py` + `rls_report.html` (the 200M section). The
+  prediction is the figs original `figs/giant_prediction_20261126T1822Z.json`; the script that wrote it is not
+  verified and is not in the repo.
+- **Runs:** 31 run dirs `200m_1B_noinj_b<P>x4_n16_lr<lr>_lv` under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, W&B ids `rls-<run name>`. Phase A: pods
+  chess-rls200-a0 .. a12 (25 runs: two per 2-GPU pod, a12 with a single run), submitted 2026-11-26 05:50Z, completion
+  receipts 10:59Z to 17:08Z.
+  Phase B: pods chess-rls200-b0 .. b7 submitted 17:19Z; b4 (batch 512) and b5 (batch 1,024) stayed queued, were
+  resubmitted with borrowing false as b4d and b5d at 18:19Z, stayed queued again, and were split into the one-GPU
+  pods b4x, b4y and b5x (21:19Z) and b5y (22:19Z). Completion receipts 2026-11-26 21:54Z to 2026-11-27 16:07Z.
+  Supervisor state `.scale_train_supervisors/chess-rls200-<pod>-20261126/` (27 dirs). 30 runs have reason
+  `max_steps` (12 at 2,097,152 rollouts, 2 at 1,048,576, 2 at 524,288, 14 phase-A-only runs at 262,144) and one
+  `collapse` (batch 32 at 1.6e-4, stopped at 98,304).
+- **Results** (validation pass@1 %, 300 B1 puzzles x 32 samples, seed 0; each cell is the run's highest validation /
+  its last validation; phase-A-only cells end at 262,144 rollouts; step-0 validation 65.8; source: the runs'
+  `best.json`):
+
+  | rollouts per update | lr 4e-5 (to 262k) | 5.66e-5 | 8e-5 | 1.13e-4 (to 262k) | 1.6e-4 (to 262k) | budget at 5.66e-5 and 8e-5 |
+  |---|---|---|---|---|---|---|
+  | 32 | 79.4 / 76.4 | 76.7 / 53.1 | 74.6 / 24.3 | 71.9 / 0.0 | 67.6 / 17.2 (collapsed at 98,304) | 524,288 |
+  | 64 | 81.3 / 73.8 | 78.2 / 72.3 | 77.8 / 51.2 | 74.4 / 41.0 | 71.2 / 0.0 | 1,048,576 |
+  | 128 | 82.0 / 82.0 | 83.0 / 78.8 | 80.8 / 65.1 | 77.1 / 67.1 | 76.0 / 56.3 | 2,097,152 |
+  | 256 | 84.0 / 84.0 | 86.1 / 86.1 | 82.6 / 75.6 | 79.8 / 79.8 | 75.9 / 73.1 | 2,097,152 |
+  | 512 | 82.7 / 82.7 | 88.1 / 88.1 | 87.1 / 87.1 | 82.2 / 82.2 | 81.0 / 79.3 | 2,097,152 |
+  | 1,024 | - | 88.6 / 88.6 | 87.6 / 87.6 | - | - | 2,097,152 |
+  | 2,048 | - | 89.9 / 89.9 | 88.3 / 88.3 | - | - | 2,097,152 |
+  | 4,096 | - | 88.5 / 88.5 | 87.7 / 87.7 | - | - | 2,097,152 |
+
+  The best cell at 2,097,152 rollouts is batch 2,048 at 5.66e-5: 89.9 (89.27 smoothed on the page, after 3.717e6
+  trained TFLOPs), from 65.8 before RL. Small batches at these rates fall apart late in the run (batch 32 at 8e-5:
+  74.6 at its peak, 24.3 at 524k).
+- **The prediction** (`figs/giant_prediction_20261126T1822Z.json`, field `made` "2026-11-26 18:03 UTC", file written
+  18:22Z, before any phase-B run had finished): the band position B/lr^2 fitted against rollouts on the 11 phase-A
+  budgets 8,192 to 262,144, in log10: free fit slope 0.5855, intercept 8.0095; with the slope fixed at 2/3,
+  intercept 7.630. Predicted batch = band position x lr^2, rounded to the grid; both fits give the same grid batch
+  in all six cases. Outcome, from the page data built 2026-12-04 22:37Z (smoothed = mean of three neighbouring
+  validations, as in the fits; raw = the single validation at the budget):
+
+  | budget | lr | predicted batch (unrounded, slope 2/3 / free) | its smoothed score | best batch, smoothed | points lost, smoothed | best batch, raw | points lost, raw |
+  |---|---|---|---|---|---|---|---|
+  | 524,288 | 5.66e-5 | 1,024 (889 / 731) | 86.28 | 1,024 (86.28) | 0.00 | 1,024 (86.10) | 0.00 |
+  | 524,288 | 8e-5 | 2,048 (1,775 / 1,461) | 85.35 | 512 (86.23; batch 1,024: 86.08) | 0.88 | 1,024 (86.41) | 1.34 |
+  | 1,048,576 | 5.66e-5 | 1,024 (1,411 / 1,098) | 88.03 | 2,048 (88.09) | 0.06 | 2,048 (88.61) | 0.65 |
+  | 1,048,576 | 8e-5 | 2,048 (2,818 / 2,193) | 87.32 | 2,048 (87.32) | 0.00 | 2,048 (87.49) | 0.00 |
+  | 2,097,152 | 5.66e-5 | 2,048 (2,239 / 1,647) | 89.27 | 2,048 (89.27) | 0.00 | 2,048 (89.95) | 0.00 |
+  | 2,097,152 | 8e-5 | 4,096 (4,473 / 3,291) | 87.20 | 2,048 (87.98) | 0.78 | 2,048 (88.26) | 0.56 |
+
+  The predicted batch is the best one in 3 of the 6 checks. With the raw validations it is one grid rung (a factor 2)
+  off in the other 3; with the smoothed scores it is one rung off in 2 and two rungs off in 1 (524,288 at 8e-5,
+  where batch 512 and 1,024 are 0.15 points apart). Training at the predicted batch instead of the best one costs at
+  most 0.88 points smoothed and 1.34 points raw. The session's own summary ("exact or one rung off in 6 of 6 checks,
+  at most 0.9 points behind") combines the raw rung count with the smoothed loss. A batch size extrapolated 2x to
+  8x in rollouts beyond the small sweep lands on or next to the best grid batch.
+- **Status:** done. The 200M's fits are in the entry of 2026-11-28 (scaling laws). The two-phase protocol was reused
+  for the 5B ladder (entry 2026-11-30).
+
+## 2026-11-26 — chess RL: a second seed with log-spaced validations for the small batches of four grids, `_lv` (done 17:03Z)
+
+- **Goal:** every grid so far has one training seed, and its runs validate every 32,768 rollouts, so the budgets below
+  64k rollouts have few points. Run the small batches of the 20M-1B, 20M-5B, 50M and 100M grids again with seed 1 up
+  to 524,288 rollouts, validated at log-spaced budgets (about two per doubling, the same for every batch size), to
+  measure the seed-to-seed spread of a cell and to give the fits more budgets between 4k and 524k. The exact wording
+  of the user's request is not verified.
+- **Config:** per model the batch sizes 32, 64, 128, 256, 512 rollouts per update (2 to 32 prompts x 16), plus batch
+  16 for the 20M-1B, by all five rates 4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4: 30 + 25 + 25 + 25 = 105 runs. Bases
+  `chess/bases/cot410noinj_{20m_1B,20m_5B,50m_1B,100m_1B}@1875`, data `chess_rlb_b1full`. `--seed 1`, budget 2^19 =
+  524,288 rollouts (`LV_BUDGET`), validations at 4,096, 6,144, 8,192, 12,288, 16,384, 24,576, 32,768, 49,152, 65,536,
+  98,304, 131,072, 196,608, 262,144, 393,216 and 524,288 rollouts (`LV_AT`; a run takes those that are multiples of
+  its step of 64 x prompts rollouts), 32 samples per puzzle (`--val-n 32`), every validation's weights kept
+  (`--save-val-ckpts`), `--warmup-updates 10`, `--fast`, `--patience 1000000`, `--collapse 0.5`, the grids' GRPO
+  recipe otherwise. Packing: 20M-1B and 20M-5B two runs per GPU (64 micro-batch rows, 24 GB sampler KV budget), 50M
+  two per GPU (16 rows, 16 GB), 100M one per GPU (24 rows, 60 GB); two GPUs a pod.
+- **Code:** `b92d8adb` on `jiahaoz` (2026-11-26 04:26Z).
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`lv_plans()`, `lv_name()`, `LV`, `LV_AT`, `LV_BUDGET`),
+  `synth/fastrl.py`, `synth/reports/rls_report.py` (merges a cell's seeds).
+- **Runs:** 105 run dirs `<size>_<1B|5B>_noinj_b<P>x4_n16_lr<lr>_lv` (sizes 20m_1B, 20m_5B, 50m_1B, 100m_1B) under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, W&B ids `rls-<run name>`. Pods chess-rlslv-v0 ..
+  v32 submitted 2026-11-26 04:27Z; v0 to v23 stayed queued, were stopped between 05:03Z and 05:15Z and relaunched on
+  borrowed capacity as v0b .. v23b at 05:22Z to 05:24Z; v24 to v32 ran as submitted (57 supervisor dirs
+  `.scale_train_supervisors/chess-rlslv-<pod>-20261126/`). Completion receipts 06:30Z to 17:03Z. 101 runs have reason
+  `max_steps` at 524,288 rollouts. Four stopped with `collapse`: 20M-1B batch 16 at 1.6e-4 (at 131,072 rollouts), 50M
+  batch 32 at 1.6e-4, 100M batch 32 at 1.13e-4 and at 1.6e-4 (each at 393,216). The 200M runs of 2026-11-26 also
+  carry the suffix `_lv` (log-spaced validations) but are seed 0 and belong to their own entry.
+- **Results** (seed 1 minus seed 0 of the same cell at the six power-of-two budgets from 16,384 to 524,288 rollouts,
+  pass@1 points; seed 0 is the grid's run, `_wu10` or `_fast`; computed from the runs' `best.json`. The last column
+  keeps the pairs whose two-seed mean is within 3 points of the budget's best, the best being the highest
+  single-seed score at that budget among the grid's cells with both seeds):
+
+  | grid | seed-0 validation samples | cells with both seeds | pairs | mean difference | median absolute difference | rms, all cells | rms, cells within 3 points of the budget's best |
+  |---|---|---|---|---|---|---|---|
+  | 20M 1B | 16 | 29 | 166 | -0.06 | 0.99 | 2.32 | 1.67 (54 pairs) |
+  | 20M 5B | 16 | 25 | 150 | -0.15 | 0.86 | 2.09 | 1.45 (68 pairs) |
+  | 50M 1B | 32 | 20 | 120 | -0.08 | 0.79 | 1.85 | 1.21 (65 pairs) |
+  | 100M 1B | 32 | 25 | 148 | -0.06 | 0.90 | 3.67 | 1.18 (78 pairs) |
+
+  Two seeds of a near-best cell differ by 1.2 to 1.7 points rms at one budget, more than the validation's sampling
+  noise (0.3 to 0.5 points rms, entry 2026-11-25, rescore.py), so the training seed is the main noise in "best cell
+  at a budget". The largest differences (up to 11.5 points for the 20M-1B, 37.4 for the 100M) are cells at rates
+  above the batch's best, where a run's late decline starts at a different time for each seed.
+- **Where the page uses it** (page data built 2026-12-04 22:37Z): a cell with both seeds shows the mean of the two at
+  the budgets both have and each seed alone elsewhere: 29 cells of the 20M-1B section, 25 of the 20M-5B, 20 of the
+  50M, 25 of the 100M. Cells that only the seed-1 runs cover are added: 20M-1B batch 16 at 4e-5 (to 524,288
+  rollouts; the best cell of the 20M-1B at 131,072 rollouts, 48.46 smoothed), and five 50M cells (1.6e-4 at batch 32
+  to 256, 4e-5 at batch 512).
+- **Status:** done.
+
+## 2026-11-25 — chess RL: batch size x learning rate, 100M 1B grid on fastrl --fast (done 2026-11-26 16:14Z)
+
+- **Goal:** the detailed grid for the 100M, the third model size, now affordable on `fastrl.py --fast` (2-3x faster
+  per GPU, the same algorithm). It replaces the wide grid stopped on 2026-11-24 (entry 2026-11-23, 100M wide grid).
+- **Config:**
+  - Base `chess/bases/cot410noinj_100m_1B@1875` (the 100M pretrained on 1B tokens, the cot410 noinj SFT at step
+    1875), data `chess_rlb_b1full`. GRPO, PPO clip x TIS cap 2, group size 16, 4 updates per step, constant lr after
+    the 10-update warmup (`--warmup-updates 10`), seed 0, `--patience 1000000`, `--collapse 0.5`, `--fast`,
+    `--decode-mem-gb 60`, micro-batch 24 rows, one run per GPU. Validation on 300 B1 puzzles x 32 samples
+    (`--val-n 32`) every 32,768 rollouts and at 8,192 and 16,384 for batches up to 512; every validation's weights
+    kept (`--save-val-ckpts`).
+  - First part (`big_plans()`, 32 runs): 8 batch sizes, 32 .. 4,096 rollouts per update, by the same four rates at
+    every batch size, 4e-5, 5.66e-5, 8e-5, 1.13e-4 (the best rate had stayed near 8e-5 at every budget for the 20M,
+    20M-5B and 50M, so the rates were not shifted with the batch). Budgets as the 50M's: 2^19 rollouts at batch 32,
+    2^20 at 64 to 256, 2^21 from 512.
+  - Completion (`big_extra_plans()`, 16 jobs, 2026-11-26): the 8 runs at batch 128 and 256 continued from 2^20 to 2^21
+    in their run dirs, so that the 2M budget brackets the band (their COMPLETE.json moved to `COMPLETE_1M.json` on S3
+    first, 2026-11-26 01:41Z to 01:42Z; checked on two run prefixes), and the fifth rate, 1.6e-4, added at every batch
+    size (8 new runs). Final budgets (`BIG_BUDGET`): 2^19 at batch 32, 2^20 at 64, 2^21 from 128.
+- **Code:** branch `jiahaoz`. `33952051` for the 32 runs of the first part; `69818657` for the completion.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`big_plans()`, `big_extra_plans()`, `big_job()`, `big_name()`,
+  `BIG_BASE`, `BIG_MICRO`, `BIG_BUDGET`), `synth/fastrl.py --fast`, `synth/reports/rls_report.py` + `rls_report.html`
+  (the 100M section of the page).
+- **Runs:** 40 run dirs `100m_1B_noinj_b<P>x4_n16_lr<lr>_fast` under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, W&B ids `rls-<run name>` in
+  `rl-distill/synth-chess-rls` (no renamed ids here: the two `-r2` ids belong to the stopped wide grid's batch-1,024
+  runs at 4e-5 and 8e-5). First part: pods chess-rls100f-h0 .. h15, submitted 2026-11-25 16:24Z to 16:25Z; h0 stayed
+  queued and was resubmitted as h0b on borrowed capacity at 17:20Z; completion receipts 2026-11-25 21:29Z to
+  2026-11-26 02:43Z. Completion: pods chess-rls100x-x0 .. x7, two runs each, submitted 2026-11-26 01:43Z, receipts
+  08:00Z to 16:14Z. Supervisor state `.scale_train_supervisors/chess-rls100f-<pod>-20261125/` and
+  `chess-rls100x-<pod>-20261126/`. Of the 40 runs 39 have reason `max_steps` (30 at 2,097,152 rollouts, 5 at
+  1,048,576, 4 at 524,288) and one `collapse` (batch 32 at 1.6e-4, stopped at 262,144).
+- **Results** (validation pass@1 %, 300 B1 puzzles x 32 samples, seed 0; each cell is the run's highest validation /
+  its last validation; step-0 validation 58.8; source: the runs' `best.json`):
+
+  | rollouts per update | budget | lr 4e-5 | 5.66e-5 | 8e-5 | 1.13e-4 | 1.6e-4 |
+  |---|---|---|---|---|---|---|
+  | 32 | 524,288 | 82.1 / 82.1 | 76.9 / 71.8 | 76.4 / 65.0 | 69.8 / 41.3 | 67.1 / 19.1 (collapsed at 262,144) |
+  | 64 | 1,048,576 | 83.8 / 83.1 | 83.2 / 80.9 | 77.4 / 72.9 | 74.4 / 59.4 | 71.4 / 39.1 |
+  | 128 | 2,097,152 | 87.1 / 86.7 | 85.3 / 84.1 | 82.6 / 81.3 | 78.7 / 70.5 | 75.0 / 53.6 |
+  | 256 | 2,097,152 | 87.6 / 87.3 | 85.8 / 85.1 | 86.1 / 83.7 | 83.4 / 80.6 | 79.4 / 75.1 |
+  | 512 | 2,097,152 | 86.5 / 86.4 | 87.0 / 85.7 | 86.5 / 85.2 | 86.6 / 85.6 | 84.5 / 83.0 |
+  | 1,024 | 2,097,152 | 84.9 / 84.8 | 85.3 / 85.1 | 86.9 / 86.1 | 86.3 / 86.3 | 87.3 / 86.1 |
+  | 2,048 | 2,097,152 | 84.9 / 84.4 | 86.2 / 85.4 | 85.6 / 85.5 | 87.0 / 86.5 | 86.8 / 86.3 |
+  | 4,096 | 2,097,152 | 84.1 / 84.1 | 84.3 / 83.9 | 84.2 / 84.0 | 83.0 / 81.4 | 82.8 / 60.7 |
+
+  Best cells at 2,097,152 rollouts: 87.3 (batch 256 at 4e-5), 86.7 (128 at 4e-5), 86.5 (2,048 at 1.13e-4), 86.4 (512
+  at 4e-5). The highest single validation is 87.6 at 1,835,008 rollouts (batch 256 at 4e-5). On the page (smoothed
+  over three neighbouring validations) the best cell at 2M is batch 256 at 4e-5 with 86.99 after 2.055e6 trained
+  TFLOPs, from 58.8 before RL. The near-best band is wide at 2M: eight cells, from batch 128 at 4e-5 to batch 2,048
+  at 1.6e-4, lie within 1.2 points of the best (the best included), along the diagonal on which the rate grows with
+  the batch. The scaling-law fits are in the entry of 2026-11-28 (scaling laws).
+- **Status:** done. Later: 71 validation checkpoints re-scored with 128 samples (entry 2026-11-25, rescore.py) and
+  25 seed-1 runs with log-spaced validations for batch 32 to 512 (entry 2026-11-26, `_lv`).
+
+## 2026-11-25 — chess RL: rescore.py, the near-best validation checkpoints re-scored with 128 samples per puzzle (done 2026-11-26 08:33Z)
+
+- **Goal:** the scaling-law fits pick the best cell at every budget from validations of 16 or 32 samples per puzzle,
+  so a near-tie between cells is decided by sampling noise. Re-score the checkpoints that compete for "best at a
+  budget" with 128 samples per puzzle, to check whether the picks and the fitted exponents move, and keep the
+  per-puzzle pass rates for later per-puzzle analysis. This is why `rescore.py` exists: `fastrl.py --save-val-ckpts`
+  (from the 50M grid on) keeps the weights of every validation, and `rescore.py` scores such weights again without
+  touching the run.
+- **Config:** `rescore.py --data data/chess_rlb_b1full --ckpts <run>/ckpts/r<rollouts> ... --out
+  runs/rescore/<model>/j<i> --n 128 --mem-gb 30` (`--seed` default 1234): each checkpoint scored on the run's 300 B1
+  validation puzzles with 128 samples per puzzle on the fast sampler. Checkpoints chosen: for each model, every
+  checkpoint whose validation is within 2 points of the best at one of the main budgets from 32k to 2M rollouts
+  (rule as stated in the session transcript on 2026-11-25; the selection script was not kept in the repo). 190
+  checkpoints: 58 of the 50M grid, 61 of the 20M-5B grid, 71 of the 100M `_fast` grid. The 20M-1B grid has no saved
+  validation weights and could not be re-scored. Two jobs share a GPU (share 0.5).
+- **Code:** branch `jiahaoz`. `rescore.py` is new in `59ba7d18` (2026-11-25 19:45Z), the commit pod chess-rescore1 ran.
+  Pods chess-rescore2 and chess-rescore2b ran `f61272eb` (2026-11-26 01:57Z), in which `rescore.py` is unchanged.
+- **Scripts:** `synth/rescore.py` (the name and CLI are frozen: plans on S3 name them),
+  `synth/reports/rls_report.py` (`rescored()` syncs `runs/rescore` and fills `RESCORED`; `one_run()` replaces a
+  validation's score by its re-scored one and records the sample count).
+- **Runs:** three pods, plans `s3://scale-ml/genai/rl-distill/synth/plans/chess-rescore{1,2,2b}.json`.
+  chess-rescore1: one dedicated 2-GPU pod, 26 jobs, 119 checkpoints (50M and 20M-5B), submitted 2026-11-25 19:46Z,
+  done 2026-11-26 00:50Z. chess-rescore2: 24 jobs, 71 checkpoints (100M), submitted 2026-11-26 02:50Z, still queued
+  at 03:40Z and stopped; resubmitted as chess-rescore2b at 03:50Z, done 08:33Z. Outputs:
+  `s3://scale-ml/genai/rl-distill/synth/runs/rescore/{50m,20m-5b,100m}/j<i>/<run>__r<rollouts, 8 digits>.json` (15 +
+  11 + 24 job dirs, 58 + 61 + 71 = 190 result files), each with the keys `ckpt`, `run`, `rollouts`, `n`, `puzzles`,
+  `seed`, `seconds`, `mean` (`score`, `closed_think`, `first_move`, `all_calls`) and `per_puzzle`; a job dir gets
+  `DONE.json` when all its checkpoints are scored.
+- **Results** (re-scored pass@1 minus the run's own validation at the same checkpoint, in points; computed from the
+  190 result files and the runs' `best.json`):
+
+  | grid | validation samples | checkpoints | mean difference | rms difference | largest absolute difference |
+  |---|---|---|---|---|---|
+  | 50M 1B | 32 | 58 | -0.07 | 0.28 | 0.71 |
+  | 20M 5B | 16 | 61 | -0.17 | 0.49 | 1.60 |
+  | 100M 1B `_fast` | 32 | 71 | -0.07 | 0.34 | 0.91 |
+
+  The differences are small: 0.3 points rms against a 32-sample validation and 0.5 against a 16-sample one, with a
+  mean of -0.1 to -0.2 (the checkpoints were chosen for their high validation scores, so a small negative mean is
+  expected). Effect on the fits, as recorded in the session transcript on 2026-11-26 03:15Z for the 50M
+  and 20M-5B and not recomputed here: refitting with the re-scored values moved every exponent by at most 0.02 (50M,
+  budgets up to 2M: band-position exponent 0.557 -> 0.555, best-batch exponent 0.641 -> 0.631; 20M-5B: band-position
+  exponent 0.584 -> 0.580), and the best cell changed at 4 of 14 budgets, each time between cells within about 0.5
+  points of each other. The same check for the 100M after chess-rescore2b is not verified.
+- **Status:** done. The page uses the re-scored values wherever a result file exists for a validation. No later
+  grid was re-scored; from the 200M on, runs validate with 32 samples at log-spaced budgets.
+
+## 2026-11-25 — chess RL: batch size x learning rate, 20M 5B grid (done 19:33Z)
+
+- **Goal:** the 20M-1B grid again on the 20M pretrained on 5B tokens: the same parameters and a better starting
+  model, to tell whether the position of the near-optimal band follows the model size or the starting score.
+- **Config:** base `chess/bases/cot410noinj_20m_5B@1875` (the 20M pretrained on 5B tokens, the same cot410 noinj SFT,
+  step 1875), data `chess_rlb_b1full`. The 20M-1B grid and budgets: 8 batch sizes, 32 .. 4,096 rollouts per update,
+  by the 5 rates 4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4 (40 cells), to 2^19 rollouts at batch 32, 2^20 at 64 and 128,
+  2^21 from 256. The 10-update warmup from the start (`--warmup-updates 10`), every validation's weights kept
+  (`--save-val-ckpts`), 16 validation samples per puzzle (the default; no `--val-n`), validation every 32,768
+  rollouts and at 8,192 and 16,384 for batches up to 512, seed 0, micro-batch 64 rows, `--patience 1000000`,
+  `--collapse 0.5`. A run gets a whole GPU with a 44 GB sampler KV budget from batch 512, or half a GPU with 24 GB
+  below; two GPUs a pod.
+- **Code:** branch `jiahaoz`. `84a07c07` for the first pods and their relaunches (generator `ea29ea58`, 2026-11-25
+  05:26Z). `a89ea8b4` for the seven pods relaunched at 16:03Z with `fastrl.py --fast` (= `--decode-rows
+  --decode-kernel --sort-rows --fast-ops`: a faster sampler and update, the same algorithm, merged from the fastrl
+  speed-up work that day): their plans hold 16 of the 40 runs (batch 256 at 5.66e-5
+  to 1.6e-4, batch 1,024 at 1.13e-4 and 1.6e-4, and all five rates at batch 2,048 and at 4,096). A run resumes from
+  its `ckpt.pt`, so those runs may have trained partly without and partly with `--fast`; how many steps each took on
+  which code is not verified.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`b5_plans()`, `b5_name()`, `B5_BASE`), `synth/fastrl.py`,
+  `synth/reports/rls_report.py` + `rls_report.html` (the 20M-5B section of the page).
+- **Runs:** 40 run dirs `20m_5B_noinj_b<P>x4_n16_lr<lr>_wu10` under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, W&B ids `rls-<run name>`. Pods (38 supervisor
+  dirs `.scale_train_supervisors/chess-rls5b-<pod>-20261125/`): f0 .. f14 submitted at 05:26Z; f0 to f3 ran, f4 to
+  f14 stayed queued, were stopped at 06:03Z and resubmitted as f4s .. f14s at 06:20Z; five more relaunches: f9t
+  submitted 07:20Z (f9s stopped 07:19Z), f14t started 07:19Z and stopped at 07:20Z with no submission recorded (no
+  `monitor.log`), f14u submitted 07:21Z (f14s stopped 07:19Z), f7t 08:49Z (f7s stopped 08:49Z) and f7u 09:49Z (f7t
+  stopped 09:49Z); the reasons are not verified; the pods with unfinished runs were stopped at 15:37Z and
+  relaunched at 16:03Z as f4f .. f9f and f14f with `--fast`. All 40 runs reached their budget (25 at 2,097,152
+  rollouts, 10 at 1,048,576, 5 at 524,288); the first COMPLETE.json was written at 12:21Z and the last pod finished
+  at 19:33Z.
+- **Results** (validation pass@1 %, 300 B1 puzzles x 16 samples, seed 0; each cell is the run's highest validation /
+  its validation at the cell's budget; step-0 validations read 38.1 to 38.9; source: the runs' `best.json`,
+  16-sample records):
+
+  | rollouts per update | budget | lr 4e-5 | 5.66e-5 | 8e-5 | 1.13e-4 | 1.6e-4 |
+  |---|---|---|---|---|---|---|
+  | 32 | 524,288 | 67.9 / 67.9 | 66.4 / 65.9 | 63.2 / 61.3 | 53.2 / 46.0 | 47.3 / 30.3 |
+  | 64 | 1,048,576 | 72.5 / 72.3 | 72.3 / 72.3 | 68.7 / 67.0 | 63.4 / 55.7 | 56.9 / 41.9 |
+  | 128 | 1,048,576 | 72.2 / 71.6 | 73.9 / 73.9 | 72.8 / 71.7 | 68.9 / 68.4 | 63.0 / 62.5 |
+  | 256 | 2,097,152 | 74.7 / 74.1 | 75.7 / 75.2 | 76.3 / 74.0 | 75.4 / 71.9 | 70.0 / 64.8 |
+  | 512 | 2,097,152 | 73.6 / 73.6 | 74.6 / 73.5 | 76.9 / 76.5 | 76.3 / 75.0 | 74.9 / 74.7 |
+  | 1,024 | 2,097,152 | 70.8 / 70.2 | 73.1 / 73.0 | 75.4 / 74.7 | 74.7 / 74.7 | 76.4 / 75.2 |
+  | 2,048 | 2,097,152 | 69.9 / 69.8 | 71.8 / 71.8 | 73.6 / 72.6 | 75.0 / 74.2 | 77.0 / 76.0 |
+  | 4,096 | 2,097,152 | 65.9 / 65.8 | 68.3 / 68.3 | 71.7 / 71.1 | 71.4 / 70.4 | 70.2 / 67.7 |
+
+  Best cells at 2,097,152 rollouts: 76.5 (batch 512 at 8e-5), 76.0 (2,048 at 1.6e-4), 75.2 (256 at 5.66e-5) and 75.2
+  (1,024 at 1.6e-4). The highest single validation is 77.0 at 1,998,848 rollouts (batch 2,048 at 1.6e-4). On the page
+  (smoothed over three neighbouring validations) the best cell at 2M is batch 512 at 8e-5 with 76.34 after 5.96e5
+  trained TFLOPs, from 38.6 before RL; the 20M-1B reaches 63.11 at 2M from 27.85. The band of near-best cells lies
+  along the same diagonal as the 20M-1B's (the best rate grows with the batch); its position is a little lower in
+  B/lr^2 (5.45e10 against 7.85e10 at 1M rollouts, entry of 2026-11-28, scaling laws), so at a fixed batch the 5B
+  model prefers a slightly higher rate.
+- **Status:** done. Later: 61 validation checkpoints re-scored with 128 samples (entry 2026-11-25, rescore.py), 25
+  seed-1 runs with log-spaced validations for batch 32 to 512 (entry 2026-11-26, `_lv`), and eight cells continued
+  from 2M to 8M rollouts (entry 2026-11-28).
+
+## 2026-11-25 — chess RL speed: `fastrl.py --fast`, 2-3x per step at the same numerics (done)
+
+- **Goal (user):** the RL sweeps spend most of their time sampling; try every speed-up that leaves the numerics as they
+  are, find the best combination for the 50m / 100m / 200m at large batches, benchmark on ScaleTrain, and tell the sweep
+  session (tmux `rl-distill-scaling`) how to use it.
+- **Where the time went (H100, 50m, 16,384 rollouts per step, the current code):** sampling 70%, validation 21%, the
+  update 8% (W&B means of the 50m grid). In the sampler: 38% moving caches to host memory and back (it admitted every
+  prompt that fits at the first 256 cache slots, 569 groups, when 61 fit at full length), 44% of the cache slots read
+  were of finished rows, 7% graph captures; the reads themselves ran at 2.5-2.7 TB/s of an H100's 3.35.
+- **What changed (branch `fastrl-opt`, worktree `/mnt/efs/jasonwei/rl-distill-fastrl`; defaults unchanged, all behind
+  `fastrl.py --fast` = `--decode-rows --decode-kernel --sort-rows --fast-ops`):**
+  - `model.Decoder(rows=True)`: one cache per row; finished rows leave at the next compaction (before every cache
+    growth, and once half the rows are done); a chunk admits the prompts that fit at the slots per row the last chunk
+    held (`_peak`; kept across calls and in the checkpoint), so nothing moves to host memory (still the fallback).
+  - `model.Decoder(kernel=True)` + `attn.py`: the cache read as one Triton kernel per layer for the prompts and one for
+    the rows, each to its own length (finished rows: nothing), float32 sums; 3.0-3.1 TB/s. The step's CUDA graph is
+    captured only when the layout changes.
+  - `fastrl.py --sort-rows`: micro-batches of rows sorted by context length, each row with its own prompt
+    (`Qwen2.train_logprobs` takes a row -> prompt index and the rows' lengths).
+  - `fastrl.py --fast-ops` + `ops.py`: the training forward's RMS norms, rotations and MLP gates as one-pass Triton
+    kernels with their backward (the compiled `rms` / `rotate` were 35-40% of the update's GPU time). float32: equal
+    to 3e-6; float16: the rotation is bit-identical, the norm differs by rare 1-ulp roundings.
+  - `torch.cuda.empty_cache()` between sampling and the update (the sampler's budget can stay at 60 GB).
+- **Same numerics:** the sampler's distribution is unchanged (sampled log-probs against `train_logprobs`: mean |diff|
+  5e-4, as before; scores and lengths the same); the update is the same up to float16 rounding (gradient of one step:
+  within the tolerance of the micro-batch-split test). End to end, 64 steps of 1,024 rollouts from the same seed, old
+  against new settings, validation pass@1 % at 0 / 16k / 32k / 49k / 65k rollouts (300 puzzles x 16; noise about 0.7):
+  20m seed 0: 28.4 34.0 36.6 38.9 42.9 old, 26.8 34.1 37.9 39.4 40.6 new; seed 1: 27.3 34.1 38.5 38.1 40.5 old, 27.6
+  35.2 38.3 39.5 40.6 new; 50m seed 0: 55.5 65.0 67.6 69.9 72.1 old, 55.5 65.6 69.6 71.3 72.5 new.
+- **Gradient check on chess rollouts** (the same weights and rollouts, the old update against `--sort-rows --fast-ops`):
+  one optimizer step: relative difference 3e-3, cosine 0.999995 (50m, 200m); the four updates of a step: cosine 0.99997
+  (50m), 0.9997 (200m), as with sorting alone (float16 rounding carried through the updates).
+- **Results (one H100, the first steps from the SFT base, 4 updates per step, group 16; means of steps 2-3):**
+
+  | Model | Rollouts per step | Before: step (sampling + update) | `--fast`: step (sampling + update) | Step | Sampling | Update | Sampled tokens/s |
+  |---|---|---|---|---|---|---|---|
+  | 20m | 256 | 6.8 s (5.8 + 0.9) | 3.1 s (2.5 + 0.5) | **2.2x** | 2.3x | 1.9x | 111k |
+  | 20m | 1,024 | 12.3 s (8.6 + 3.3) | 6.7 s (4.9 + 1.3) | **1.8x** | 1.7x | 2.5x | 230k |
+  | 20m | 4,096 | 47 s (37 + 8.6) | 21 s (14.7 + 4.2) | **2.3x** | 2.5x | 2.1x | 307k |
+  | 20m | 16,384 | 231 s (183 + 41) | 79 s (57 + 14.6) | **2.9x** | 3.2x | 2.8x | 317k |
+  | 50m | 256 | 12.6 s (10.2 + 2.2) | 6.3 s (4.8 + 1.4) | **2.0x** | 2.1x | 1.6x | 60k |
+  | 50m | 1,024 | 26 s (17.9 + 7.2) | 13.7 s (9.7 + 3.6) | **1.9x** | 1.8x | 2.0x | 118k |
+  | 50m | 4,096 | 123 s (92 + 30) | 46 s (33 + 11.8) | **2.7x** | 2.8x | 2.5x | 139k |
+  | 50m | 16,384 | 581 s (451 + 122) | 178 s (127 + 44) | **3.3x** | 3.6x | 2.8x | 144k |
+  | 100m | 256 | 13.8 s (10.3 + 3.4) | 6.7 s (5.0 + 1.6) | **2.0x** | 2.1x | 2.0x | 58k |
+  | 100m | 1,024 | 36 s (23 + 11.7) | 15.8 s (10.3 + 5.1) | **2.3x** | 2.3x | 2.3x | 112k |
+  | 100m | 4,096 | 145 s (102 + 41) | 55 s (35 + 17.9) | **2.6x** | 2.9x | 2.3x | 131k |
+  | 100m | 16,384 | 668 s (487 + 174) | 215 s (139 + 69) | **3.1x** | 3.5x | 2.5x | 133k |
+  | 200m | 256 | 24 s (18.2 + 5.4) | 12.5 s (9.0 + 3.4) | **1.9x** | 2.0x | 1.6x | 32k |
+  | 200m | 1,024 | 84 s (58 + 25) | 30 s (19.8 + 10.2) | **2.8x** | 2.9x | 2.5x | 57k |
+  | 200m | 4,096 | 331 s (238 + 91) | 119 s (77 + 40) | **2.8x** | 3.1x | 2.3x | 59k |
+  | 200m | 16,384 | 1,525 s (1,156 + 361) | 447 s (294 + 146) | **3.4x** | 3.9x | 2.5x | 62k |
+
+  "Before" = the sweeps' settings; `--fast` with `--decode-mem-gb 60`, the same micro-batches. More GPUs and one validation:
+
+  | Model (16,384 rollouts per step) | 1 GPU | 2 GPUs | 4 GPUs |
+  |---|---|---|---|
+  | 50m | 178 s | 93 s | 50 s |
+  | 100m | 215 s | — | 60 s |
+  | 200m | 447 s | 233 s | 123 s |
+
+  | Model | 300 puzzles x 16: before | `--fast` | 300 x 32: before | `--fast` |
+  |---|---|---|---|---|
+  | 20m | 65 s | 24 s | 102 s | 43 s |
+  | 50m | 121 s | 46 s | 250 s | 83 s |
+  | 100m | 140 s | 49 s | 278 s | 91 s |
+  | 200m | 294 s | 98 s | 655 s | 189 s |
+
+- **Best setting per model and batch size:** the same everywhere: `--fast --decode-mem-gb 60` (full GPU) with the
+  sweeps' micro-batches (20m 64, 50m 32, 100m 24) and 16 for the 200m. No subset of the four parts was faster in any
+  comparison (sampler layouts from 32 to 16,384 rollouts per step on the 50m and 200m; `--fast-ops` on / off at 4,096
+  and 16,384 on every size: 1.6-2.0x on the update). A 68 GB budget is within 1-3% (and leaves 3 GB free); micro-batches
+  a third larger give 1-4%; twice the 200m's runs out of memory.
+- **Not adopted:** continuous refill (the other session measured it slower).
+- **Left for the sweep's owner:** the validation cadence (still every 32,768 rollouts: with `--fast`, 10-13% of a
+  16,384-rollout-per-step run's time at 16 samples per puzzle, 17-21% at 32) and whether
+  the large batches take more than one GPU.
+- **Scripts:** `synth/bench_step.py` (a step by part; `--profile`), `bench_sampler.py` (the sampler by part),
+  `bench_attend.py`, `bench_ops.py` (the kernels against what they replace), `devloop.py` (a dev pod's task queue).
+  Pods `synth-fo-dev{1,2,3}` (2 + 4 + 4 GPUs), stopped after the benchmarks. Tests: `tests/test_rows.py` (CPU: the
+  layouts against each other, admission, ragged rows), `test_model.py` (kernels against references, the decoder in every
+  layout), `test_fastrl.py` (the update's invariance to sorting and ops, `--fast` train / resume).
+
+---
+
+## 2026-11-24 — chess RL: the 20M 1B grid rerun with a 10-update warmup, `_wu10` (done 2026-11-25 09:34Z; these runs are the page's 20M-1B cells)
+
+- **Goal:** remove the warmup handicap of the full grid. The original runs ramp the learning rate over 20 steps = 80
+  updates, whatever the batch size, so a run loses about 40 x (rollouts per update) of effective rollouts: at batch
+  4,096 the warmup alone is 327,680 rollouts. That biases the small budgets against large batches and so biases the
+  fitted growth of the best batch with compute. Rerun every cell with a warmup counted in updates. The redo also
+  adds a small-batch corner next to the grid's small-batch, high-rate edge (batch 16; lr 2.26e-4 at batch 32 and 64);
+  who asked for the corner and why is not verified.
+- **Config:**
+  - New flag `fastrl.py --warmup-updates W`: the lr is lr x min(1, u / W) for the u-th optimizer update, instead of
+    the 20 warmup steps. All reruns use W = 10 (`WU`). Everything else as the full grid: base
+    `chess/bases/cot410noinj_20m_1B@1875`, data `chess_rlb_b1full`, GRPO with group size 16, 4 updates per step,
+    constant lr, seed 0, 16 validation samples, validation every 32,768 rollouts and at 8,192 and 16,384 where the
+    batch allows, `--patience 1000000`, `--collapse 0.5`. No validation weights were kept (`--save-val-ckpts` not set).
+  - Step 1, the redo (`redo_plans()`, 46 jobs): the 40 grid cells to `redo_budget` = the first validation budget at or
+    above 400 x rollouts per update, where the old warmup costs at most 10%: 16,384 / 32,768 / 65,536 / 131,072 /
+    229,376 / 425,984 / 819,200 / 1,638,400 rollouts for batch 32 / 64 / 128 / 256 / 512 / 1,024 / 2,048 / 4,096. Plus
+    6 corner runs to 2^17 = 131,072 rollouts (`CORNER`, `CORNER_LR`): batch 16 (1 prompt x 16) at 5.66e-5, 8e-5,
+    1.13e-4 and 1.6e-4, and lr 2.26e-4 at batch 32 and at batch 64. Packing (`REDO_SHARE`): batch 16 to 64 four per
+    GPU with a 12 GB sampler KV budget, batch 128 and 256 two per GPU with 24 GB, larger batches one GPU with 60 GB.
+  - Step 2, the continuation (`cont_plans()`, 40 jobs, 2026-11-24 22:48Z): the 40 grid reruns continue in their run
+    dirs to the cell's full budget (2^19 at batch 32, 2^20 at 64 and 128, 2^21 from 256), so that a cell is one run
+    with one warmup from 0 to its budget. Each rerun's COMPLETE.json was first moved to `COMPLETE_redo.json` on S3
+    (2026-11-24 22:46Z to 22:47Z; checked on 11 of the 40 run prefixes).
+- **Code:** branch `jiahaoz`. `--warmup-updates` and its test (`warmup_updates`, added to the plans' test gate
+  `GATE_WU`) are in `5ef7150f` (2026-11-24 04:19Z). The redo pods were first submitted at 04:22Z on `5ef7150f` and
+  failed their test gate (04:38Z to 04:41Z); they were retried by their supervisors at 04:44Z to 04:46Z on the same
+  `5ef7150f` (attempt 2; the launcher pins the commit in the supervisor's relaunch command), relaunched at 04:51Z to
+  04:52Z on `edfe2ed8` (pods r0 to r6 retried at 05:02Z, attempt 2, same commit), and relaunched at 05:05Z to 05:06Z
+  and, all but r4, at 05:49Z to 06:02Z on `84a07c07`, the commit the reruns trained on. What failed in the gate is
+  not verified. The continuation pods ran `84a07c07` (the generator is `97a99337`, the memory fix `c42cf90d`).
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`redo_plans()`, `redo_job()`, `redo_budget()`, `cont_plans()`, `WU`,
+  `CORNER`, `CORNER_LR`, `REDO_SHARE`, `GATE_WU`), `synth/fastrl.py`, `synth/tests/test_fastrl.py`,
+  `synth/reports/rls_report.py` (`cell()` merges a cell's original and rerun).
+- **Runs:** 46 run dirs `20m_1B_noinj_b<P>x4_n16_lr<lr>_wu10` (P = prompts per update, 1 .. 256) under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, W&B ids `rls-<run name>`. Redo: 15 pods
+  chess-rls20r-r0 .. r14 (supervisor state `.scale_train_supervisors/chess-rls20r-<pod>-20261124/`), completion
+  receipts 2026-11-24 06:28Z to 15:58Z. Continuation: pods chess-rls20c-c0 .. c13 submitted 22:48Z; several runs ran
+  out of GPU memory (c5 failed), so c0 to c9, c12 and c13 were stopped at 23:02Z to 23:04Z and relaunched as c0b ..
+  c9b, c12b, c13b and c14b between 23:02Z and 23:18Z with a 44 GB KV budget for a run on a whole GPU and at most two
+  runs per GPU at 24 GB; c10 and c11 ran as first submitted (27 supervisor dirs in all). Completion receipts
+  2026-11-25 01:01Z to 09:34Z. At the end of this experiment 45 runs had reason `max_steps` (25 at 2,097,152 rollouts,
+  10 at 1,048,576, 5 at 524,288, 5 corner runs at 131,072) and one had `collapse` (batch 16 at 1.6e-4, stopped at
+  131,072). Eight of the 2M runs were later continued to 8,388,608 (entry 2026-11-28).
+- **Results** (validation pass@1 %, 300 B1 puzzles x 16 samples, seed 0; each cell is the run's highest validation /
+  its validation at the cell's budget; source: the runs' `best.json`, 16-sample records):
+
+  | rollouts per update | budget | lr 4e-5 | 5.66e-5 | 8e-5 | 1.13e-4 | 1.6e-4 | 2.26e-4 |
+  |---|---|---|---|---|---|---|---|
+  | 16 | 131,072 | - | 47.2 / 45.8 | 37.3 / 32.8 | 32.9 / 11.1 | 27.6 / 6.8 | - |
+  | 32 | 524,288 | 54.1 / 54.1 | 49.0 / 45.8 | 47.5 / 44.0 | 39.9 / 29.5 | 35.4 / 19.6 | 31.4 / 17.8 (131k) |
+  | 64 | 1,048,576 | 59.6 / 59.6 | 59.1 / 57.8 | 53.4 / 50.5 | 48.6 / 35.6 | 42.7 / 31.3 | 35.8 / 29.3 (131k) |
+  | 128 | 1,048,576 | 60.0 / 60.0 | 58.6 / 58.1 | 58.3 / 57.5 | 51.6 / 50.5 | 48.6 / 41.7 | - |
+  | 256 | 2,097,152 | 62.9 / 61.5 | 62.9 / 62.2 | 60.0 / 47.9 | 57.9 / 51.2 | 55.8 / 43.1 | - |
+  | 512 | 2,097,152 | 61.9 / 61.9 | 62.8 / 62.0 | 64.5 / 63.1 | 61.0 / 55.9 | 57.3 / 50.7 | - |
+  | 1,024 | 2,097,152 | 59.7 / 59.3 | 62.6 / 61.4 | 63.9 / 62.4 | 63.7 / 62.6 | 61.3 / 59.4 | - |
+  | 2,048 | 2,097,152 | 57.2 / 56.7 | 59.5 / 59.4 | 63.0 / 60.6 | 62.5 / 62.5 | 63.0 / 63.0 | - |
+  | 4,096 | 2,097,152 | 52.6 / 52.4 | 56.8 / 56.4 | 58.5 / 58.5 | 60.5 / 60.5 | 61.3 / 60.4 | - |
+
+  Best cells at a budget: at 2,097,152 rollouts 63.1 (batch 512 at 8e-5), 63.0 (2,048 at 1.6e-4), 62.6 (1,024 at
+  1.13e-4), 62.5 (2,048 at 1.13e-4); at 1,048,576 rollouts 60.3 (512 at 1.13e-4), 60.0 (128 at 4e-5), 59.9 (1,024 at
+  1.6e-4), 59.6 (512 at 8e-5); at 524,288 rollouts 55.7 (512 at 8e-5), 55.2 (256 at 1.13e-4), 55.0 (256 at 8e-5),
+  54.9 (64 at 5.66e-5). The highest single validation up to 2M is 64.5 at 1,802,240 rollouts (batch 512 at 8e-5).
+
+  What the warmup changed: the best score over the five grid rates at a batch size and budget, original run ->
+  rerun (pass@1 %; at 16,384 rollouts the batch-256 originals at 4e-5, 8e-5 and 1.6e-4 first validate at 32,768,
+  so those three cells take their `_early` rerun, entry 2026-11-23):
+
+  | budget | batch 256 | 512 | 1,024 | 2,048 | 4,096 |
+  |---|---|---|---|---|---|
+  | 16,384 | 32.5 -> 37.3 | 30.5 -> 33.6 | - | - | - |
+  | 32,768 | 37.2 -> 39.7 | 35.4 -> 37.0 | 29.4 -> 37.4 | 28.5 -> 33.1 | 27.3 -> 30.2 |
+  | 65,536 | 41.1 -> 42.8 | 39.9 -> 41.3 | 36.4 -> 41.6 | 32.5 -> 37.4 | 29.0 -> 34.7 |
+  | 131,072 | 47.2 -> 47.6 | 46.1 -> 46.9 | 41.9 -> 45.1 | 37.1 -> 42.6 | 32.7 -> 39.4 |
+  | 262,144 | 50.6 -> 50.7 | 50.0 -> 51.3 | 47.8 -> 49.5 | 46.3 -> 48.3 | 39.0 -> 45.2 |
+  | 524,288 | 54.7 -> 55.2 | 54.1 -> 55.7 | 55.3 -> 54.9 | 52.6 -> 54.8 | 49.4 -> 49.3 |
+  | 1,048,576 | 60.8 -> 59.4 | 60.0 -> 60.3 | 59.5 -> 59.9 | 59.0 -> 59.5 | 55.3 -> 56.1 |
+  | 2,097,152 | 62.0 -> 62.2 | 61.5 -> 63.1 | 63.1 -> 62.6 | 62.0 -> 63.0 | 61.5 -> 60.5 |
+
+  The gain is largest for large batches at small budgets (batch 1,024 at 32,768 rollouts: 29.4 -> 37.4; batch 4,096
+  at 131,072: 32.7 -> 39.4) and is mostly gone by 524k rollouts. At batch 32 to 128 the two warmups agree within 2.3
+  points at every budget from 16,384 rollouts (2.6 at 8,192 for batch 128: 31.0 -> 33.6), with either sign (for
+  example batch 64: 35.9 -> 37.9 at 16,384, 54.6 -> 54.9 at 524,288).
+  Cell by cell at the cell's budget the original and the rerun still differ, by a median of 1.1 points over the 25
+  cells with a 2M budget and by up to 6.8 points (batch 256 at 8e-5, 41.1 against 47.9, both sliding from a peak of
+  about 60): the size of the run-to-run difference of a single run at a single validation.
+- **Where the page uses it** (page data built 2026-12-04 22:37Z): each of the 40 grid cells of the 20M-1B section shows
+  its `_wu10` run for every budget after step 0 (`redo` status done up to the cell's budget in all 40), and the corner
+  cells show their `_wu10` runs. For batches up to 512 the cell is the mean of the `_wu10` run (seed 0) and the
+  seed-1 `_lv` run at the budgets both have (entry 2026-11-26). The original 20-step-warmup runs supply only the six
+  first-grid cells at 1e-5 and 2e-5. So every 20M-1B scaling-law fit is on 10-update-warmup runs. `rls_report.cell()`
+  shows the rerun as far as it has reached and the original after; before the continuation (from `a6637c3d`,
+  2026-11-24 05:13Z) that meant the rerun below `redo_budget` and the original from it on, which is what the page's
+  prose paragraph "Warmup correction" still says.
+- **Status:** done. All later 20M and larger grids use `--warmup-updates 10` from the start.
+
+## 2026-11-24 — chess RL: batch size x learning rate, 50M 1B grid (done 2026-11-25 07:39Z)
+
+- **Goal (user):** the batch size x learning rate laws at a second model size. After stopping the 100M wide grid the
+  user chose the 50M, pretrained on 1B tokens and on B1 for consistency with the 20M, and the detailed grid straight
+  away (no sparse first pass).
+- **Config:**
+  - Base `chess/bases/cot410noinj_50m_1B@1875` (the 50M pretrained on 1B tokens, the cot410 noinj SFT at step 1875),
+    data `chess_rlb_b1full` (24,800 B1 training puzzles, 300 B1 validation puzzles). Recipe as the 20M grid (GRPO,
+    PPO clip x TIS cap 2, group size 16, 4 updates per step, constant lr, seed 0, `--patience 1000000`,
+    `--collapse 0.5`), on `fastrl.py` with the FLOPs standard (zero-advantage groups left out of the update).
+  - Grid: 8 batch sizes, 32 .. 4,096 rollouts per update, by 4 rates a factor sqrt 2 apart (`mid_lrs`): 4e-5, 5.66e-5,
+    8e-5, 1.13e-4 up to batch 256, and 5.66e-5, 8e-5, 1.13e-4, 1.6e-4 from batch 512 (the band shifted one rung up
+    along the 20M's diagonal). 32 cells. Budgets (`MID`): 2^19 rollouts at batch 32, 2^20 at 64 to 256, 2^21 from 512.
+  - New in this grid: 32 validation samples per puzzle instead of 16 (`--val-n 32`), every validation's weights kept
+    (`--save-val-ckpts`, `ckpts/r<rollouts>/` in the run dir), and the 10-update warmup (`--warmup-updates 10`).
+    Validation every 32,768 rollouts and at 8,192 and 16,384 for batches up to 512.
+  - Packing: a whole GPU with 32 micro-batch rows and a 60 GB sampler KV budget from batch 128; two runs per GPU with
+    16 rows and 16 GB at batch 32 and 64. Each job runs the `test_fastrl.py` gate first (`GATE_WU`).
+- **Code:** branch `jiahaoz`. The flags `--val-n` and `--save-val-ckpts` and the generator are in `79126c5d`
+  (2026-11-24 01:28Z). First submission at 01:30Z on `3c10dbcd`, with the 20-step warmup and the plain run names.
+  Restarted from scratch with the 10-update warmup as `_wu10`: submitted 04:40Z on `adf1007e` (test gate failed,
+  04:42Z to 04:43Z), 04:50Z on `edfe2ed8` (failed again), 05:04Z on `84a07c07`, the commit all results come from.
+  What failed in the gate is not verified.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`mid_plans()`, `mid_job()`, `mid_lrs()`, `MID`, `MID_BASE`, `MID_MICRO`,
+  `MID_VAL_N`, `run_name(size="50m")`), `synth/fastrl.py`, `synth/reports/rls_report.py` + `rls_report.html` (the 50M
+  section of the page).
+- **Runs:** 32 run dirs `50m_1B_noinj_b<P>x4_n16_lr<lr>_wu10` under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, W&B ids `rls-<run name>` in
+  `rl-distill/synth-chess-rls`. Pods: 14 borrowed 2-GPU pods chess-rls50m-{m32, m64, m128a, m128b, m256a, m256b,
+  m512a, m512b, m1024a, m1024b, m2048a, m2048b, m4096a, m4096b} (supervisor state
+  `.scale_train_supervisors/chess-rls50m-<pod>-20261124/`). All 32 have COMPLETE.json with reason `max_steps`, written
+  between 2026-11-24 15:29Z and 2026-11-25 07:39Z: 16 at 2,097,152 rollouts, 12 at 1,048,576, 4 at 524,288. The 32
+  abandoned 20-step-warmup runs of the first submission remain on S3 under the plain names
+  `50m_1B_noinj_b<P>x4_n16_lr<lr>`; they reached 8,192 to 294,912 rollouts (best.json last written 04:01Z to 04:37Z)
+  and have no COMPLETE.json.
+- **Results** (validation pass@1 %, 300 B1 puzzles x 32 samples, seed 0; each cell is the run's highest validation /
+  its validation at the cell's budget; step-0 validations read 55.6 or 56.3; source: the runs' `best.json`):
+
+  | rollouts per update | budget | lr 4e-5 | 5.66e-5 | 8e-5 | 1.13e-4 | 1.6e-4 |
+  |---|---|---|---|---|---|---|
+  | 32 | 524,288 | 79.9 / 77.1 | 75.9 / 68.0 | 70.6 / 63.1 | 64.5 / 43.7 | - |
+  | 64 | 1,048,576 | 81.6 / 81.1 | 79.2 / 75.5 | 73.4 / 70.8 | 70.8 / 52.5 | - |
+  | 128 | 1,048,576 | 80.9 / 79.7 | 80.2 / 78.7 | 79.1 / 75.2 | 74.6 / 69.4 | - |
+  | 256 | 1,048,576 | 81.6 / 81.4 | 80.7 / 80.2 | 80.4 / 79.1 | 78.6 / 78.6 | - |
+  | 512 | 2,097,152 | - | 82.8 / 82.3 | 83.4 / 82.9 | 82.2 / 80.8 | 78.8 / 76.3 |
+  | 1,024 | 2,097,152 | - | 82.5 / 82.5 | 84.7 / 83.6 | 84.2 / 82.2 | 83.1 / 82.0 |
+  | 2,048 | 2,097,152 | - | 81.7 / 81.7 | 82.4 / 82.0 | 82.6 / 81.9 | 83.5 / 82.8 |
+  | 4,096 | 2,097,152 | - | 81.1 / 81.1 | 81.0 / 80.8 | 82.2 / 82.2 | 83.5 / 83.5 |
+
+  Best cells at 2,097,152 rollouts: 83.6 (batch 1,024 at 8e-5), 83.5 (4,096 at 1.6e-4), 82.9 (512 at 8e-5), 82.8
+  (2,048 at 1.6e-4). The highest single validation is 84.7 at 1,441,792 rollouts (batch 1,024 at 8e-5). On the page
+  (smoothed over three neighbouring validations) the best cell at 2M is batch 1,024 at 8e-5 with 84.03 after 1.159e6
+  trained TFLOPs, from 56.1 before RL. As for the 20M, the best batch grows with the budget and the best rate grows
+  with the batch; rates above a batch's best fall back late in the run (batch 32 at 1.13e-4: 64.5 at its peak, 43.7 at
+  524k). The scaling-law fits are in the entry of 2026-11-28 (scaling laws).
+- **Status:** done. Later additions to the 50M section of the page: 58 validation checkpoints re-scored with 128
+  samples (entry 2026-11-25, rescore.py) and 25 seed-1 runs with log-spaced validations for batch 32 to 512 (entry
+  2026-11-26, `_lv`), which add five cells outside this grid (1.6e-4 at batch 32 to 256, 4e-5 at batch 512).
+
+## 2026-11-24 — chess RL speed: continuous-refill sampler, benchmarked against the chunked sampler (done: slower, not adopted)
+
+- **Goal:** faster rollout sampling for the running batch size x learning rate sweep. The chunked sampler decodes a
+  chunk of prompts until its longest response ends, so the tail of each chunk runs with few live rows. Continuous
+  refill keeps one layout full: finished groups are dropped and new prompts admitted while the others keep decoding.
+  The session's estimate before the measurement was 1.5x to 2.5x. The measurement was to decide whether the 20M
+  continuations and the 50M batch-2,048 and 4,096 runs would switch to it.
+- **Config:**
+  - Refill as implemented (`model.Decoder(refill=True, refill_rows=k)`): one layout holds as many groups as fit in the
+    memory budget at the full response width; each prompt is split into groups of gcd(n, k) rows that share a copy of
+    its prompt cache. At segment boundaries, once finished groups are `REFILL_FRAC` = 0.125 of the layout, they are
+    dropped and new groups admitted. Attention reads the groups in at most `READ_BUCKETS` = 4 runs of similar age,
+    each up to its oldest group's response slots. The sampling distribution is the same as the chunked layout's.
+  - Benchmark (`bench_refill.py`): one `generate()` of 1,024 prompts x 16 rollouts (one batch-1,024 step of the 50M
+    runs) from `chess/bases/cot410noinj_50m_1B@1875` on `chess_rlb_b1full`, one H100 per run, sampler memory budget
+    60 GB. Per path: wall time, response tokens per second, mean sampled length, mean score, and the sampled tokens'
+    log-probs against `train_logprobs` on the first 8 prompts; every path draws its rows with the same seed.
+  - Two runs on one dedicated 2-GPU pod: `b1024` (`--prompts 1024 --n 16 --mem-gb 60 --refill-rows 4 8 16`: the chunked
+    path and refill with 4, 8 and 16 rows per group) and `b1024_bk2` (`--no-chunked --buckets 2 --refill-rows 4 8`:
+    refill with 2 read runs instead of 4).
+- **Code:** branch `jiahaoz`, both commits ancestors of the trunk. `9ec7ca06` (2026-11-24 22:05Z, "WIP ... benchmark
+  snapshot"): `model.py` +181 / -29 lines, `bench_refill.py` (78 lines), `tests/test_refill.py` (123 lines); the pod
+  ran this commit (archive `s3://scale-ml/genai/rl-distill/code/rl-distill-code-9ec7ca06.tar.gz`). `97a99337`
+  (22:49Z) added `fastrl --refill-rows`, off by default. No plan ever passed `--refill-rows`, so no training run used
+  refill.
+- **Scripts:** at these commits `synth/bench_refill.py` and `synth/tests/test_refill.py` (later moved to
+  `synth/bench/bench_refill.py`). Plan `s3://scale-ml/genai/rl-distill/synth/plans/synth-bench-refill.json`; launched
+  with `launch_synth_st.sh`, tag `synth-bench-refill` (supervisor dir
+  `.scale_train_supervisors/synth-bench-refill-20261124/`).
+- **Runs:** 2 benchmark runs, `s3://scale-ml/genai/rl-distill/synth/runs/bench_refill/{b1024, b1024_bk2}/` (`job.log`
+  written 22:42Z and 22:24Z), launched 2026-11-24 at about 22:06Z.
+- **Results** (session report of 2026-11-24 22:49Z, read from the transcript; the `job.log` files were not re-read for
+  this entry):
+
+  | Sampler | Tokens per second | Time for 1,024 x 16 rollouts | Mean score | Mean response length (tokens) |
+  |---|---|---|---|---|
+  | Chunked (in use) | 43,200 | 426 s | 0.586 | 1,118 |
+  | Refill, 4 / 8 / 16 rows per group | 37,100 to 37,900 | 483 to 494 s | 0.581 to 0.582 | about 1,117 |
+  | Refill with fewer read runs (run `b1024_bk2`, the other GPU) | 40,500 to 41,900 | 439 to 453 s | 0.581 to 0.587 | about 1,119 |
+
+  Refill samples the same as the chunked sampler (scores and lengths agree within random variation) and is 3% to 14%
+  slower in tokens per second: refilling costs more per step than it saves on the tail of each chunk.
+- **Status:** done, not adopted. The chunked sampler stayed in use; the 20M continuations were launched on it and the
+  50M runs were left running. The speed-up that was adopted later is `fastrl.py --fast` (entry of 2026-11-25, which
+  carries the one-line note on refill). The refill path stayed in the code switched off (`fastrl --refill-rows`,
+  `model.Decoder(refill=...)`, `bench/bench_refill.py`, `tests/test_refill.py`) until the cleanup of 2026-12-04, which
+  removes it from the trunk; it remains in the history at `97a99337` and under the tag `archive/jiahaoz-20261204`.
+
+## 2026-11-23 — chess RL: batch size x learning rate, 100M 1B, wide grid (stopped 2026-11-24 about 01:00Z; replaced by the `--fast` grid of 2026-11-25)
+
+- **Goal:** the 20M's preliminary wide grid at a second model size, to see where the good region of batch size and
+  learning rate lies for a larger model before a finer grid. The user's wording of the request is not verified.
+- **Config:** base `chess/bases/cot410noinj_100m_1B@1875` (the 100M pretrained on 1B tokens, the same cot410 noinj
+  SFT), data `chess_rlb_b1full`, the 20M grid's recipe (GRPO, group size 16, 4 updates per step, 20 warmup steps,
+  constant lr, seed 0, validation on 300 B1 puzzles x 16 samples every 32,768 rollouts, `--patience 1000000`,
+  `--collapse 0.5`). 4 batch sizes, 64, 256, 1,024 and 4,096 rollouts per update (4, 16, 64, 256 prompts x 16), by 4
+  rates, 2e-5, 4e-5, 8e-5, 1.6e-4 (`WIDE_LRS`): 16 runs. Budgets 2^20 rollouts, 2^21 at batch 4,096 (`WIDE`).
+  Micro-batch 24 rows; sampler KV budget 12 GB at batch 64 (two runs per GPU) and 40 GB otherwise (`WIDE` and the
+  plans on S3). The first code with the FLOPs standard: `fastrl.py` from `80ba29b7` leaves zero-advantage groups out
+  of the update and of the FLOPs count. A `tests/run.py` job ran first in pod w64 (output `runs/test_fastrl/80ba29b7`).
+- **Code:** branch `jiahaoz`. `45c510ce` for the first submission at 19:34Z; `6344fd83` for the 19:49Z resubmission as
+  borrowed 2-GPU pods with every run on one GPU; `a19791ef` for pod w1024c at 21:51Z (the two renamed W&B ids below).
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`wide_plans()`, `wide_job()`, `WIDE`, `WIDE_LRS`, `RENAMED`,
+  `wandb_id()`), `synth/fastrl.py`.
+- **Runs:** 16 run dirs `100m_1B_noinj_b{4,16,64,256}x4_n16_lr{2e-05,4e-05,8e-05,0.00016}` under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`. Pods: 11 tags chess-rls100m-{w64, w256a, w256b,
+  w1024a, w1024b, w1024c, w1024d, w4096a, w4096b, w4096c, w4096d} (supervisor state
+  `.scale_train_supervisors/chess-rls100m-<pod>-20261123/`); w1024d, w4096c and w4096d held 2-GPU runs and were
+  stopped while queued.
+  - **The two renamed W&B ids:** the batch-1,024 runs at 4e-5 and 8e-5 (`100m_1B_noinj_b64x4_n16_lr4e-05`,
+    `100m_1B_noinj_b64x4_n16_lr8e-05`) started on 2 GPUs and were restarted on one, and their first W&B runs were
+    deleted. W&B refuses to create a run under a deleted run's id, so `rl_scale_plan.RENAMED` lists the two names and
+    `wandb_id()` appends `-r2`: their W&B runs are `rls-100m_1B_noinj_b64x4_n16_lr4e-05-r2` and
+    `rls-100m_1B_noinj_b64x4_n16_lr8e-05-r2` in `rl-distill/synth-chess-rls`. Every other run of the batch size x
+    learning rate grids of 2026-11-23 to 11-28 has the id `rls-<run name>`, including the later `_fast` runs at the
+    same two cells (their names differ, so `RENAMED` does not match them).
+- **Results** (partial; each run's last validation, pass@1 % on 300 B1 puzzles x 16 samples, at the rollouts it had
+  reached; step-0 validations 59.6 to 60.1; source: the runs' `best.json`, last written 2026-11-24 00:47Z to 01:18Z):
+
+  | rollouts per update | lr 2e-5 | 4e-5 | 8e-5 | 1.6e-4 |
+  |---|---|---|---|---|
+  | 64 | 79.0 at 196,608 | 80.4 at 196,608 | 77.6 at 196,608 (peak 79.0 at 98,304) | 54.6 at 196,608 (peak 69.9 at 32,768) |
+  | 256 | 80.2 at 458,752 | 82.8 at 458,752 | 81.0 at 393,216 | 79.0 at 360,448 |
+  | 1,024 | 73.9 at 294,912 | 73.9 at 163,840 | 77.0 at 163,840 | 81.6 at 327,680 |
+  | 4,096 | 62.0 at 163,840 | 64.0 at 163,840 | 64.9 at 131,072 | 68.4 at 131,072 |
+
+  No run reached its budget, so the table does not compare cells at equal rollouts.
+- **Status:** stopped by the user on 2026-11-24 in favor of the 50M detailed grid (entry 2026-11-24): the 100M already
+  starts high on B1 (the memory note of the decision says 56%; these runs' step-0 validations read 59.6 to 60.1). The
+  supervisors stopped between 00:08Z and 01:03Z; no run has a COMPLETE.json. The page does not show this grid
+  (`rls_report.SHOWN`). The partial run dirs remain on S3 under the plain names. The 100M was run again on 2026-11-25
+  as a detailed grid under the names `..._fast` (entry 2026-11-25).
+
+## 2026-11-23 — chess code: review of the unpushed synth code, then the squashed push to origin/jiahaoz (done; six findings left open)
+
+- **Goal (user):** review the chess code that was not yet on the remote, then push it as a few commits that hold only
+  the required code plus the progress log, leaving the other session's RL batch size x learning rate sweep out.
+- **Config (the review):** one reviewer agent (ml-code-reviewer) read the diff `origin/jiahaoz..jiahaoz` (local tip
+  `4155cf7c`), the training code first and the data generation code second, from 21:04Z to 21:13Z. It ran no tests
+  (even the CPU subset of the suite sets up an NCCL process group), so every finding comes from reading the code. The
+  last full test pass before the push was on `06e96561` (2026-11-20 23:18Z, devbox, NCCL P2P disabled): 61 single-GPU
+  tests and 14 two-GPU fastrl tests; after it, on `35301836`, only `test_pretrain` and `test_sft` ran (20 passed).
+- **Code:** pushed to `origin/jiahaoz` at 21:23Z as a fast-forward `48cc0fe0 -> 3d2f2ebc`, five commits built with git
+  plumbing on the local branch `jiahaoz-squash`:
+
+  | Commit | Content | Files | Lines |
+  |---|---|---|---|
+  | `0a674e08` | chess pretraining from scratch on a trainer shared with SFT (`supervised.py`, `pretrain.py`, `corpus.py`, `pretrain_eval.py`, `bench_pretrain.py`, the 32m size in `model.py`, `sft.py` on the shared trainer, configs, tests, README) | 18 | +1,227 / -215 |
+  | `d28196f9` | SFT traces from our 410m (`cot_gen.py`, the two `chess_cot410_*` configs, `sft_plan_cot410.py`, `launch_small_sft.sh`, `cot410_results.py`) | 6 | +444 |
+  | `eaa8bc71` | RL on one rating band and its lr sweep (`fastrl.py` changes, `rl_bands.py`, `rl_band_data.py`, `rl_band_plan.py`) | 4 | +229 / -3 |
+  | `1318f435` | results pages (`chess_pretrain_report.*`, `rlb_report.*`) and `hf_upload.py` | 5 | +978 |
+  | `3d2f2ebc` | `PROGRESS_LOG.md` | 1 | +445 / -3 |
+
+  Total `48cc0fe0..3d2f2ebc`: 34 files, +3,323 / -221 lines. Paths are the pre-layout ones (`synth/<file>`); the move
+  into `plans/`, `reports/`, `datagen/`, `bench/` came later (`c430655a`).
+- **Left out of the push (the other session's work, user: "Leave out the other agent's work for now"):**
+  `rl_scale_plan.py`, `rls_report.py` / `.html`, its three `fastrl.py` changes with their tests (`--val-rollouts` /
+  `--collapse`, zero-advantage groups left out of the update, the loss-scale fix), `rl_bands.py --n-train 0`, and its
+  two log entries (the preliminary and the full 20M 1B grid). `fastrl.py`, `tests/test_fastrl.py` and `rl_bands.py`
+  went in as they stood before those edits. Check: `git diff --stat 3d2f2ebc 4155cf7c` lists exactly those 7 files
+  (+936 / -40).
+- **Scripts:** the squash script (`/tmp/synth/squash.sh`) was not kept; it was lost with the devbox reboot of
+  2026-11-28. Before the push every Python file of the squashed tree was compiled and the file modes were checked to be
+  the same as on the local branch.
+- **Runs:** none.
+- **Results (the review):** Verdict: safe to push; no bug found that silently changes training results in the
+  pretraining / SFT trainer, the RL update, or the trace and puzzle-set generation. Suspected problems that were
+  checked and found fine: train / validation / benchmark leakage, the candidate sampling, the loss normalization.
+  Findings, none fixed before the push (user: "ok push just those for now"); file lines are those of `5948948f`:
+
+  | # | Where | Finding |
+  |---|---|---|
+  | 1 | `synth/fastrl.py:185` (`rl.restart_best_on_val_n_change`) | Resuming with a different number of validation samples restarts the best-score tracking and overwrites `best_hf/` with the weights of the resume step. Nothing was lost in the band RL resume of 11-23 (4 -> 16 samples): every run's old export had been copied by hand to `best_hf_val4/` on S3 first. |
+  | 2 | `synth/fastrl.py` metrics | `ppo_kl` and two TIS ratio metrics changed meaning with the zero-advantage change (the other session's): they average over all tokens, not only the trained ones, so curves from before and after that change do not compare. |
+  | 3 | `synth/supervised.py:116` | `torch.load(self.state_path)` without `map_location`: a multi-GPU resume loads the optimizer state onto GPU 0 on every rank (about 3 GB per rank). |
+  | 4 | `synth/pretrain.py:175` | `torch.cuda.device_count()`: run by hand it takes every visible GPU; under `pack.py` (which sets `CUDA_VISIBLE_DEVICES`) it is correct. |
+  | 5 | `synth/datagen/cot_gen.py:86` | `Gen.rng = random.Random(a.seed)`: every shard starts from the same seed. The published cot410 traces are not biased (each puzzle's own randomness is right), but the streams are correlated across shards. |
+  | 6 | `synth/tests/` | No test covers multi-GPU pretraining; the resume tolerances are 0.03 (`test_sft.py:76,78`, `test_pretrain.py:201`; one was loosened from 0.02). |
+
+  Nits: a dead line in `cot_gen.py`; docstrings that do not match the lr schedule's endpoints; `--dtype float32` is
+  silently ignored for maze / sudoku.
+- **Notes for the fixes (chess session, 2026-12-04):** (1) keep `best["previous"]` and `skip_from_step` as they are
+  (`reports/rls_report.py` stitches curves with them) and move or copy `best_hf` to `best_hf_val<old n>` on rank 0
+  before the first validation of the restarted run; do not overwrite the hand-made `best_hf_val4/` copies on S3. (3)
+  `map_location="cpu"` is safe. (4) either assert that `CUDA_VISIBLE_DEVICES` is set or add `--gpus` and update every
+  plan that emits pretrain commands. (5) change only `Gen.rng` (an int or str seed built from seed and shard); the
+  puzzle-set rng at line 64 must stay the same for every shard; traces generated after the fix will not match the
+  published cot410 traces byte for byte. (6) a multi-GPU pretraining test needs `NCCL_P2P_DISABLE=1` on the devbox; to
+  judge the 0.03 tolerance, run the uninterrupted run twice and compare; `test_sft.py:21` needs `lr=None, dtype=None`
+  in its Namespace.
+- **Status:** review and push done 2026-11-23 21:23Z. The six findings and the nits were open at the push and are
+  being fixed in the cleanup of 2026-12-04 (branch `cleanup/jiahaoz`); how each was closed is in the entry
+  "2026-12-05 — synth: branches consolidated, code cleanup". After the push the local branch `jiahaoz` was not
+  reset: at push time it held 78 unsquashed commits above `48cc0fe0` (the session's own count was 74: 54 of the chess
+  session and 20 of the other one), and on 2026-12-04 it is
+  126 commits ahead of and 5 behind `origin/jiahaoz` (merge base `48cc0fe0`). `origin/jiahaoz-opd-rkl` was pushed from
+  the unsquashed line: 132 commits not in `origin/jiahaoz`, and it does not contain `3d2f2ebc`. Rule from the push: no
+  force-push over `3d2f2ebc` without asking the user.
 
 ## 2026-11-23 — chess models on the Hugging Face Hub (done)
 
@@ -26,6 +2849,198 @@ what was run (config + exact scripts/data), results, and status, so work is resu
 - **Script:** `synth/hf_upload.py` (`stage` exports and writes the cards under /tmp/synth/hf_upload; `upload` creates the
   repos and the collection; `--public` for public). Token: the repo `.env` HF_TOKEN (fine-grained, JWei05, repo.write +
   collection.write). Checked: two staged repos load with plain transformers and predict sensible next moves.
+
+## 2026-11-23 — chess RL: batch size x learning rate, 20M 1B, the full grid (done 2026-11-24 07:24Z; the page now shows the 10-update-warmup reruns)
+
+- **Goal (user):** fill in the preliminary grid below: more batch sizes and learning rates, budgets to 2M rollouts and
+  down to 8k, for fitting the optimal batch size and learning rate against compute.
+- **Config:**
+  - Base `chess/bases/cot410noinj_20m_1B@1875`, data `chess_rlb_b1full` (24,800 B1 training puzzles; validation on 300
+    B1 puzzles x 16 samples). Recipe as the preliminary grid: `fastrl.py` GRPO, PPO clip x TIS (cap 2), group size 16,
+    4 updates per step, 20 warmup steps (80 updates), then a constant learning rate, seed 0, `--patience 1000000`,
+    `--collapse 0.5`.
+  - Grid (user's choices): 8 batch sizes, 32 .. 4,096 rollouts per update (2 .. 256 prompts x 16), by 5 rates a factor
+    sqrt 2 apart: 4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4, so 40 cells. Only these rates; a rate or batch size is added
+    only where the optimum lands on the grid's edge (at launch already visible: the top rate at batch 4,096; batch 16
+    if batch 32 wins the small budgets). GRPO kept (a group-size-1 batch-baseline variant was discussed and dropped).
+    One seed.
+  - Budgets: 2^21 = 2,097,152 rollouts; 2^20 for batch 64 and 128; 2^19 for batch 32 (small batches leave the frontier
+    early). Validation every 32,768 rollouts as before, and at 8,192 and 16,384 for batches up to 512
+    (`fastrl.py --val-at`, new in `8a5b722d`).
+  - Packing (the pods' plans on S3, `plans/chess-rls2-<pod>.json`): batch 32 four runs per GPU with a 12 GB sampler KV
+    budget, batch 64 two per GPU at 12 GB, batch 128 two per GPU at 24 GB, batch 256 one GPU at 24 GB, batch 512 and
+    above one GPU at 60 GB. Two runs used more than one GPU, with a 44 GB KV budget per GPU: batch 4,096 at 5.66e-5 on
+    4 GPUs (pod big) and batch 2,048 at 1.13e-4 on 2 GPUs (pod xd2). From `6344fd83` (19:38Z) no run starts on more
+    than one GPU (user rule); the other new runs at batch 2,048 and 4,096 are on one GPU each in their pods' final
+    plans.
+- **Code:** branch `jiahaoz`. `8a5b722d` for the first submission at 16:36Z (pods small, mid, b1024, big; 4 GPUs each,
+  borrowing false); `e6bd4f21` for pod big relaunched at 16:40Z with the 44 GB KV budget; `2b42ebaa` for the 17:49Z
+  restart of mid, b1024 and big with trimmed plans (the user asked for borrowed capacity too, to finish sooner; the
+  runs resumed from their last validation's checkpoint and the queued jobs moved to new pods); `21dab661` and
+  `bd33fb7f` for the 2-GPU pods submitted between 18:20Z and 18:38Z; `6344fd83` for pod xe3 (one borrowed GPU,
+  19:49Z). Which of these commits each x-pod ran is not verified beyond this list.
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`plans()`, `PODS`, `job()`, `runs()`; the file was
+  `synth/rl_scale_plan.py` until `c430655a` on 2026-11-25), `synth/fastrl.py`, `synth/launch_synth_st.sh` with
+  `synth/pack.py` (pod packing), `synth/reports/rls_report.py` + `synth/reports/rls_report.html` (the page: eight batch
+  rows, grid rates in color and the first grid's 1e-5 / 2e-5 in gray, every run against training FLOPs with the
+  frontier, the best score at or below each compute).
+- **Runs:** 40 jobs: 28 new runs; the 6 preliminary runs at batch 256 and 1,024 with a grid rate (4e-5, 8e-5, 1.6e-4)
+  continued from 2^20 to 2^21 in their run dirs (constant lr: the same as a run planned for 2M; their COMPLETE.json
+  removed on S3 first); and 6 `_early` reruns (their own entry, 2026-11-23). The 6 preliminary runs at batch 64 and
+  4,096 with a grid rate were already at their cell's budget. With the first grid's six runs at 1e-5 and 2e-5 the
+  family is 46 run dirs `20m_1B_noinj_b<P>x4_n16_lr<lr>` (P = prompts per update, 2 .. 256) under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`; W&B project `rl-distill/synth-chess-rls`, ids
+  `rls-<run name>`. All 46 have COMPLETE.json with reason `max_steps`: 26 at 2,097,152 rollouts, 15 at 1,048,576, 5 at
+  524,288. Pods: 17 tags `chess-rls2-<pod>` (supervisor state `.scale_train_supervisors/chess-rls2-<pod>-20261123/`).
+  Twelve ran to completion (small, mid, b1024, big, xa1, xa2, xb1, xb2, xc, xd2, xe1, xe3), with completion receipts
+  from 2026-11-23 20:27Z (big) to 2026-11-24 07:24Z (xe1). Five were stopped while queued (xa, xb, xd, xd1, xe2) and
+  their runs moved to the other pods. Capacity on 2026-11-23: by 18:20Z only the 12 GPUs of small, mid and b1024 had
+  been scheduled with borrowing false (the relaunched 4-GPU pod big was still queued then and completed at 20:27Z);
+  no 4-GPU pod with borrowing true was scheduled; 2-GPU pods with borrowing true scheduled fastest.
+- **Results** (validation pass@1 %, 300 B1 puzzles x 16 samples, one seed; each cell is the run's highest validation /
+  its validation at the cell's budget; step-0 validations read 27.2 to 28.1; source: each run's `best.json`, the
+  16-sample record):
+
+  | rollouts per update | budget | lr 1e-5 | 2e-5 | 4e-5 | 5.66e-5 | 8e-5 | 1.13e-4 | 1.6e-4 |
+  |---|---|---|---|---|---|---|---|---|
+  | 32 | 524,288 | - | - | 53.4 / 53.3 | 53.4 / 50.7 | 47.5 / 45.9 | 38.8 / 32.2 | 35.5 / 20.2 |
+  | 64 | 1,048,576 | 52.3 / 52.3 | 58.2 / 57.0 | 57.7 / 56.8 | 58.1 / 58.1 | 53.9 / 51.3 | 47.3 / 40.9 | 40.7 / 28.7 |
+  | 128 | 1,048,576 | - | - | 60.0 / 59.9 | 59.5 / 58.9 | 58.3 / 58.3 | 52.3 / 44.7 | 50.6 / 39.8 |
+  | 256 | 2,097,152 | 48.5 / 48.5 (1M) | 54.4 / 54.4 (1M) | 62.0 / 61.3 | 62.7 / 62.0 | 60.5 / 41.1 | 60.3 / 53.8 | 55.1 / 46.0 |
+  | 512 | 2,097,152 | - | - | 61.7 / 60.1 | 62.5 / 61.5 | 63.3 / 60.0 | 62.6 / 60.3 | 61.0 / 55.4 |
+  | 1,024 | 2,097,152 | - | 47.0 / 47.0 (1M) | 60.0 / 59.8 | 62.2 / 60.9 | 63.7 / 63.1 | 64.0 / 62.1 | 61.7 / 58.4 |
+  | 2,048 | 2,097,152 | - | - | 56.2 / 55.1 | 60.8 / 59.7 | 62.3 / 62.0 | 61.7 / 60.4 | 62.2 / 61.4 |
+  | 4,096 | 2,097,152 | - | 47.1 / 45.5 | 52.4 / 52.4 | 54.9 / 54.2 | 58.4 / 57.9 | 60.6 / 60.0 | 61.6 / 61.5 |
+
+  "(1M)" marks first-grid runs that ended at 1,048,576 rollouts. Best cells at a budget (single 16-sample
+  validations): at 2,097,152 rollouts 63.1 (batch 1,024 at 8e-5), then 62.1 (1,024 at 1.13e-4), 62.0 (256 at 5.66e-5)
+  and 62.0 (2,048 at 8e-5); at 1,048,576 rollouts 60.8 (256 at 5.66e-5), 60.3 (256 at 1.13e-4), 60.0 (512 at 8e-5),
+  59.9 (128 at 4e-5); at 524,288 rollouts 55.9 (128 at 4e-5), 55.8 (128 at 5.66e-5), 55.3 (1,024 at 1.6e-4), 54.7 (256
+  at 8e-5). The highest single validation of the grid is 64.0 (batch 1,024 at 1.13e-4). The best batch grows with the
+  budget and the best rate grows with the batch, as in the preliminary grid. Rates above a batch's best degrade late
+  in the run without tripping the collapse stop (batch 256 at 8e-5: 60.5 at its peak, 41.1 at 2M; batch 32 at 1.6e-4:
+  35.5, then 20.2 at 524k).
+- **FLOPs standard (user, 2026-11-23 19:00Z):** a rollout whose group scores all the same has zero advantage and no
+  gradient, so its update is not compute the algorithm needs: training FLOPs = sampling for every rollout + the update
+  (with the pi_old forward) for rollouts of mixed groups only. The rule: count a FLOP if leaving the computation out
+  would change the parameter updates (it would flip with an entropy bonus, a KL penalty or a value head). `fastrl.py`
+  from `80ba29b7` (for later runs; this sweep's pods stayed on their code): `trained()` groups go through the update,
+  each mini-batch's loss still divides by all its tokens, a mini-batch with none takes its optimizer step on a zero
+  gradient (same updates as before; test against training every group), `tflops/update_skipped`, best.json
+  `skip_from_step`. This sweep's runs computed those updates and counted them: `rls_report.py` takes their share out
+  per validation, from W&B's per-step tflops and groups/mixed (as if a step's mixed and other groups were equally
+  long). Trained / counted: 0.90 early (87% of groups mixed) down to 0.62-0.72 late in the fastest-learning runs; 2M
+  rollouts at batch 4,096: 6.0-7.1e17 trained against 7.8-8.2e17 counted. The prompt is still counted for every rollout
+  (the sampler and the update run it once per group: about 13% over).
+- **Multi-GPU memory:** the first 4-GPU run filled its GPUs (79 GB) at a 60 GB sampler KV budget and failed at its first
+  backward (CUBLAS_STATUS_ALLOC_FAILED; the retries then found the devices busy under MPS). Job cancelled, KV budget 44
+  GB for the multi-GPU runs, pod relaunched 16:40Z: 60-64 GB per GPU, about 50 s per 16,384-rollout step (the one-GPU
+  runs: about 260 s).
+- **Throughput notes** (from the preliminary runs' timings): sampling is 60-80% of a step, the update 12-24%, the reward
+  2-4%; a validation about 40 s. Sampling time fits 2.9 s per call + 5.4 ms per rollout; about 100 rollouts per second
+  per H100 is the ceiling (batch 1,024 alone 98; batch 64 alone 48, four per GPU 99; batch 4,096 on one GPU 63, its
+  caches spill to host memory).
+- **Status:** done; every cell reached its budget. The 20-step warmup turned out to handicap large batches at small
+  budgets, so every cell was rerun with a 10-update warmup (entry 2026-11-24, `_wu10`), and the results page and the
+  scaling-law fits use those reruns: of this family the page shows only the six first-grid cells at 1e-5 and 2e-5.
+  Later changes to these run dirs: on 2026-11-28 the eight runs of the 8M-continuation cells had COMPLETE.json moved
+  to COMPLETE_2M.json (06:57Z) and restored (10:08Z); three of them (batch 1,024 at 8e-5 and at 1.13e-4, batch 2,048
+  at 1.13e-4) trained past 2M in between, so their `ckpt.pt` and `best.json` on S3 are past 2M while COMPLETE.json
+  says 2,097,152 (entry 2026-11-28, 8M continuations).
+
+## 2026-11-23 — chess RL: 8k and 16k validations for six preliminary 20M 1B runs, the `_early` reruns (done 17:09Z; superseded, not used by the page)
+
+- **Goal:** the full grid validates at 8,192 and 16,384 rollouts for batches up to 512, but the preliminary runs at
+  batch 64 and 256 had validated only every 32,768 rollouts. Rerun their first 32,768 rollouts with the two extra
+  validations, so that the six preliminary cells with a grid rate have scores at the small budgets too.
+- **Config:** 6 runs: batch 64 and 256 rollouts per update (4 and 16 prompts x 16) at 4e-5, 8e-5 and 1.6e-4. The
+  preliminary runs' settings (base `chess/bases/cot410noinj_20m_1B@1875`, data `chess_rlb_b1full`, GRPO with group
+  size 16, 4 updates per step, 20 warmup steps, seed 0, 16 validation samples), stopped at 32,768 rollouts
+  (`--steps 128` at batch 64), with `--val-rollouts 32768 --val-at 8192 16384`, `--patience 1000000`,
+  `--collapse 0.5`. Batch 64 ran four per GPU with a 12 GB sampler KV budget, batch 256 two per GPU with 24 GB.
+- **Code:** `8a5b722d` on `jiahaoz` (the first chess-rls2 submission, 16:36Z).
+- **Scripts:** `synth/plans/rl_scale_plan.py` (`early()`, `job(..., early=True)`, `EARLY = (8192, 16384)`; the jobs are
+  part of `plans()`), `synth/fastrl.py --val-at`.
+- **Runs:** `20m_1B_noinj_b{4,16}x4_n16_lr{4e-05,8e-05,0.00016}_early` under
+  `s3://scale-ml/genai/rl-distill/synth/runs/chess_rlb_b1full/rls/`, W&B ids `rls-<run name>` in
+  `rl-distill/synth-chess-rls`. The batch-64 jobs are in the plan of pod chess-rls2-small, the batch-256 jobs in the
+  plan of pod chess-rls2-mid. All six have COMPLETE.json (reason `max_steps`, 32,768 rollouts), written between
+  2026-11-23 16:52Z and 17:09Z.
+- **Results** (validation pass@1 %, 300 B1 puzzles x 16 samples; the last two columns are the same cell's original
+  run and its later 10-update-warmup rerun `_wu10`; source: the runs' `best.json`):
+
+  | rollouts per update | lr | step 0 | 8,192 | 16,384 | 32,768 | original run at 32,768 | `_wu10` at 8,192 / 16,384 / 32,768 |
+  |---|---|---|---|---|---|---|---|
+  | 64 | 4e-5 | 27.4 | 30.4 | 34.8 | 36.8 | 35.5 | 30.5 / 33.3 / 36.0 |
+  | 64 | 8e-5 | 27.4 | 31.2 | 35.5 | 39.7 | 39.4 | 33.0 / 35.9 / 37.6 |
+  | 64 | 1.6e-4 | 27.4 | 33.6 | 35.4 | 38.3 | 36.1 | 33.6 / 33.4 / 38.6 |
+  | 256 | 4e-5 | 27.9 | 27.4 | 28.2 | 32.4 | 32.5 | 29.6 / 31.4 / 34.0 |
+  | 256 | 8e-5 | 27.9 | 28.7 | 31.7 | 33.1 | 34.9 | 30.1 / 32.5 / 36.9 |
+  | 256 | 1.6e-4 | 27.9 | 29.7 | 32.5 | 38.5 | 37.2 | 31.7 / 37.3 / 39.7 |
+
+  At 32,768 rollouts the rerun and the original differ by 0.2 to 2.2 points although both use seed 0; why they are not
+  identical is not verified. At batch 256 the 20-step warmup shows: 27.4 to 29.7 at 8,192 rollouts, within 2 points
+  of the starting 27.9, against 29.6 to 31.7 for the 10-update-warmup reruns.
+- **Status:** done, superseded. The page merged these runs into their cells at first. Since the `_wu10` reruns (entry
+  2026-11-24), which validate at 8,192 and 16,384 rollouts themselves, cover all six cells, no validation in the page
+  data (snapshot built 2026-12-04 22:37Z) comes from an `_early` run. The six run dirs remain on S3.
+
+## 2026-11-23 — chess RL: batch size x learning rate at equal compute, 20M 1B, preliminary grid (done 16:55Z)
+
+- **Result** (validation pass@1 %, 300 B1 puzzles x 16; 28.1 before RL; one seed; validation noise about 0.7 points from
+  the jitter of each run's curve):
+
+  | rollouts per update | budget | lr 1e-5 | 2e-5 | 4e-5 | 8e-5 | 1.6e-4 |
+  |---|---|---|---|---|---|---|
+  | 64 | 1M | 52.3 | 57.0 | 56.8 | 51.3 | 28.7 |
+  | 256 | 1M | 48.5 | 54.4 | 59.4 | 59.1 | 51.4 |
+  | 1,024 | 1M | - | 47.0 | 54.1 | 59.5 | 58.1 |
+  | 4,096 | 1M | - | 40.3 | 45.2 | 49.9 | 55.3 |
+  | 4,096 | 2M | - | 45.5 | 52.4 | 57.9 | 61.5 |
+
+  The best batch grows with the budget (64 up to about 260k rollouts, 256 - 1,024 at 1M); the best rate falls with the
+  budget at a fixed batch and about doubles per 4x batch (2e-5 - 4e-5 at 64, 8e-5 at 1,024, 1.6e-4 or more at 4,096,
+  not bracketed). Too high a rate degrades without tripping the collapse stop (64 x 1.6e-4: 40.7 at 98k, 28.7 at 1M,
+  responses shrinking). Mixed groups fall from 87% to 53-61% in the best runs (all-correct groups up to 31%), so the
+  rollouts that carry a gradient are 43-87% of the nominal batch, differing across cells.
+
+### The preliminary grid's setup
+
+- **Goal (user):** scaling laws for RL hyperparameters after DeepSeek LLM (arXiv 2401.02954, section 3.1: optimal batch
+  size and learning rate as power laws of the compute budget). Sweep batch size and lr with everything else fixed, train
+  every run to one rollout budget and read the smaller budgets off its intermediate validations (exact here: the lr is
+  constant after warmup). This grid is wide and sparse, to find where the good region is before a finer one.
+- **Base:** the 20m pretrained on 1B tokens, SFT'd on the cot410 noinj traces, final step: exported to
+  `chess/bases/cot410noinj_20m_1B@1875` (B1-B5 pass@1 10.7, B1 25.8; step-0 validation here 28.1).
+- **Data:** `chess_rlb_b1full`: every B1 puzzle of the RL pool outside the validation games, 24,800 (`rl_bands.py
+  --n-train 0` -> `/tmp/jw_chess/rl_bands_full`, S3 `chess/rl_bands_full`; then `rl_band_data.py`). Validation: the same
+  300 B1 puzzles as `chess_rlb_b1` (rlval.npy byte-identical), 16 samples each. 1M rollouts is 2.6 passes over the pool.
+- **Recipe:** `fastrl.py`: GRPO, PPO clip x TIS (cap 2), group size 16, 4 updates per step, 20 warmup steps, constant
+  lr, seed 0. New options (`ead3fa1f`): `--val-rollouts 32768` (validation every 32,768 sampled rollouts = every 128 /
+  32 / 8 / 2 steps, the same budgets for every batch size), `--collapse 0.5` (stop after 3 validations in a row below
+  half the first one's score; COMPLETE.json reason `collapse`), best.json `tflops` (cumulative training TFLOPs at every
+  validation). No patience stop (`--patience 1000000`).
+- **Grid (18 runs):**
+
+  | rollouts per update | prompts x group | rollouts per step | steps | budget | lrs |
+  |---|---|---|---|---|---|
+  | 64 | 4 x 16 | 256 | 4,096 | 2^20 | 1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4 |
+  | 256 | 16 x 16 | 1,024 | 1,024 | 2^20 | 1e-5, 2e-5, 4e-5, 8e-5, 1.6e-4 |
+  | 1,024 | 64 x 16 | 4,096 | 256 | 2^20 | 2e-5, 4e-5, 8e-5, 1.6e-4 |
+  | 4,096 | 256 x 16 | 16,384 | 128 | 2^21 | 2e-5, 4e-5, 8e-5, 1.6e-4 |
+
+  The largest batch runs to 2M rollouts: 64 steps would be a third warmup.
+- **FLOPs:** fastrl's counter (verl's: 6 x dense parameters + the attention term 12 x layers x attention width x
+  sequence length, per token; sampling 1/3, update 1, old-policy forward 1/4 of that), as DeepSeek's M except that it
+  keeps the vocabulary term (0.4% for the 20m) and charges the prompt to every rollout (the sampler and the update run it
+  once per group: ~13% over at group 16). Pretraining on the same scale: M(1024) = 1.60e8 FLOPs/token, 1B tokens = 1.6e17.
+- **Benchmark** (pod chess-rls-bench, 2 H100, `bench.py`, done and cancelled; the new fastrl test passed there): s per
+  step alone 5.3 / 11.4 / 38.6 at 4 / 16 / 64 prompts per update, a validation 39-43 s; two 16-prompt runs per GPU 17.7
+  each; four 4-prompt runs per GPU 10.3 each; four 16-prompt runs per GPU run out of memory.
+- **Compute:** 4 pods x 4 GPUs, borrowing false, code `ead3fa1f`, plans `synth/rl_scale_plan.py`: chess-rls-b64 (4
+  runs), chess-rls-b256 (the fifth 64-rollout run + the five 256-rollout runs two per GPU), chess-rls-b1024,
+  chess-rls-b4096; launched 06:20-06:33Z, expected ~6-7 h. Runs `runs/chess_rlb_b1full/rls/20m_1B_noinj_b<P>x4_n16_lr<lr>`,
+  W&B synth-chess-rls. Page: `synth/rls_report.py` (+ `.html`).
 
 ## 2026-11-23 — chess pretraining: the 20M and 32M sizes (done 04:55Z)
 
@@ -551,7 +3566,7 @@ every rollout scores 0 there is no gradient. Pod restarted at 13:29 on plan v3 (
 
 ---
 
-## 2026-11-18 — chess (pre2post-chess, arXiv 2607.16097) ported into synth; parity with their code (running)
+## 2026-11-18 — chess (pre2post-chess, arXiv 2607.16097) ported into synth; parity with their code (done 11-19)
 
 **Goal (user).** Move from the mazes (RL does not plateau) to their chess testbed, which has a CoT. First: SFT checkpoints
 of 20M, 50M, 100M, 200M and 410M models all very close to `model_20m_16B` (SFT, no RL) in starting pass@1 / pass@16,
@@ -605,6 +3620,11 @@ and ours in parity); target = our retrained 20m_16B (6.13 / 32.73); released SFT
 **Running.** Pod `chess-sft-match1` (code 4b3cf603): our SFT (1 GPU each) from pretrained 410m_0.26B, 410m_0.13B,
 200m_0.53B, 100m_1.1B, 50m_1.1B (checkpoints every 32 steps: the matched model is the step that reaches the target),
 then theirs (4-GPU DDP) from the same five.
+
+**Closed (added 2026-12-04).** The port and the parity work finished on 2026-11-19: parity with their SFT trainer is
+established and the chess tests pass; the SFT bases matched to the 20M model are reported in the 2026-11-19 entry "chess
+RL grid: 20M / 50M / 100M from matched SFT bases", and the outcome of the pod named above is not recorded under its name
+anywhere in this log.
 
 ---
 
@@ -737,7 +3757,7 @@ at 4096 / 2048 prompts) had ~40 h left. Stopped `synth-rl4-maze49-{0..5}` (jobs 
 not-done runs over 15 pods `synth-rl5-maze49-{0..14}` (one 4-GPU job each plus small ones; the 6 started runs resume
 from their last checkpoint, saved every 20 steps), same code `ba43b91b`.
 
-## 2026-11-15 — synth pipeline; maze 33×33 / 49×49 and sudoku 9×9: pretraining 3 sizes × 3 seeds, 1/3/10% bases, then RL grids (running)
+## 2026-11-15 — synth pipeline; maze 33×33 / 49×49 and sudoku 9×9: pretraining 3 sizes × 3 seeds, 1/3/10% bases, then RL grids (done: sudoku9, sudoku9hard, maze33; maze49 stopped 11-17)
 
 **Ask.** A clean, well-tested, config-driven pipeline where maze vs sudoku (and their settings) is one config file;
 fast SFT that packs many runs per GPU. Then on maze 33×33 (ε 0.3), maze 49×49 (ε 0.2) and sudoku 9×9 (40–75 clues, no
@@ -855,6 +3875,11 @@ hovered at 1-2% screened pass@1 after leaving the plateau (2XS ~16-23k steps, XS
 **Maze49 RL (launched 12:20 UTC).** 36 runs (9 bases x 4 batch sizes): 9 pods `synth-rl-maze49-b1024-{0..8}` (one 4-GPU
 data-parallel b1024 run each) + 3 pods `synth-rl-maze49-small-{0..2}`, dedicated, code `d51637d6`. W&B `synth-maze49-rl`.
 Several maze33 / maze49 pods are queued for dedicated capacity behind the running ones.
+
+**Closed (added 2026-12-04).** The sudoku9, sudoku9hard and original maze33 grids completed; maze49 was stopped at the
+user's request on 2026-11-17 at about 04:19 UTC with 9 of 68 runs done (resumable from S3); the maze33 rerun (the
+2026-11-17 entry) was stopped on 2026-11-18 at 04:56 UTC with 36 of 100 runs complete (19 reached the step limit, 17
+stopped early).
 
 ## 2026-11-15 — sudoku as a second synthetic task: port assessment (planning, no runs)
 
@@ -1033,7 +4058,7 @@ All pass. Run them with the repo `.venv` and `TAILRL_ROOT=<patched TailRL checko
 
 The 25×25 token cache was rebuilt in the new format (probe + source size) and re-uploaded.
 
-## 2026-11-12 — 25×25 pretraining of two smaller sizes, 2XS (1.0M) and 3XS (0.55M), LR 1e-4 recipe (running)
+## 2026-11-12 — 25×25 pretraining of two smaller sizes, 2XS (1.0M) and 3XS (0.55M), LR 1e-4 recipe (stopped 11-13; relaunched at LR 5e-4, see the 11-13 entry)
 
 **Ask.** Even smaller models than the 2.2M small one. Pretrain them exactly like the most recent pretraining of the other sizes
 (the 11-11 LR 1e-4 re-pretraining, `/tmp/jw_maze/launch_lr1e4_pt.sh`).
@@ -1092,7 +4117,10 @@ XS at 5e-4 drops through the solving transition between 2k and 5k steps; 2XS / 3
 - Shown on the 25×25 bases page (https://claude.ai/artifact/LoL3qUU48oaQj4xNNv7RCK, `--sizes 3XS,2XS,XS,S,L`).
 - Plan: exact-tune to 1% / 3% / 10%, then pick 3 of 5 seeds per size with the closest pass@k curves.
 
-## 2026-11-12 — 25×25 GRPO + TIS RL from the per-seed bases: small and medium × 3 seeds (running)
+**Closed (added 2026-12-04).** The LR 1e-4 runs stayed on the pre-solving plateau and their pods were stopped on
+2026-11-13 at about 05:50 UTC; the LR 5e-4 relaunch recorded above is the 2026-11-13 entry (done 11-14).
+
+## 2026-11-12 — 25×25 GRPO + TIS RL from the per-seed bases: small and medium × 3 seeds (stopped 11-12 18:40Z)
 
 **Ask.** RL on the three 25×25 seed bases (`tune3`) of small and medium, with the TIS objective from `rl-distill-math` and
 one policy update per step. Grid: {1%, 3%, 10%} × prompts per step {16, 64, 256} (small) / {8, 32, 128} (medium) × seeds
@@ -1214,7 +4242,10 @@ budget (page bests and curves use validations ≤ 10,000):
   `runs_aborted_1gpu/` in both grids.
 - Every supervisor is stopped and every job cancelled by ID. The stray killer (`stray-t3`) still runs to catch re-queued jobs.
 
-## 2026-11-11 — 25×25 seed bases: pass@k alignment across 3 sizes × seeds; re-pretrain at LR 1e-4 with 5 seeds (running)
+**Closed (added 2026-12-04).** Every run of this entry was stopped at the user's request on 2026-11-12 between 18:30 and
+18:40 UTC (the last update above); the grids were replaced by the fastrl grids of the 2026-11-13 entries.
+
+## 2026-11-11 — 25×25 seed bases: pass@k alignment across 3 sizes × seeds; re-pretrain at LR 1e-4 with 5 seeds (stopped 11-13 ~05:50Z)
 
 **Ask.** Standardize on 25×25. Three separately pretrained seeds per model size whose shortest-path pass@k curves are very
 close, at 1%, 3% and 10% (25% was also asked for; see the ceiling below).
@@ -1250,6 +4281,9 @@ out around 23%. Runs end at 10–14% at step 20k: val loss 0.084–0.095 vs the 
 
 Plan: when trained, `exact_tune.py` every run at 1%, 3% and 10%, then pick 3 of 5 seeds per size with the closest
 curves to a shared reference.
+
+**Closed (added 2026-12-04).** The re-pretraining pods were stopped on 2026-11-13 at about 05:50 UTC, once three seeds
+per level existed; the tuning used those seeds.
 
 ## 2026-11-09 — Maze REINFORCE variant of the IcePop grids (no groups, batch-normalized advantage)
 
@@ -1553,7 +4587,7 @@ level has a confirmed base (`/tmp/jw_maze/finalize_sizes.sh`).
 
 ---
 
-## 2026-11-09 — Text-maze at 25×25: depth-first 0–20% knockout + ε = 0.5 noisy demonstrations, small / medium / large bases (ScaleTrain, running)
+## 2026-11-09 — Text-maze at 25×25: depth-first 0–20% knockout + ε = 0.5 noisy demonstrations, small / medium / large bases (ScaleTrain, superseded)
 
 **Goal.** The 17×17 ε = 0.5 study (below) at 25×25. Shortest paths are ~1.7× longer: mean 66, p95 140. Sequences are
 2–3× longer. Same three model sizes, same 5 shortest-path pass@1 levels × 3 seeds.
@@ -1606,9 +4640,12 @@ Rollout:
 - W&B: `tailrl-text-maze-dfs25-eps05`.
 - Page: https://claude.ai/artifact/LoL3qUU48oaQj4xNNv7RCK.
 
+**Closed (added 2026-12-04).** Superseded: these bases were replaced by the next maze base round, the 25×25 seed bases
+of the 2026-11-11 entry; nothing of this entry is running.
+
 ---
 
-## 2026-11-08 — Text-maze, depth-first mazes + ε = 0.5 noisy demonstrations: re-pretrain small / medium / large, bases at 5 levels (ScaleTrain, running)
+## 2026-11-08 — Text-maze, depth-first mazes + ε = 0.5 noisy demonstrations: re-pretrain small / medium / large, bases at 5 levels (ScaleTrain, superseded)
 
 **Goal.** A harder maze task with a simple paper story. Mazes are 17×17 depth-first (recursive backtracker) with a uniform
 0–20% wall knockout, which gives long winding corridors plus loops and tied shortest paths. Pretraining shows
@@ -1667,9 +4704,12 @@ the old base is much weaker on depth-first mazes.
   - Runs: `spe-*`.
   - S3: `s3://.../maze/rl_small_dfs_eps05_v1`.
 
+**Closed (added 2026-12-04).** Superseded: these 17×17 bases were replaced by the next maze base round, the 25×25 bases
+of the 2026-11-09 entry (themselves replaced by the 2026-11-11 seed bases); nothing of this entry is running.
+
 ---
 
-## 2026-11-08 — Text-maze shortest-path task: re-pretrain small / medium / large on optimal paths only (ScaleTrain, running)
+## 2026-11-08 — Text-maze shortest-path task: re-pretrain small / medium / large on optimal paths only (ScaleTrain, superseded)
 
 **Goal.** Make the maze task harder: reward 1 only for a shortest path (TailRL judge field `is_shortest`), 0 otherwise.
 The goal-reached bases reach shortest paths at only ~20–60% of their goal pass@1, and continuing their pretraining tops out
@@ -1795,6 +4835,10 @@ Mean best validation is_shortest (500 × 16) over seeds, by base level (rows) an
   `GRID=sp1 NPODS=4 GPUS=4 FAST_DECODE=1 launch_rl_small_grid.sh` if every base is within 5%; otherwise it holds.
 - Outputs: runs `sps-<level>-b<prompts>-s<seed>` in W&B `tailrl-text-maze-shortest`, S3 `maze/rl_small_shortest_v1`.
 
+**Closed (added 2026-12-04).** Superseded: this base round was replaced by the next one, the 17×17 depth-first + ε = 0.5
+bases of the other 2026-11-08 entry ("depth-first mazes + ε = 0.5 noisy demonstrations"); nothing of this entry is
+running.
+
 ---
 
 ## 2026-11-03 — Text-maze RL-curve law: extra start levels 0.3% / 3% / 5% (S and L RL done; federer)
@@ -1904,1723 +4948,7 @@ fit) and `maze/data/rl_curves_v1.json` (the existing curves and start profiles) 
 sha256 equal, 108 GB); local prune done 23:30 (16,640 optimizer/FSDP shards = 310 GB and 4,026 unused checkpoint dirs
 deleted; `checkpoints/tailrl-text-maze` 375 GB → 3.5 GB, every evaluated checkpoint path still resolves; box 799 GB free).
 
-## 2026-10-23 — FLOP-matched sweep: on-policy distillation from intermediate 4B medium RL checkpoints into the 1.7B BASE LAUNCHED
-
-Goal (10-22 meeting): FLOP-vs-performance curves for distillation vs RL at 1.7B on medium. Direct-RL curve = the existing 1.7B medium
-RL run; distillation points = 4B medium RL checkpoint at step k (teacher) -> on-policy distillation into the untrained 1.7B base, with
-x = 4B RL FLOPs to step k + distillation FLOPs (essential FLOPs: no checkpoint recompute, padding, old-log-prob recompute, LM head on
-prompts, validation; see the FLOP notes in the 10-23 discussion).
-- Teachers: qwen3-4b-base-rl-full-checkpoints/qwen30b-medium-es5/global_step_{20,50,100,150}/actor/huggingface (val 30.5 / 43.2 / 51.2 / ~57).
-- Student: Qwen3-1.7B-Base @ea980cb0 (no off-policy init). Same PG-k1 recipe as the 10-20 batch (128 x 1, one update / step, lr 2e-6,
-  20 warmup, advantage clip [-5, 5], IcePop [0.5, 2]); 250 steps, NO early stopping, validation every 5 steps, permanent checkpoint
-  (model + Adam + HF) every 10, rolling every 5; 2 GPUs; borrowing false, priority high. Code = HEAD (includes the distillation
-  global_batch_info fix 07e9460f, unlike the pinned pgk1-v1 batch).
-- SPEC=q4bm-s<STEP>-to-q1p7b-base, RUN_TAG=pgk1-base-v1 (launcher f1112b4d). Jobs: s20 job_dbdpc08cdkag08afn8f0, s50
-  job_dbdpc08cdkag08afn8eg, s100 job_dbdpc08cdkag07kobajg, s150 job_dbdpc0degg5g08bj72bg; W&B q3-opd-<SPEC>-pgk1-base-v1-s42.
-- Teacher steps 200 and 250 (checkpoints verified on S3) start automatically once 2 of the first 4 runs complete:
-  `scale_train/run_qwen3_opd_sweep_followup.sh` in tmux `q3-opd-sweep-followup` (b3f3f7b8), same settings.
-- 20:59Z (student steps 119/114/89/69): val ~18 / ~24 / ~28 / ~32 for teacher steps 20 / 50 / 100 / 150; k1 0.125/0.146/0.151/0.197 at
-  step 1 -> 0.057/0.059/0.070/0.079; no divergence. Stronger teacher checkpoint -> stronger student.
-- 2026-10-23 ~20:16Z -> 2026-10-24 ~07:00Z: ScaleTrain / k8s API outage (status polls `status_unavailable`, every pod-log stream
-  ended 22:28Z with `http2: server sent GOAWAY`, kubectl hung). Jobs kept training; progress was tracked from S3 checkpoint pointers
-  (rolling + permanent). The follow-up trigger was made to accept the S3 `run_complete.json` receipt (17ac6582) and launched teacher
-  steps 200 / 250 at 01:24Z (jobs job_dbe10etegg5g08bj73h0 / job_dbe10eocdkag07kobbag, submitted 01:56Z; code tarball verified).
-- Completed (supervisor-verified receipts, attempt 1): 4B easy RL, 1.7B easy RL (600 steps each), OPD teacher steps 20, 50, 100.
-  Teacher-200 / 250 students run ~10-14 steps/h (long responses + validation every 5 steps).
-- Best val (W&B) vs teacher step: s20 18.7@50, s50 25.5@225, s100 30.2@210, s150 34.0@180, s200 34.9@175 / s250 35.9@180 (both
-  still running at ~180); 1.7B direct RL 33.8@520; two-stage (off-policy 1000 + OPD from the 4B @510 teacher) 38.2@120.
-- 2026-10-24: anchor run with the best teacher, 4B medium RL @510 -> 1.7B base, same settings (job_dbecqqocdkag08afna50), to test
-  whether the off-policy stage adds anything beyond speed at a fixed teacher.
-  DONE 2026-10-25 06:57Z (250 steps): best **37.3 @210** (34.9 by step 120; final 36.3; flat ~35.5-37 over 180-250) vs two-stage
-  38.2 @120 and 1.7B RL 34.7 @680 -> the off-policy stage is worth ~1 pt at this teacher (and ~2x faster in OPD steps).
-- 2026-10-24: same OPD-from-base recipe with the best 4B RL teacher of the other bands: easy (4B easy RL @500, val 89.1;
-  job_dbed39gcdkag08afna5g) and hard (4B hard RL @560, val 41.2; job_dbed39legg5g08bj74p0); launcher tag q4be added (5cfea86f).
-  Compare against the two-stage (off-policy + OPD) students and direct 1.7B RL per band.
-- TODO: best_hf of the finished OPD runs is the final step (no early stopping); re-publish the best-val step from W&B (the pod
-  logs miss 22:28Z-07:00Z) before any math suite.
-- 2026-10-24: FLOP ledger + plot (`analysis/qwen3_flops_matched_opd_vs_rl.py`, `figures/qwen3_flops_matched_opd_vs_rl_medium.{png,json}`).
-  Accounting: essential FLOPs incl. attention scores (2*L*n_q*d_h*S^2 per forward); RL trains only mixed-correctness groups (all-0 /
-  all-1 groups still pay generation); per-sample lengths from the per-step 100-trace W&B tables, rescaled to the logged batch means.
-  Distill point: x = 4B RL to step k + OPD to its peak step, y = peak val in OPD steps 1-200; faint line = the whole OPD val
-  curve offset by the teacher FLOPs (4B@510 dropped from the plot). Attention is only 5-12% of FLOPs (~1-2k-token
-  responses); the zero-advantage exclusion cuts RL by 20% (1.7B: 9.4 -> 7.5 EFLOP over 600 steps).
-  | 4B teacher step | 20 | 50 | 100 | 150 | 200 | 250 |
-  |---|---|---|---|---|---|---|
-  | EFLOP (teacher + OPD to peak) | 0.7+0.16 | 1.7+0.41 | 3.5+0.58 | 5.8+1.16 | 8.8+1.35 | 11.8+1.38 |
-  | peak val (OPD step) | 18.7 (50) | 25.1 (120) | 30.0 (135) | 34.0 (180) | 34.9 (175) | 35.9 (180) |
-  | 1.7B RL running best at same EFLOP | 20.2 | 26.8 | 30.9 | 33.8 | 33.8 | 33.8 |
-  2026-10-25 01Z refresh (1.7B RL continuation at step 720 = 9.2 EFLOP): RL new best 34.7 @680 (8.6 EFLOP); 4B@200 (34.9, 10.1
-  EFLOP) and 4B@250 (35.9, 13.2 EFLOP) are now past the end of the RL curve -- compare again when the run reaches 1000.
-  2026-10-25 03:23Z: 1.7B medium continuation EARLY-STOPPED @760 (5 misses vs best **34.7 @680**, +0.9 over the first run; best_hf =
-  step 680; first-run step-520 copy in archive_first_run/). Final RL curve = 9.8 EFLOP, plateau drawn dashed past it. Final matched
-  comparison: RL leads by 0.9-1.7 below ~6 EFLOP, tie at 4B@150 (34.0 vs 33.8), OPD +0.2 (4B@200) / +1.2 (4B@250) over the RL plateau.
-  1.7B RL best 33.8 @520 = 6.3 EFLOP. Below ~6 EFLOP direct RL is ahead; above it, teacher+OPD passes the RL plateau (+0.2 to +2.1).
-- 2026-10-24 20:30Z: 1.7B medium RL **continued 600 -> 1000** (user request): it stopped on the 600-step cap, not early stopping
-  (2 misses carried; val slope still ~+1 pt/100 steps over 300-600, 75% mixed groups), so the plot's flat RL line past 6.3 EFLOP was an
-  extrapolation. Exact resume from global_step_600 (Adam + data cursor + ES state), same S3 prefixes / W&B id; first-run markers +
-  a copy of best_hf (step 520, used by the math suite) in `<ckpt>/archive_first_run/{run_complete.json,run_outcome.json,
-  best_hf_REMOTE_COMPLETE.json,best_hf_step520/}`. `QWEN_SIZE=1.7b BAND=medium TOTAL_TRAINING_STEPS=1000 SUP_TAG=-to1000
-  ALLOW_BORROWING=false MAX_RELAUNCHES=200 FAILURE_BACKOFF_SECONDS=3600 MAX_FAILURE_BACKOFF_SECONDS=3600 bash
-  start_qwen3_30b_a3b_medium_rl_supervisor.sh`; job_dbehaltegg5g08bj74tg (priority high, 2 GPUs); state
-  `.scale_train_supervisors/q3-1p7b-rl-med-20261024-to1000`. Re-run the FLOP script when it finishes.
-- 2026-10-24 ~21:00Z: plateau audit of the 9 Qwen RL runs (1.7B/4B/8B x easy/medium/hard). Plateaued / declining: 1.7B easy, 4B easy,
-  4B medium (ES @590), 4B hard (peak 41.2 @560, then 36.4/38.7/36.2), 8B easy. Stopped while improving: 8B medium (ES @330, best 64.7
-  @270) and 8B hard (ES @220, best 36.9 @170, 89% mixed groups) -- 8B led 4B at every common step but ended below 4B's final best
-  (65.8 / 41.2) because a 5-eval dip inside the 1-pt tolerance tripped patience 5. 1.7B hard: slow climb (+0.5-0.8 pt/100 steps).
-  Continued (user request; borrowing false, priority high, exact resume, same S3 prefixes / W&B ids; first-run markers + best_hf copy in
-  `<ckpt>/archive_first_run/`): 8B medium 330 -> 500 (job_dbehjq8cdkag07kobcag) and 8B hard 220 -> 500 (job_dbehjq8cdkag07kobcb0) with
-  the miss streak reset once via the new `EARLY_STOPPING_RESET_PATIENCE_AT_STEP=330|220` (fdfa6053; keeps the all-time best, patience 5
-  afterwards); 1.7B hard 600 -> 1000 (job_dbehjqdegg5g08bj74u0, 0 misses carried, no reset). Supervisors
-  `.scale_train_supervisors/q3-8b-rl-{med,hard}-20261024-ext`, `q3-1p7b-rl-hard-20261024-to1000`.
-- 2026-10-25 03:51Z: **dense-ladder OPD-from-base grid** (user decision: Qwen sizes 1.7B / 4B / 8B only, bands easy / medium / hard;
-  9 teacher->student pairs = 4B->1.7B, 8B->1.7B, 8B->4B; 4B->1.7B easy/medium/hard already done / running). Same recipe as the
-  from-base sweep: PG-k1, 128 x 1, lr 2e-6, 250 steps, NO early stopping, val every 5, permanent ckpt every 10; 2 GPUs for a 1.7B
-  student, 4 for a 4B student; borrowing false, priority high; RUN_TAG=pgk1-base-v1; teacher pinned to its RL best step.
-  Launcher gained 8B teachers (dd5396c9: q8be/q8bm/q8bh, vLLM TP1, 0.32 util). Launched now: 8B easy @460 -> 1.7B base
-  (job_dbenpjocdkag08afnb40) and -> 4B base (job_dbenpjocdkag07kobctg). Medium / hard start automatically when the 8B RL
-  continuations finish (`scale_train/run_qwen3_opd_8b_teacher_followup.sh`, tmux q3-opd-8b-followup, log
-  `.scale_train_supervisors/q3-opd-8b-followup.log`): it waits for the fresh run_complete.json, takes best_step from run_outcome.json
-  once its final_step matches the receipt, then launches q8b<band>-s<best>-to-{q1p7b,q4b}-base.
-  2026-10-25 09:25Z: 8B easy -> 1.7B base DONE: best 73.2 @240 (final 71.3) ~= 4B easy teacher's 73.9 and above 1.7B RL easy 72.6.
-  8B easy -> 4B base DONE 10:03Z: best 88.3 @240 (87.8 by step 70, ~87 plateau after) vs 4B RL easy 89.1 @500 -> OPD -0.8.
-  2026-10-25 10:25Z: 8B medium RL continuation DONE at the 500 cap: best **68.3 @480** (was 64.7 @270; 4B medium 65.8). Follow-up
-  launched 8B medium @480 -> 1.7B base (job_dbetjalegg5g07kc3jqg) and -> 4B base (job_dbetjalegg5g08bj76b0) at 10:27Z.
-  2026-10-25 11:41Z: 1.7B hard RL continuation DONE at the 1000 cap: best **14.1 @910** (was 12.6 @550; +1.5 over 400 steps).
-  2026-10-25 15:50Z: 4B hard @560 -> 1.7B base OPD DONE: best **19.5 @215** (final 19.1) = two-stage 19.7 @110 (-0.2), vs 1.7B RL hard 14.1.
-  2026-10-25 16:04Z: 8B hard RL continuation EARLY-STOPPED @390: best **40.8 @310** (was 36.9 @170; 4B hard 41.2). Follow-up launched
-  8B hard @310 -> 1.7B base (job_dbf2jk0cdkag07kobe0g) and -> 4B base (job_dbf2jk5egg5g08bj7730) at 16:09Z; all 9 grid pairs now done or running.
-- 2026-10-25 ~17:30Z: **continuations of the non-saturated finished runs** (user request; borrowing false, priority high, exact resume,
-  same S3 prefixes / W&B ids; markers + best_hf copy archived): 8B medium RL 500 -> 800 (job_dbf2qmtegg5g07kc3kb0, normal ES: patience 5,
-  1-pt tolerance; its two students keep the step-480 teacher); 4B -> 1.7B best-teacher OPD easy / medium / hard 250 -> 500
-  (job_dbf2qmtegg5g08bj773g / job_dbf2qmocdkag08afncl0 / job_dbf2qmocdkag07kobe20) with early stopping ON = no +0.5 pt gain in 100 steps
-  (patience 10, min_delta 0.005, val every 10 so every best has an HF export). Their checkpoints predate ES state, so the history is
-  seeded from W&B via EARLY_STOPPING_LEGACY_STATE_B64 (`scale_train/build_es_migration_from_wandb.py`, 8e56b858; step-10 evals only):
-  easy best 73.5 @240 (1 miss), medium 36.9 @190 (6 misses), hard 19.1 @250 (0 misses).
-
-## 2026-10-25 — Pre-training vs RL ablation for the 4B -> 1.7B distillation gain (LAUNCHED stage 1)
-
-Question: 4B-RL -> 1.7B-base OPD beats 1.7B RL (+1.3 / +2.6 / +5.4 easy / medium / hard). Is that from the 4B's better
-pre-training behavior (P) or its larger capacity / better RL optimization (C)? 2x2 over teacher {P source} x {capacity}, every
-teacher RL-trained on the band then on-policy distilled into the 1.7B base; baseline = direct 1.7B RL:
-- (P 1.7B, C 1.7B) control: 1.7B RL -> 1.7B base (same-size self-distillation)
-- (P 4B,   C 4B)   main result: 4B RL -> 1.7B base
-- (P 1.7B, C 4B)   Exp 1: 4B' = 4B base on-policy distilled FROM the 1.7B base, then RL, then -> 1.7B base
-- (P 4B,   C 1.7B) Exp 2: 1.7B' = 1.7B base on-policy distilled FROM the 4B base, then RL, then -> 1.7B base
-All distillation = on-policy (PG-k1, user decision 10-25). Budgets: pre-distill 250 steps fixed (k1 closes 95% by step 37-111 in
-every finished OPD run), per band; ablation RL cap 1000 with patience 10 evals + 1-pt tolerance (replay: never stops any of the 9
-main RL curves before its best; patience 5 cut 8B med/hard 3.6-3.9 pts early); final OPD cap 500 with "+0.5 in 100 steps" ES.
-**Stage 1 launched 2026-10-25 ~17:45Z** (launcher 2245bdd2: base teachers qb1p7b*/qb4b* from pinned Hub revisions, 1.7B RL
-teachers q1p7b*), borrowing false, priority high:
-- pre-distill (RUN_TAG pgk1-pre-v1, 250 steps, val + HF export every 10, no ES): qb1p7b{e,m,h}-to-q4b-base (4 GPUs) and
-  qb4b{e,m,h}-to-q1p7b-base (2 GPUs).
-- control (RUN_TAG pgk1-base-v1, cap 500, val every 10, ES patience 10 / min_delta 0.005): q1p7be-s470 / q1p7bm-s680 /
-  q1p7bh-s910 -to-q1p7b-base (teacher = 1.7B RL best step).
-**USER GATE: after pre-distillation, STOP and let the user inspect** (val by step vs the source base, k1, entropy, length) and pick
-the checkpoint per band/direction; only then launch the ablation RL (needs an S3-init option in the Qwen RL launcher) and the
-final OPD stage.
-- ~18:30Z (user request: 2/3 of the queued borrowing-false jobs -> borrowing true, auto-resume on preemption): queued jobs cancelled by
-  ID and relaunched by fresh supervisors (SUP_TAG -borrow, ALLOW_BORROWING=true; PREEMPTED -> immediate relaunch from the newest
-  S3 checkpoint, MAX_RELAUNCHES=200): qb1p7b{e,m,h}-to-q4b-base (job_dbf49p8cdkag08afncug / job_dbf49pdegg5g07kc3kfg /
-  job_dbf49p8cdkag08afncv0) and controls q1p7bm-s680 / q1p7bh-s910 (job_dbf49qocdkag08afncvg / job_dbf4a1ocdkag08afnd00) -- all
-  IN_PROGRESS within minutes. qb4b{e,m,h}-to-q1p7b-base stay queued on borrowing false.
-- 2026-10-26: **on-policy pre-distillation abandoned** (user): reverse KL to a high-entropy base teacher collapses the student's entropy
-  (own-sample NLL/token ~0.9 -> ~0.5 in both directions within 50 steps, k1 plateau 0.05-0.07, best@16 well below the source base; on
-  medium/hard 4B' and 1.7B' converge to the SAME mid-level accuracy ~14 / ~5.5) -> not a copy of the source base. Report:
-  figures/qwen3_predistill_inspection.{md,png} (584619d2). The 2 unfinished runs were cancelled by ID; supervisors stopped.
-- 2026-10-26: **off-policy forward-KL pre-distillation instead** (user): ONE run per direction over the union of the easy + medium + hard
-  train splits (9000 q x 8 teacher traces = 72k, top-128, temp 1, 8192 tok; val 900 q x 1), batch 128, lr 2e-6 -> 2e-7 (100 warmup),
-  1000 steps (= 1.78 epochs; the per-band runs were 3000 x 16 = 2.7 epochs), val KL on 300 teacher val generations every 10, permanent
-  checkpoint + HF export every 250. Evals (stage 3): steps 0 (= student base) / 250 / 500 / 750 / 1000 on each band's 300-q val at n=32,
-  pass@k for all k <= 32 + own-sample NLL (entropy estimate). Specs q1p7b-base-all -> q4b (4B') and q4b-base-all -> q1p7b (1.7B')
-  (eb8b4e12); one 8-GPU borrowing job each (traces -> distill -> evals in one job, every stage resumable), supervisors
-  rl-q3-1p7bbase-dist-4b / rl-q3-4bbase-dist-1p7b. USER GATE unchanged: report vs the teacher base, the user picks checkpoints.
-- 2026-10-26: reference = the earlier 4B base -> 30B base top-128 forward-KL students (report figures/qwen3_distill_vs_teacher.md,
-  34c2abd3): pass@1..32 converge to the teacher's (pass@32 90.3 vs 92.7 medium, 73.7 vs 72.0 hard @1000), fwd KL 0.062 -> 0.039 /
-  0.098 -> 0.032, BUT own-sample entropy stays at the 30B base's (0.43-0.46 vs teacher 0.96-0.97). Cause: the loss is the top-128 sum
-  only, minimized by the renormalized teacher head with ZERO tail mass (student top-128 mass 0.986 vs teacher 0.970); 46% of the 4B
-  base's own-sample NLL (0.52 of 1.12 nats/tok) comes from the 5.3% of sampled tokens outside its top-128. Known bias (Sparse Logit
-  Sampling, ACL'25 "ghost token"; TA-OPD; TAD). Fix (user): tail bucket p_tail log(p_tail/q_tail) (b9f594c7, TOPK_KL_TAIL_BUCKET,
-  default on for the *-all specs). Jobs moved 2 GPUs -> 4 GPUs (user), then restarted on the tail-bucket code during stage 1 (trace
-  shards resume from S3): supervisors *-20261026-dp4b, 4 GPUs, borrowing false.
-- 2026-10-26 ~14:00Z: **forward-KL (tail-bucket) pre-distillations DONE** (traces 9000 q x 8, 1000 steps, evals n=32 on each band;
-  figures/qwen3_distill_vs_teacher.md section B). Tail bucket worked: student mass on the teacher top-128 stays at / just below the
-  teacher's (0.961 vs 0.964; 0.952 vs 0.957), unlike the 30B runs without it (0.986 vs 0.970).
-  * 4B' (1.7B base -> 4B base): MATCHES the 1.7B-base teacher in pass@1..32 AND entropy on all bands (e.g. @750 easy 29.4 / pass@32 92.3
-    / NLL 0.986 vs teacher 31.2 / 92.7 / 0.953; medium 8.7 / 63.7 / 1.033 vs 9.3 / 67.3 / 0.988; hard 3.9 / 44.7 / 1.049 vs 3.7 / 44.0
-    / 1.012); fwd KL (incl. tail) 0.079 -> 0.048. Closest overall: step 750 (500 similar).
-  * 1.7B' (4B base -> 1.7B base): copies the style (entropy / length) but NOT the ability -- accuracy stays at (slightly below) the
-    1.7B base on every band (medium mean@32 8.7 vs base 9.3 vs teacher 20.6; hard pass@32 39.7 vs 44.0 vs 70.3); fwd KL only
-    0.088 -> 0.073. Exp 2 therefore cannot separate pre-training from capacity (1.7B' ~ the 1.7B base). GATE: user picks checkpoints.
-- 2026-10-26: user picked **4B' step 1000** (final checkpoint, lowest KL). **Exp 1 RL launched** on easy / medium / hard: init =
-  s3://.../qwen3-4b-base-distill-ckpts-v1/q1p7b-base-all-to-q4b-bs128-s1000-lr2e-6/global_step_1000/huggingface (INIT_MODEL_S3_URI,
-  e9f1158d), the 4B RL recipe (GRPO n=16, bsz 64 / mini 32, lr 1e-6), cap 1000 steps, early stopping patience 10 evals (100 steps) +
-  1-pt tolerance, RUN_TAG p4b1000-es10 (own S3 prefixes / W&B ids q3-4b-<band>-p4b1000-es10-s42-v1), 4 GPUs, borrowing false, priority
-  high; supervisors rl-q3-4b-rl-{easy,med,hard} (state *-p4b). Next: distill each 4B'-RL best into the 1.7B base (OPD, cap 500,
-  +0.5/100-step ES) vs 1.7B RL. Exp 2 (1.7B') on hold pending the user's call.
-- 2026-10-26: **8B RL ~= 4B RL after RL** (bases 57.0 / 27.6 / 12.6 vs 44.5 / 21.0 / 8.6, RL bests 91.3 / 68.3 / 40.8 vs 89.1 / 65.8 /
-  41.2). No infra fault (trainer-vLLM log-ppl gap ~0.001). All runs collapse entropy to ~0.13-0.20 by step 50-150, then let it grow
-  (no KL / entropy term, clip-higher 0.28); 8B hard is the outlier: entropy jumped 0.20 -> 0.48 at ~step 160-180 (training reward
-  stalled ~60 steps, val 36.9 -> 33.9, per-seq ppl spikes up to 4.5k), recovered, then ran away 0.55 -> 0.93 at 340-400 with falling
-  training accuracy. 8B easy fully stable; 8B medium no spike but overfits after ~450 (train acc up, val down). **8B hard RERUN**
-  (user): same recipe + seed, RUN_TAG rerun-es10 (patience 10, 1-pt tolerance, cap 500), borrowing true, supervisor
-  rl-q3-8b-rl-hard (state *-rerun). Recipe ablations (lr 5e-7 / symmetric clip) proposed, not launched.
-- 2026-10-26: **OPD recipe v2 batch PREPARED, not launched** (user): from-base PG-k1 with a CONSTANT lr 1e-6 after a 50-step warmup
-  (v1 2e-6 / 20 overshot in the first ~50 steps), 400 steps, no ES, val + ckpt every 10, borrowing true, priority high, RUN_TAG
-  pgk1-base-lr1e6w50. 10 specs after the user trimmed to the 1.7B/4B/8B ladder (30B dropped; 8B hard teacher waits for its RL
-  rerun): 4B -> 1.7B {e,m,h}; 8B -> 1.7B / 4B {e,m}; [30B dropped:]
-  1.7B / 4B {m,h} (from-base counterpart of the two-stage 30B runs); 1.7B RL -> 1.7B control {e,m,h}. 36 GPUs (1.7B students 2,
-  4B students 4; 28 GPUs after the trim). Start with `bash scale_train/launch_qwen3_opd_recipe_v2_batch.sh --launch` (no flag = dry run).
-- 2026-10-26: **OPD recipe v2 LAUNCHED** (user): the 7 ladder runs only (same-size controls dropped): 4B -> 1.7B {e,m,h}, 8B -> 1.7B
-  {e,m}, 8B -> 4B {e,m}; lr 1e-6 constant after 50 warmup, cap 400, early stopping = no +0.5 gain in 100 steps (patience 10,
-  min_delta 0.005, val every 10), rolling ckpt every 5 + permanent (HF export) every 10, borrowing true, priority high,
-  MAX_RELAUNCHES=200 (preemption -> relaunch from the newest S3 checkpoint). 8186d486. NOTE: with min_delta the rule's "best"
-  lags the true max -> re-publish best_hf at the best saved checkpoint after the runs finish.
-- 2026-10-26 ~20:20Z: **8B -> 14B switch** (user): stopped + cancelled (by ID) every Qwen3-8B run: the 8B hard RL rerun
-  (job_dbfotj0cdkag08afnh9g, step ~2) and the four 8B-teacher OPD v2 runs (q8be/q8bm -> q1p7b-base / q4b-base; <= step 25). The
-  4B-teacher OPD v2 runs and the 4B' RL runs continue. The 8B results above stay as recorded; new scale point = Qwen3-14B-Base.
-- 2026-10-26: **Qwen3-14B-Base RL LAUNCHED** on easy / medium / hard: the same RL recipe (GRPO n=16, bsz 64 / mini 32, lr 1e-6,
-  clip 0.2/0.28), cap 1000, early stopping patience 10 evals + 1-pt tolerance, RUN_TAG es10 (W&B q3-14b-<band>-es10-s42-v1; S3
-  qwen3-14b-base-rl[-full-checkpoints]). Layout: 8 GPUs (whole p5 node), FSDP2 DP8 no offload (~30 GiB/GPU training state = the 8B
-  on-4-GPU profile), vLLM 4 x TP2 with 16 GiB KV/GPU, 4 GiB sync buckets (0573540a). 8 vs 4 GPUs: at 4 GPUs the resident training state
-  is ~59 GiB/GPU, so rollout would need phase offload + TP>=2 with a small KV cache and the update would run near the 80 GiB limit;
-  8 GPUs costs about the same GPU-hours per step (~2x the GPUs at ~half the step time) with proven memory headroom. Medium on
-  borrowing false (rl-q3-14b-rl-med), easy + hard on borrowing true (rl-q3-14b-rl-{easy,hard}); MAX_RELAUNCHES 200, 1-h failure backoff.
-- 2026-10-27: **Gemma 4 E4B' pre-distillation LAUNCHED** (user): removes the RL confound in the medium E4B / 12B case (distillation
-  beat RL there). Untrained Gemma 4 12B PT base (google/gemma-4-12B @023679ed) -> E4B base (@411aa17b), off-policy top-128 forward KL
-  with the FIXED tail bucket (logsumexp over the head's complement, 7a3e1e56). Traces: spec 12b-base-all = union of the 26B-PT easy +
-  medium + hard train splits (9000 q x 8 samples, 900 val q x 1), 12-shot Gemma prompt, temp 1, 8192 tokens, 4 TP-1 engines ->
-  s3://.../gemma4-12b-base-traces-topk128-v1/12b-base-all. Distill (after the traces): batch 128, lr 2e-6 (100 warmup, linear ->
-  2e-7), 1000 steps (~1.8 epochs), val KL every 10, permanent ckpt + HF export every 250 -> s3://.../gemma4-12b-base-distill-ckpts-v1/
-  12b-base-all-to-e4b-bs128-s1000-lr2e-6. Both jobs 4 GPUs, borrowing false, priority high: supervisor rl-g4-12bbase-trace
-  (job_dbg012degg5g08bj7dg0), then rl-g4-12bbase-dist-e4b, started by a detached follow-up watcher when COMPLETE.json lands. Scripts:
-  scale_train/gemma4/{run,launch,start}_gemma4_base_all_distill*.sh (e84da0e5). GATE: user inspects the distillation results before
-  any E4B' RL. Also fixed: the cleanup merge dropped `interactive_configs:` from st_config/build_manifest.yaml, so every real
-  ScaleTrain launch failed validation (launch_st_job --dry-run does not run it); restored in 902eb080; no live run relaunched meanwhile.
-- 2026-10-25 grid results: 8B medium @480 -> 1.7B base DONE 19:44Z best 33.5 @230 (4B-teacher student 37.3, 1.7B RL 34.7); 8B medium
-  @480 -> 4B base DONE 20:39Z best 61.1 @245 (4B RL medium 65.8) -> on medium the 8B teacher is a worse teacher than the 4B for
-  1.7B and distillation from base trails RL for the 4B student (like easy, -0.8). Controls (same-size 1.7B RL -> 1.7B base) reach
-  their teacher's val within ~60-130 steps with k1 ~0.001-0.004.
-  Controls early-stopped (no +0.5 in 100 steps): easy 1.7B RL @470 -> 1.7B base best 72.5 @130 (stop 230; teacher 72.6), hard @910
-  best 13.7 @80 (stop 180; teacher 14.1) -> same-size distillation reproduces the RL teacher, no gain beyond it.
-  Medium control @680 best 34.5 @90 (stop 190; teacher 34.7). 4B -> 1.7B extensions early-stopped: easy best 74.0 @340 (stop 440;
-  was 73.9 @245), medium 37.5 @260 (stop 360; was 37.3 @210; two-stage 38.2) -> the step-250 slope was a tail, +0.1-0.2 only.
-  Hard extension: no new best on the step-10 evals (19.1 @250; stop 350; best on any eval stays 19.5 @215) -> 250 steps was enough.
-  8B medium RL 500 -> 800 continuation EARLY-STOPPED @610 with no new best (68.3 @480 stands) -> saturated; its two OPD students
-  already used the final best teacher (step 480).
-  8B hard @310 -> 1.7B base DONE 04:51Z: best 15.3 @225 (4B hard teacher's student 19.5; 1.7B RL hard 14.1) -> the 8B teacher
-  is again the WORSE teacher for 1.7B (as on medium: 33.5 vs 37.3). 8B hard -> 4B base at step 210: 34.5 (4B RL hard 41.2).
-  8B hard @310 -> 4B base DONE 07:10Z: best 34.5 @215 (4B RL hard 41.2). **Dense-ladder grid COMPLETE** (best val mean@16;
-  RL diagonal / OPD-from-base below it):
-  | band | RL 1.7B | RL 4B | RL 8B | 4B->1.7B | 8B->1.7B | 8B->4B |
-  |---|---|---|---|---|---|---|
-  | easy | 72.6 | 89.1 | 91.3 | 74.0 | 73.2 | 88.3 |
-  | medium | 34.7 | 65.8 | 68.3 | 37.5 | 33.5 | 61.1 |
-  | hard | 14.1 | 41.2 | 40.8 | 19.5 | 15.3 | 34.5 |
-  4B -> 1.7B beats 1.7B RL everywhere (+1.4 / +2.8 / +5.4); 8B -> 1.7B ~ RL (+0.6 / -1.2 / +1.2); 8B -> 4B below 4B RL (-0.8 /
-  -4.7 / -6.7). The bigger (8B) teacher is the worse teacher for both students.
-
-## 2026-10-23 — Qwen3-8B RL (easy / medium / hard) + 4B / 1.7B RL on easy LAUNCHED (borrowing on, priority high)
-
-From the 10-22 meeting (`distill-vs-rl` notes doc): add a dense 8B to the Qwen ladder (replaces 30B-A3B MoE as the large dense
-teacher) and fill in the easy band for the boundary condition. Same DAPO recipe as the other Qwen RL runs (GRPO n=16, 64 prompts /
-mini 32, lr 1e-6 + 20 warmup, clip 0.2/0.28, token-mean, 8k + 2k overlong buffer, token TIS 2, val mean@16 every 10 steps).
-- Early stopping: 5 validations in a row more than 1 point (0.01) below the best (patience 5, miss tolerance 0.01).
-- Checkpoints: permanent every 10 steps (model + Adam + LR/RNG + dataloader + HF export), rolling every 5; supervisors relaunch
-  on preemption / failure and the run-file resumes from the newest complete S3 checkpoint.
-- Qwen3-8B-Base @49e3418f: 4 GPUs, FSDP2 DP4, no offload (training state resident), vLLM TP1 x4 with 16 GiB KV, 4 GiB weight-sync
-  buckets, micro-batch 4 seqs / 8192 padded tokens; max 500 steps. 4B / 1.7B easy: 4 / 2 GPUs, micro-batch doubled (8 / 16384);
-  max 600 steps.
-- Launcher `scale_train/launch_qwen3_30b_a3b_medium_rl.sh` gained QWEN_SIZE=8b, BAND=easy and MBS / PADDED_TOKENS (f21cdf42).
-- Jobs: 8B easy job_dbddma8cdkag08afn7n0, 8B medium job_dbddma8cdkag07koba1g, 8B hard job_dbddmadegg5g08bj71ig, 4B easy
-  job_dbddmadegg5g07kc3gq0, 1.7B easy job_dbddmadegg5g08bj71i0; supervisors tmux `rl-q3-{8b-rl-easy,8b-rl-med,8b-rl-hard,4b-rl-easy,1p7b-rl-easy}`.
-  W&B q3-{8b,4b,1.7b}-<band>-es5-s42-v1; S3 qwen3-{8b,4b,1.7b}-base-rl{,-full-checkpoints}.
-
-## 2026-10-22 — Mode-covering (forward KL, off-policy) vs mode-seeking (reverse KL, on-policy): entropy + diversity analysis
-
-Scripts: `analysis/qwen3_opd_entropy_from_logs.py` (student per-token entropy = NLL of its own T=1 samples, from the OPD pod logs'
-`rollout_corr/training_log_ppl`; steps 1-10 = the off-policy student), `analysis/qwen3_answer_diversity.py` (distinct last-box answers
-per question over 16 samples + answer entropy, math-suite samples). Teacher entropy = mean NLL of the teacher's own sampled tokens in
-one train shard of its trace bundle (same band's train prompts).
-
-Per-token entropy (nats): teacher | off-policy (FKL) student | after OPD (RKL, steps 111-120)
-- 4B m/h/vh -> 1.7B: 0.52/0.58/0.60 | 0.76/0.96/1.05 | 0.47/0.64/0.85
-- 30B m/h/vh -> 1.7B: 0.29/0.42/0.59 | 0.54/0.86/0.99 | 0.39/0.63/0.85
-- 30B m/h/vh -> 4B: 0.29/0.42/0.59 | 0.36/0.58/0.76 | 0.28/0.41/0.64
-FKL students are 1.2-2.3x the teacher's entropy (mode covering); RKL pulls them back toward (twice slightly below) the teacher.
-Answer diversity (distinct answers / 16, hard val): off-policy 9.6-11.3 (1.7B), 6.9-8.0 (4B) -> OPD 7.7-9.4, 5.6-6.3 (~ the RL level:
-1.7B RL 7.4-9.1, 4B RL 5.2-5.7); pass@16 - pass@1 shrinks on medium / MATH500 (e.g. 30B medium->4B medium 41.2 -> 34.6). Yet pass@16
-still rises at 1.7B because pass@1 rises much more; at 4B pass@16 is ~flat (the classic trade-off shows there).
-
-## 2026-10-20 — On-policy distillation (policy-gradient k1) of the 9 off-policy-distilled Qwen students LAUNCHED
-
-Goal: continue each off-policy-distilled student (step 1000) with on-policy distillation from its own RL teacher (RL best_hf) on its
-band. Recipe chosen from a literature survey (sampled-token reverse KL as a per-token advantage is what most frontier reports use —
-Thinking Machines, MiMo/MOPD, GLM-5, Nemotron-Cascade 2 / Nemotron 3 Ultra, Kimi K3; MOPD 2606.30406 finds it ≈ top-k logit
-distillation and more robust): Nemotron-Cascade 2 + MOPD's advantage clip.
-- Advantage A_t = sg[log π_teacher(y_t) − log π_train(y_t)] (verl `k1` + `use_policy_gradient=True`, `use_task_rewards=False`), no
-  normalisation, clipped to [−5, 5] (`loss_max_clamp=5`); `distillation/k1` and `distillation/k3` both logged.
-- IcePop token IS mask [0.5, 2] between trainer and vLLM (`ROLLOUT_IS_THRESHOLD=0.5_2.0`); trainer-recomputed old log-probs.
-- 128 prompts × 1 sample per step, one update per step (PPO ratio clip inactive), lr 2e-6, 20-step warmup, constant, token-mean,
-  temp 1 / top-p 1 / top-k off, 8k responses, 150 steps, early stopping off.
-- Validation / checkpoints = the Qwen RL contract: band val300 ×16 mean@16 before training and every 10 steps; permanent S3 checkpoint
-  + HF export every 10, rolling every 5; best_hf at the end.
-- vLLM TP 1 for students and 4B teachers; 30B-A3B teacher at TP 2 (util 0.45) with actor offload. 1.7B students 2 GPUs, 4B students 4.
-- Scripts: `scale_train/launch_qwen3_onpolicy_distill.sh` (SPEC=<teacher><band>-to-<student>), `start_qwen3_onpolicy_distill_supervisor.sh`,
-  `run_qwen3_onpolicy_distill_queue.sh` (≤ 8 GPUs in flight, in order 4B→1.7B ×3, 30B→1.7B ×3, 30B→4B ×3; tmux `q3-opd-queue`);
-  run-file gained an S3 teacher source, Qwen-compatible S3 init and `ROLLOUT_IS_THRESHOLD` (e851ecc6, 520adcaa).
-- Borrowing false, priority high. Outputs: s3://scale-ml/genai/rl-distill/qwen3-opd{,-full-checkpoints}/<SPEC>-pgk1-v1; W&B q3-opd-<SPEC>-pgk1-v1-s42.
-- 2026-10-20 17:29Z q4bm-to-q1p7b (job_dbbq9utegg5g08bj6qug); 17:43–17:44Z q4bh-, q4bvh-, q30bm-to-q1p7b via the queue.
-- 2026-10-20 20:47Z user: stop every run at **120 steps**. The four runs launched with 150 are stopped at 120 by
-  `scale_train/stop_qwen3_opd_at_step.sh` (waits for the step-120 validation + complete permanent checkpoint, stops the supervisor,
-  cancels the job, publishes best_hf = best val step <= 120 + run_outcome.json); new runs default to 120. q4bvh-to-q1p7b stopped at
-  step 124 (best val 12.96 @110). q30bh-to-q1p7b had just been submitted with 150 (no steps) -> cancelled and resubmitted with 120.
-- Stopped at 120: q4bm-to-q1p7b best val 38.25 @120, q30bm-to-q1p7b 34.98 @110, q4bvh-to-q1p7b 12.96 @110, q4bh-to-q1p7b 19.69 @110
-  (1.7B direct RL re-evals: medium 33.1, hard 12.1, very_hard 12.1). W&B lost step 120 for q4bm / q30bm (job cancelled before the
-  async uploader flushed) -> backfilled from the pod log (`scale_train/wandb_backfill_step_from_pod_log.py`); the stop script now
-  waits for W&B to have the step before cancelling (3a6a36e0).
-- Math suite on every OPD best_hf: watcher `scale_train/run_qwen3_opd_math_suite_watcher.sh` (tmux `q3-opd-math-watch`) starts a
-  1-GPU SINGLE_PASS suite job (8 sets, borrowing false, priority high) per finished run; registry `suite_models opd`
-  (`<spec>-opd120`). 2026-10-21 04:22Z started for q4bm/q4bh/q4bvh/q30bm-to-q1p7b.
-- **Math suite, first 4 OPD students (done ~05:0xZ), mean@n avg over the 8 sets** (pass@n avg): 4B medium->1.7B OPD **39.7** (66.2) vs its
-  off-policy start 33.7 (62.9); 4B hard->1.7B OPD **39.8** (68.0) vs 32.8 (61.2); 4B very_hard->1.7B OPD 35.9 (63.7) vs 31.3 (62.2);
-  30B medium->1.7B OPD 36.9 (64.9) vs 32.1 (62.0). Best direct 1.7B RL: medium 36.0 (63.8). OPD (<=120 steps) beats direct RL on
-  both mean@n and pass@n; per set e.g. 4B hard->1.7B OPD: easy 74.7 / medium 37.9 / hard 19.4 / very_hard 14.1 / GSM8K 85.5 /
-  MATH500 73.1 vs RL medium 70.7 / 33.1 / 14.6 / 12.1 / 83.1 / 66.2. Caveat: best_hf was picked on the band's own val set.
-- 2026-10-21 14:1xZ fixes: (1) the math-suite watcher had died at 04:22Z (`set -e` on `aws s3 ls` of a not-yet-published
-  prefix) -> fixed (a6d31615). (2) Runs that finish on their own (q30bh/q30bvh-to-q1p7b, q30bm-to-q4b so far) got best_hf = the
-  final step (run-file behaviour with early stopping off, best_score null), unlike the 4 manually stopped runs (best val <= 120).
-  `scale_train/publish_qwen3_opd_best_hf.sh` re-publishes the best-val step (cp, not sync — sync kept the newer same-size final
-  weights; verified byte-identical to the chosen step); the 3 suites started on step-120 weights were cancelled before writing
-  anything and restarted. Best val steps: q30bh-to-q1p7b 19.0 @100, q30bvh-to-q1p7b 11.04 @100, q30bm-to-q4b 61.19 @110.
-- All 9 trained (q30bh-to-q4b best val 42.19 @120, q30bvh-to-q4b 24.63 @100). Math suite mean@n avg (pass@n avg), off-policy start -> OPD:
-  30B hard->1.7B 31.8 -> **39.2** (63.5 -> 68.1); 30B very_hard->1.7B 28.7 -> 34.3 (59.9 -> 62.5); 30B medium->4B 46.7 -> 50.0
-  (73.8 -> 74.8); 30B very_hard->4B 43.4 -> 47.8 (71.3 -> 73.1); 30B hard->4B suite still running. 4B direct RL: medium 53.1 (74.9),
-  hard 54.1 (79.4), very_hard 47.9 (72.1). Last suite (19:32Z): **30B hard->4B OPD 54.9 (77.7)** vs its start 50.1 (77.9) and
-  4B RL hard 54.1 (79.4): easy 88.8 / medium 65.6 / hard 41.8 / very_hard 30.6 / GSM8K 93.0 / MATH500 85.1 / AIME 18.6, 16.0.
-  -> at 4B, OPD from the 30B teacher ~ties the best direct 4B RL on the hard band (+0.8 mean@n, -1.7 pass@n) and trails it by
-  ~3 on medium; at 1.7B every OPD student beats same-band RL.
-
-## 2026-10-19 — Qwen math suite on all remaining RL-best / distilled / base models (+ very_hard val) DONE
-
-User request: the full math suite (the Qwen analogue of the Gemma §8 math evals) for every new best-RL and distilled Qwen model. Same
-protocol as the 2026-10-09 4B suite below (0-shot ChatML + boxed instruction, temp 1, 8192 tokens, strict last-box grading; n=16, AIME 32)
-plus the `very_hard` validation split (300 q, dataset rev 9bec69ca). Sets: easy / medium / hard / very_hard val, GSM8K, MATH500, AIME25/26.
-Model registry `scale_train/qwen3_math_suite_models.sh` (b7336bb1): RL best = run_outcome best_step best_hf, distilled = step 1000.
-- `SUITE=q30b-4b` (8 GPUs, job_dbb339817jf007n6q20g) CANCELED 15:2xZ at the user's request (only 1.7B / 4B matter; no 30B evals
-  finished). Replaced by `SUITE=q4b`, 4 GPUs, job_dbb3a4g17jf007n6q21g: 4B RL very_hard best (@620), 30B very_hard -> 4B s1000, + very_hard
-  for the five 2026-10-09 models. 21 tasks.
-- Prompt check: rendered prompts are the Qwen 0-shot ChatML (`qwen3_base_native_chat.jinja`) + "Please reason step by step, and put
-  your final answer within \boxed{}." (e.g. 135 prompt tokens), not the Gemma 12-shot template.
-- `SUITE=q1p7b`, 4 GPUs, job_dbb32vo17jf007n6q200: 1.7B RL best medium/hard/very_hard (@520/550/810), 1.7B base, 30B -> 1.7B and
-  4B -> 1.7B s1000 x3 bands. 73 tasks (q30bm-to-q1p7b-s1000 already had 7 sets).
-- Both priority high, borrowing false (not on the fallback watcher, per user), supervisors tmux `rl-q3-ms-{q4b,q1p7b}`, state
-  `.scale_train_supervisors/q3-ms-*-20261019/`. Results: s3://scale-ml/genai/rl-distill/qwen3-math-suite-v1/<model>/<set>/summary.json.
-
-**DONE 2026-10-19 17:46Z** (q4b 15:22-16:28Z, q1p7b 15:07-17:46Z, 4 GPUs each). Rows include the 2026-10-09 models; avg = plain mean over
-the 8 sets; n = 16, AIME 32.
-
-**4B mean@n**
-| model | easy | medium | hard | very_hard | gsm8k | math500 | aime2025 | aime2026 | avg |
-|---|---|---|---|---|---|---|---|---|---|
-| q4b-base | 44.8 | 21.0 | 8.3 | 6.9 | 42.2 | 39.9 | 2.8 | 2.7 | 21.1 |
-| q4b-rl-medium-best | 89.1 | 64.5 | 37.4 | 25.5 | 93.3 | 83.7 | 17.3 | 14.0 | 53.1 |
-| q4b-rl-hard-best | 87.6 | 65.2 | 39.4 | 29.2 | 92.8 | 84.0 | 19.1 | 15.8 | 54.1 |
-| q4b-rl-very_hard-best | 84.3 | 55.5 | 30.6 | 23.8 | 92.5 | 77.7 | 8.9 | 10.0 | 47.9 |
-| q30bm-to-q4b-s1000 | 85.2 | 52.1 | 27.1 | 20.6 | 91.8 | 77.4 | 10.7 | 9.1 | 46.7 |
-| q30bh-to-q4b-s1000 | 85.2 | 57.3 | 34.4 | 23.2 | 91.6 | 81.4 | 16.1 | 11.2 | 50.1 |
-| q30bvh-to-q4b-s1000 | 79.9 | 46.8 | 22.3 | 19.6 | 90.5 | 73.5 | 7.7 | 6.6 | 43.4 |
-
-**1.7B mean@n**
-| model | easy | medium | hard | very_hard | gsm8k | math500 | aime2025 | aime2026 | avg |
-|---|---|---|---|---|---|---|---|---|---|
-| q1p7b-base | 31.4 | 9.6 | 3.8 | 3.3 | 40.3 | 30.1 | 1.0 | 0.5 | 15.0 |
-| q1p7b-rl-medium-best | 70.7 | 33.1 | 14.6 | 12.1 | 83.1 | 66.2 | 5.4 | 2.5 | 36.0 |
-| q1p7b-rl-hard-best | 66.4 | 28.4 | 12.1 | 11.2 | 80.9 | 62.6 | 2.7 | 3.3 | 33.5 |
-| q1p7b-rl-very_hard-best | 62.5 | 27.8 | 10.4 | 12.1 | 80.4 | 60.1 | 2.0 | 2.0 | 32.2 |
-| q30bm-to-q1p7b-s1000 | 64.2 | 25.9 | 11.5 | 8.8 | 80.2 | 61.4 | 2.9 | 2.1 | 32.1 |
-| q30bh-to-q1p7b-s1000 | 61.8 | 24.9 | 11.3 | 9.0 | 79.1 | 62.3 | 3.8 | 2.4 | 31.8 |
-| q30bvh-to-q1p7b-s1000 | 56.8 | 20.9 | 9.2 | 7.4 | 76.9 | 54.7 | 2.2 | 1.5 | 28.7 |
-| q4bm-to-q1p7b-s1000 | 67.2 | 27.8 | 12.1 | 9.4 | 82.6 | 64.9 | 3.5 | 2.5 | 33.7 |
-| q4bh-to-q1p7b-s1000 | 64.2 | 26.4 | 11.9 | 9.7 | 81.0 | 63.4 | 4.2 | 2.0 | 32.8 |
-| q4bvh-to-q1p7b-s1000 | 61.1 | 25.3 | 10.9 | 10.0 | 78.6 | 59.7 | 2.5 | 2.2 | 31.3 |
-
-**4B pass@n**
-| model | easy | medium | hard | very_hard | gsm8k | math500 | aime2025 | aime2026 | avg |
-|---|---|---|---|---|---|---|---|---|---|
-| q4b-base | 97.3 | 83.3 | 52.3 | 50.7 | 97.3 | 90.4 | 30.0 | 16.7 | 64.8 |
-| q4b-rl-medium-best | 98.7 | 95.3 | 78.0 | 68.7 | 98.3 | 93.4 | 36.7 | 30.0 | 74.9 |
-| q4b-rl-hard-best | 98.3 | 94.7 | 83.7 | 74.7 | 98.4 | 95.4 | 53.3 | 36.7 | 79.4 |
-| q4b-rl-very_hard-best | 98.0 | 89.7 | 71.7 | 63.7 | 98.0 | 92.6 | 30.0 | 33.3 | 72.1 |
-| q30bm-to-q4b-s1000 | 99.7 | 93.3 | 73.7 | 67.7 | 98.2 | 94.2 | 40.0 | 23.3 | 73.8 |
-| q30bh-to-q4b-s1000 | 99.0 | 96.7 | 86.7 | 73.0 | 98.6 | 95.8 | 43.3 | 30.0 | 77.9 |
-| q30bvh-to-q4b-s1000 | 99.7 | 90.0 | 72.3 | 62.0 | 97.9 | 92.2 | 23.3 | 33.3 | 71.3 |
-
-**1.7B pass@n**
-| model | easy | medium | hard | very_hard | gsm8k | math500 | aime2025 | aime2026 | avg |
-|---|---|---|---|---|---|---|---|---|---|
-| q1p7b-base | 85.7 | 55.7 | 32.3 | 30.3 | 94.6 | 81.0 | 13.3 | 16.7 | 51.2 |
-| q1p7b-rl-medium-best | 93.7 | 79.7 | 54.0 | 50.0 | 97.0 | 89.4 | 33.3 | 13.3 | 63.8 |
-| q1p7b-rl-hard-best | 94.7 | 75.0 | 51.0 | 48.7 | 97.0 | 88.4 | 23.3 | 26.7 | 63.1 |
-| q1p7b-rl-very_hard-best | 89.7 | 67.3 | 40.0 | 42.7 | 96.6 | 84.2 | 20.0 | 16.7 | 57.1 |
-| q30bm-to-q1p7b-s1000 | 95.0 | 75.7 | 49.3 | 46.7 | 96.9 | 89.4 | 20.0 | 23.3 | 62.0 |
-| q30bh-to-q1p7b-s1000 | 95.3 | 77.7 | 52.7 | 49.3 | 97.1 | 89.4 | 26.7 | 20.0 | 63.5 |
-| q30bvh-to-q1p7b-s1000 | 92.0 | 69.0 | 48.3 | 40.0 | 97.0 | 86.6 | 23.3 | 23.3 | 59.9 |
-| q4bm-to-q1p7b-s1000 | 95.3 | 74.7 | 49.7 | 44.0 | 96.7 | 89.2 | 30.0 | 23.3 | 62.9 |
-| q4bh-to-q1p7b-s1000 | 93.7 | 74.7 | 54.0 | 47.7 | 97.0 | 89.2 | 20.0 | 13.3 | 61.2 |
-| q4bvh-to-q1p7b-s1000 | 92.0 | 72.3 | 49.0 | 45.7 | 96.9 | 88.4 | 23.3 | 30.0 | 62.2 |
-
-Direct RL wins mean@n at both sizes (4B: RL hard 54.1 vs best distill 30B-hard->4B 50.1; 1.7B: RL medium 36.0 vs 4B-medium->1.7B 33.7);
-distillation ~matches RL on pass@n (4B 77.9 vs 79.4; 1.7B 63.5 vs 63.8). very_hard training (RL or teacher) is worst at both sizes,
-even on very_hard val. For 1.7B the 4B teacher beats the 30B teacher. Vs Gemma (shared sets only; Gemma 12-shot, Qwen 0-shot):
-MATH500 mean@16 base Gemma E4B 10.9 vs Qwen 4B 39.9 / 1.7B 30.1 (Gemma 26B base 27.2); best trained E4B 38.2 vs Qwen 4B 84.0 / 1.7B 66.2.
-
-## 2026-10-19 — Gemma-4-26B-PT vs Qwen3-30B-A3B-Base difficulty bands: overlap analysis
-
-Both band datasets come from the same 38,796-question DeepScaleR `dedup_v2` pool graded at n=8 with the same strict-boxed grader
-(Gemma bands: `JWei05/DeepScaleR-Easy-Medium-Hard-Gemma-26B-PT-10k`; Qwen: `...-Qwen3-30B-A3B-Base-10k` incl. `very_hard`).
-Script: `analysis/compare_gemma_qwen_band_overlap.py`.
-
-- Qwen solves far more: mean pass rate 0.339 vs Gemma 0.104; Qwen > Gemma on 68% of questions, Gemma > Qwen on 6%; Spearman 0.48.
-- Released 3,300-q sets, shared questions (Jaccard %), rows Gemma / cols Qwen easy, medium, hard, very_hard:
-  easy 723 (12.3) / 87 / 16 / 14; medium 514 (8.4) / 250 (3.9) / 120 / 112; hard 357 (5.7) / 311 (4.9) / 375 (6.0) / 242 (3.8).
-  Largest overlaps: G-easy∩Q-easy, then G-medium∩Q-easy, G-hard∩Q-hard, G-hard∩Q-easy. Released sets are random subsamples of each
-  pool band, so the full-pool crosstab is the cleaner comparison.
-- Full pool, where the other model places each band (row %): Gemma easy (3,314) -> Qwen easy 91%; Gemma medium (3,498) -> Qwen easy
-  68%, medium 19%; Gemma hard (5,342) -> Qwen easy 46%, medium 27%, hard 14%, 0/8 13%. Reverse: Qwen hard (6,440) is 84% Gemma 0/8;
-  Qwen medium 75% Gemma 0/8; Qwen easy 43% Gemma 0/8.
-- Pass rate of the other model on each released band: Gemma hard -> Qwen 0.41; Gemma medium -> Qwen 0.55; Qwen hard / very_hard -> Gemma 0.03.
-- Cross-val contamination is small (≤43 of 300 val questions in any other-model train band; e.g. G-medium val ∩ Q-easy train = 43).
-
-## 2026-10-08 — Qwen3-4B-Base medium RL FINISHED (400 -> 600 extension early-stopped @590)
-
-`q3-4b-rl-med` (resumed from step 400 with Adam + data cursor) early-stopped at step 590 (5 consecutive misses after the best):
-best val mean@16 **0.6581 @ step 510** (was 0.644 @350 / 0.649 @440); 590 scored 0.611. best_hf (step 510) + run receipts verified
-on S3 (s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl/qwen3-4b-medium-es5/; the step-400 best is kept under best_hf_at_step400/).
-The trailing wandb teardown ConnectionResetError is harmless (run synced; RUN_DONE rc=0).
-
 ---
 
-## 2026-10-13 — very_hard RL teachers -> students: 30B -> 4B, 30B -> 1.7B, 4B -> 1.7B (traces + distill + evals) DONE
-
-User request: make trace data from the best 30B and best 4B very_hard RL checkpoints and distill 30B -> 4B / 1.7B and 4B -> 1.7B,
-same grid as medium/hard. New specs (c4e5d4b6): q30bvh-very_hard (teacher .../qwen3-30b-a3b-base-rl-full-checkpoints/qwen30b-very_hard-es5/
-global_step_460, val 0.3946) and q4bvh-very_hard (.../qwen3-4b-base-rl-full-checkpoints/qwen30b-very_hard-es5/global_step_620, val 0.2444);
-very_hard data at dataset revision 9bec69ca (traces + stage-3 val download). Same trace contract (3000 train q x 16 + 300 val q x 1,
-top-128, temp 1, 8192 tokens), same §9 distill recipe (bs 128, 2e-6 -> 2e-7, 100 warmup, 1000 steps, ckpt every 250), n=16 evals of
-steps 250/500/750/1000 on the very_hard validation split. Borrowing off + 60-min fallback watcher (tmux borrowing-fallback).
-- q3-30bvh-dist-4b: 8 GPUs, traces on 8 x TP-1 engines (MAX_NUM_SEQS=48, util 0.92, pinned engine identity, as q30bh-hard), then 4B distill.
-- q3-4bvh-dist-1p7b: 8 GPUs, traces on 8 x TP-1 engines, then 1.7B distill.
-- q3-30bvh-dist-1p7b: 2 GPUs, reuses the q30bvh bundle; started by tmux `wait-q30bvh-1p7b` once its COMPLETE.json is on S3.
-Outputs: traces s3://scale-ml/genai/rl-distill/<qwen3-30b-rl|qwen3-4b-rl>-traces-topk128-v1/<spec>/, ckpts .../<family>-distill-ckpts-v1/
-<spec>-to-<q4b|q1p7b>-bs128-s1000-lr2e-6/, evals .../<family>-distill-evals-v1/<same>/step_*/summary.json. References on very_hard val
-(mean@16): 30B teacher 39.5, 4B teacher / 4B RL best 24.4, 1.7B RL best 12.4, bases 11.2 / 6.7 / 3.1 (30B / 4B / 1.7B).
-First launch failed (generate_gemma4_distill_traces.py --direction allow-list lacked the new names; fixed d15fb6e3), relaunched
-as -r2 dirs. Traces: q30bvh done 23:31Z, q4bvh done 00:06Z; 30B -> 1.7B auto-started 23:33Z and skipped stage 1 (bundle reuse).
-Results (very_hard val, 300 q x 16; mean@16 / pass@16):
-
-| Student | step 250 | step 500 | step 750 | step 1000 | ref: student RL best | ref: teacher |
-|---|---|---|---|---|---|---|
-| 30B -> 4B | 14.9 / 62.7 | 18.1 / 65.3 | 18.9 / 66.3 | **19.6** / 61.7 | 24.4 | 39.5 |
-| 4B -> 1.7B | 8.8 / 47.0 | 9.5 / 46.3 | 9.2 / 43.0 | **10.0** / 46.0 | 12.4 | 24.4 |
-| 30B -> 1.7B | 6.5 / 40.7 | 6.7 / 40.0 | **7.5** / 42.3 | 7.3 / 40.0 | 12.4 | 39.5 |
-
-Both finished distills land below direct RL on the same student (4B: 19.6 vs 24.4; 1.7B: 10.0 vs 12.4), as on medium/hard; still
-rising slowly at step 1000 (mean@16), pass@16 flat-to-down after step 750.
-30B -> 1.7B (done 02:49Z) is the weakest: 7.5 best vs 10.0 from the 4B teacher -- the bigger teacher is the worse 1.7B
-teacher, same ordering as medium/hard (25.9 vs 28.6, 11.3 vs 11.9) but a wider gap on very_hard. All 3 runs COMPLETED_RECEIPTS.
-pass@16 comparison (10-14): same stage-3 protocol run locally on GPU 5 for the RL best checkpoints + bases
-(`eval/local/run_qwen3_band_val_evals_local.sh`, then named run_qwen3_very_hard_val_evals_local.sh; s3://scale-ml/genai/rl-distill/qwen3-very_hard-val-evals-v1/<tag>/summary.json;
-RL logs only have mean@16 + bootstrap best@16). mean@16 / pass@16:
-
-| Model | 30B | 4B | 1.7B |
-|---|---|---|---|
-| base | 9.2 / 68.7 | 6.8 / 50.7 | 3.3 / 30.3 |
-| RL best (460 / 620 / 810) | 38.4 / 76.3 | 23.7 / 63.3 | 12.1 / 42.7 |
-| best distill (by pass@16) | - | 30B->4B s750 18.9 / 66.3 | 4B->1.7B s250 8.8 / 47.0; 30B->1.7B s750 7.5 / 42.3 |
-
-pass@16: distill ~= RL for 4B (+3.0) and for 1.7B (+4.3 from the 4B teacher, -0.4 from 30B); 1 SE on 300 q is ~2.8 pt, so
-"comparable, not lower" rather than a clear win. RL raises pass@16 over base here (+8 / +13 / +12), unlike the usual pass@k
-collapse -- very_hard has many base-0/16 questions RL can unlock. mean@16 RL lead unchanged (RL eval 38.4/23.7/12.1 vs logged 39.5/24.4/12.4).
-Medium + hard re-evals (10-14, same script generalized to `BAND=`, GPUs 1 / 5 locally; s3://.../qwen3-<band>-val-evals-v1/):
-base 30B / 4B / 1.7B medium 29.3/95.7, 21.4/83.3, 9.6/55.7; hard 13.8/84.7, 9.0/54.0, 3.8/32.3. RL best medium 74.3/96.3 (@320),
-65.5/93.7 (@510), 33.1/80.0 (@520); hard 61.4/89.0 (@410), 40.6/85.7 (@560), 12.1/51.0 (@550). Every RL re-eval is 0.3-1.5 pt below the
-logged best (max-of-~50-evals selection bias; one eval's sampling SE ~0.4-0.5). pass@16: RL >= distill on medium (4B 93.7 vs 93.3,
-1.7B 80.0 vs 78.3), distill >= RL on hard (4B 86.7 vs 85.7, 1.7B 54.0 vs 51.0), all within noise. Within-1-SE checkpoint re-evals for
-4B / 1.7B (`eval/local/run_qwen3_rl_ckpt_candidates_local.sh`) were started then stopped at the user's request (none completed).
-
----
-
-## 2026-10-10 — Qwen3 30B-A3B / 4B / 1.7B DAPO RL on the new `very_hard` band LAUNCHED (borrowing on)
-
-User request: run all three sizes on the `very_hard` config exactly as before, borrowing true. Same recipe as the medium/hard runs (GRPO
-n=16, bsz 64 / mini 32, lr 1e-6, 8k responses + 2k overlong buffer, val mean@16 every 10 steps on the 300 very_hard validation q,
-early stopping patience 5 / 1-point tolerance incl. step 0). Data prep now accepts `very_hard` (Hub revision 9bec69ca, pinned SHA-256s;
-easy/medium/hard still read be4dcd8b) and the launch chain takes `BAND=very_hard` (job tag `vhard`) -- 6d498841.
-- 30B-A3B: 8 GPUs, R3, max 500 steps, permanent ckpt every 10 + async S3 upload (no rolling), as the ckpt-fix runs.
-- 4B: 4 GPUs, max 600 steps, rolling ckpt every 5. 1.7B: 2 GPUs, max 600 steps, rolling ckpt every 5.
-`QWEN_SIZE=<30b-a3b|4b|1.7b> BAND=very_hard TOTAL_TRAINING_STEPS=<500|600> ALLOW_BORROWING=true MAX_RELAUNCHES=200 FAILURE_BACKOFF_SECONDS=3600
-MAX_FAILURE_BACKOFF_SECONDS=3600 bash start_qwen3_30b_a3b_medium_rl_supervisor.sh` -> tmux rl-q3-{30b,4b,1p7b}-rl-vhard; checkpoints
-s3://scale-ml/genai/rl-distill/qwen3-<size>-base-rl-full-checkpoints/qwen30b-very_hard-es5 (30B: qwen3-30b-a3b-base-rl-full-checkpoints/...),
-W&B DAPO runs q3-{30b-a3b,4b,1.7b}-very_hard-es5-s42-v1.
-
-**1.7B DONE 2026-10-11 12:19Z** (max steps 600, never early-stopped; job_db55td0c78j0089ltei0): very_hard-val mean@16 3.1 (step 0) ->
-6.0 (90) -> 9.1 (250) -> 10.6 (490) -> **10.8 @550** (best), 10.0 @600. best_hf (step 550) at
-s3://scale-ml/genai/rl-distill/qwen3-1.7b-base-rl/qwen3-1.7b-very_hard-es5/best_hf, run completion receipt verified.
-**4B DONE 2026-10-11 18:51Z** (max steps 600, never early-stopped; job_db55td3mjdjg088cenjg): very_hard-val mean@16 6.7 (step 0) ->
-15.2 (150) -> 19.7 (250) -> 23.75 (430) -> **24.3 @540** (best), 23.0 @600. best_hf (step 540) at
-s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl/qwen3-4b-very_hard-es5/best_hf, run completion receipt verified (the end-of-run
-traceback is the usual harmless wandb teardown ConnectionResetError; RUN_DONE rc=0).
-**30B-A3B DONE 2026-10-12 10:50Z** (max steps 500, never early-stopped; job_db55td3mjdjg088cenj0): very_hard-val mean@16 11.2 (step 0)
--> 20.4 (80) -> 27.8 (150) -> 33.5 (250) -> 38.5 (350) -> **39.5 @460** (best), 39.1 @500. best_hf (step 460) at
-s3://scale-ml/genai/rl-distill/qwen3-30b-a3b-base-rl/qwen3-30b-a3b-very_hard-es5/best_hf, run completion receipt verified.
-**very_hard summary (best val mean@16, step 0 -> best):** 30B 11.2 -> 39.5, 4B 6.7 -> 24.3, 1.7B 3.1 -> 10.8; on hard the same models
-reached 62.5 / 41.2 / 12.6 from 13.6 / 8.6 / 3.8. All three still creeping up at the step cap (none early-stopped).
-Progress vs hard at matched steps (own val sets): 30B +9.2 vs +16.2 by step 80, 4B +10.7 vs +22.4 by step 200, 1.7B +3.7 vs +5.1 by 200;
-per-step wall clock equal or faster. 30B MoE router metrics (all bands): dead_expert_frac (per micro-batch, per layer) ~8% at step 1 ->
-~11% by step 50-150 then flat; router entropy flat 4.21-4.24; no collapse (no balancing loss in RL).
-Plateau check: val flat for the last 100-200 steps (30B 37.1-39.5 since 380, 4B 22.3-24.3 since 380, 1.7B 10.0-10.8 since 480) while
-train acc kept rising (30B 57 -> 61, 4B 31 -> 42, 1.7B 10 -> 14 over the last ~250 steps) -- ~11-13 epochs over the 3,000 train q.
-The 1-point tolerance resets the miss streak, so a flat plateau never trips early stopping.
-
-**+100-step continuations LAUNCHED 2026-10-12 17:38Z** (user request: 100 more steps or until early stopping, borrowing true).
-Same S3 prefixes / W&B ids, exact resume from the final full checkpoint (Adam, LR = constant 1e-6, dataloader cursor, early-stopping
-history incl. the all-time best). The first-run `run_complete.json` (which makes the run-file exit RUN_ALREADY_COMPLETE) was moved,
-with run_outcome.json and the best_hf marker, to `<ckpt prefix>/archive_first_run/`; best_hf is republished at the end (all-time best).
-`QWEN_SIZE=<size> BAND=very_hard TOTAL_TRAINING_STEPS=<600|700|700> SUP_TAG=-ext100 ALLOW_BORROWING=true MAX_RELAUNCHES=200
-FAILURE_BACKOFF_SECONDS=3600 MAX_FAILURE_BACKOFF_SECONDS=3600 [30B: ROLLING_CHECKPOINT_ENABLED=False ASYNC_CHECKPOINT_UPLOAD=True]
-bash start_qwen3_30b_a3b_medium_rl_supervisor.sh`; state `.scale_train_supervisors/q3-*-rl-vhard-20261012-ext100`.
-Jobs: 30B job_db6hm7oc78j0089lto80 (500 -> 600), 4B job_db6hm7rmjdjg088cf01g (600 -> 700, 2 misses carried), 1.7B
-job_db6hm7oc78j007hgltsg (600 -> 700).
-**Continuations DONE 2026-10-12/13** (all receipts verified; best_hf republished = all-time best):
-- 30B: 38.2 / 37.4 / 37.7 / 37.9 / 38.3 @510-550 -> EARLY-STOPPED @550 (5 misses vs 39.5). Best unchanged **39.5 @460**.
-- 4B: 23.8, **24.4 @620** (new best, +0.1), then 23.3 / 23.4 / 23.5 / 23.0 / 23.0 / 22.3 / 23.2 / 22.7 -> EARLY-STOPPED @700 (5 misses).
-- 1.7B: 10.3 / 10.3 / 10.7 / 10.6 / 11.3 / 10.9 / 10.7 / **11.5 @680** (new best, +0.7) / 10.9 / 10.8 @700 (max steps, 0 misses).
-Takeaway: confirmed plateau -- +0.0 / +0.1 / +0.7 for 30B / 4B / 1.7B; more gains need more (fresh) train questions, not steps.
-(1.7B supervisor briefly logged RELAUNCHING_MISSING_COMPLETION -- it polled seconds before the receipt upload; it re-verified
-COMPLETED_RECEIPTS 11 s later with no relaunch.)
-**1.7B 700 -> 1000 DONE 2026-10-13** (user request; same procedure, step-700 receipt moved to `<ckpt>/archive_ext100/`; SUP_TAG=-to1000,
-job via `rl-q3-1p7b-rl-vhard`, max steps 1000, never early-stopped -- longest streak 4 misses @870-900): best **12.4 @810** (best_hf),
-11.3 @1000. Mean val per 100 steps: 10.8 (610-700) -> 11.0 (710-800) -> 11.3 (810-900) -> 11.5 (910-1000), i.e. ~+0.25/100 steps,
-while train acc went 13.7 (551-600) -> 17.5 (701-750) -> 27.2 (951-1000) -- mostly memorizing the 3,000 train q (~21 epochs).
-
----
-
-## 2026-10-10 — Resample of the 9,182 DeepScaleR questions Qwen3-30B-A3B-Base solved 0/8: 16 new samples each
-
-User request: of the 38,796 deduplicated DeepScaleR questions, 9,182 (23.7%) were 0/8 in the 2026-10-05 30B n=8 run (their responses: mean 1,213 /
-median 771 / std 1,458 / min 4 / max 8,192 tokens, 1.80% at the cap, vs 915 / 642 / 1,056 for the rest). Resampled each 16x with the identical
-protocol (0-shot ChatML + boxed instruction, temp 1, top-p 1, 8192 tokens, same stops, vLLM 0.15.1) but seed 1042 (the default seed would
-repeat the n=8 draws): 2 GPUs (DP 2 x TP 1, 64 seqs/engine), borrowing, job_db4ltvjmjdjg07lcrt20, 21:39 -> 08:16Z (~1,840 tok/s/engine).
-`start_qwen3_30b_zero8_resample_supervisor.sh` + SEED/MAX_NUM_SEQS knobs in `run_deepscaler_samples_st.sh` (c70258af). The pod's final merge
-asserted the full-set size (38,796) and failed after all chunks were done; merged locally (fix 66c01686).
-Output: s3://scale-ml/genai/rl-distill/qwen3-deepscaler-samples/qwen3-30b-a3b-base-0shot-qwenmath-zero8-n16-seed1042-8k/ (`all.parquet`,
-`grades_strict_n16.parquet`, `summary.json`). Strict boxed grading, k/16:
-
-| k/16 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 13 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| questions | 5,548 | 1,785 | 833 | 471 | 250 | 142 | 71 | 38 | 29 | 6 | 6 | 2 | 1 |
-
-**39.6% (3,634) are solved at least once in 16 new samples; 60.4% (5,548) stay 0/16**; mean per-sample accuracy 5.2%; half of the recovered
-questions are 1/16. New responses: mean 967 / median 733 / std 981 tokens, 0.52% at the cap -- shorter than the same questions' original
-0/8 samples (selection effect: "all 8 failed" over-selects long/truncated runaways).
-**`very_hard` config added to the Hub dataset (2026-10-10):** user request -- from the 3,634 >=1/16 questions sample 3,300 and split
-3,000 / 300, add to `JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k` like the other bands and document the methodology.
-`data/build_deepscaler_qwen3_30b_very_hard_band.py` (f80144b6): same SHA-256 hash-rank selection (seed 42) / validation split (seed 43)
-with band name `very_hard`, same verl schema, extra_info + `resample_{n_correct,n_samples,pass_rate,accs,seed}`; validated no overlap with
-easy/medium/hard and the exact split sizes. Re-grade with per-trace flags matched the first grading exactly (grades:
-`.../zero8-n16-seed1042-8k/grades_strict_n16_accs.parquet`). Train resample scores 1/16: 1,488, 2/16: 692, 3/16: 372, 4-13/16: 448;
-validation 1/16: 138, 2/16: 69, 3/16: 49, 4-9/16: 44. Hub commit **9bec69ca** (parent be4dcd8b; README gains a "Very-hard configuration"
-section, manifest gains `very_hard`). Local build: /mnt/efs/jasonwei/verl/data/deepscaler_easy_medium_hard_very_hard_qwen3_30b_a3b_base_20261010/.
-Existing training/eval code pins revision be4dcd8b and is unaffected; use revision 9bec69ca for `very_hard`.
-
----
-
-## 2026-10-09 — Gemma 4 medium-trained E4B models evaluated on a 300-question sample of the medium TRAIN split (local GPUs)
-
-User request: for the E4B RL and distilled models trained on the medium band, eval on a random 300-question sample of the training
-set (avg@16 / pass@16, normal Gemma 4 sampling). Sample: 300 text-deduplicated questions (seed 42) from
-JWei05/DeepScaleR-Easy-Medium-Hard-Gemma-26B-PT-10k@a0ba3c3d medium/train.parquet (`data/prepare_gemma4_train_sample_eval_data.py`).
-Protocol = the study's recorded eval config (eval/eval_math_passk.py: 12-shot template, temp 1, top-p 1, 8192 tokens, strict boxed, monte-carlo
-pass@k, no logprobs, 2 vLLM slots/GPU at util 0.4 + 16 GiB KV), local GPUs 0/1/5/6 (`eval/local/run_gemma4_train_sample_eval_local.sh`, d90e6478),
-~20-30 min. The registry URI for distill_26bw_lr2e6_medium_to_e4b_step1000 is empty; the reported 26bw student is the `-n8` run
-(.../26bw-medium-to-e4b-bs128-s1000-lr2e-6-n8/global_step_1000), whose stored val scores match the doc. Results:
-s3://scale-ml/genai/rl-distill/gemma4-train-sample-evals-v1/train_medium/<tag>/metrics.json.
-
-| model | train sample avg@16 / pass@16 | medium val avg@16 / pass@16 | train - val |
-|---|---|---|---|
-| E4B RL seed 43 (step 120) | 32.4 / 80.7 | 31.1 / 78.3 | +1.3 / +2.4 |
-| E4B RL 4x batch seed 46 (step 100) | 57.6 / 81.0 | 39.9 / 71.0 | +17.7 / +10.0 |
-| Untrained 12B RL -> E4B (12br, step 1000) | 46.9 / 89.0 | 38.8 / 85.0 | +8.1 / +4.0 |
-| Off-policy distilled 12B RL -> E4B (12bd, step 1000) | 53.5 / 87.7 | 36.6 / 82.3 | +16.9 / +5.4 |
-| Untrained 26B RL -> E4B (26bw, step 1000) | 53.1 / **92.0** | 42.0 / 90.7 | +11.1 / +1.3 |
-| Off-policy distilled 26B RL -> E4B (26bd, step 1000) | **65.4** / 89.7 | 42.6 / 85.3 | +22.8 / +4.4 |
-
-The 64-prompt RL run barely separates train from val (~2.6 passes over the 3,000 train q); the 4x-batch run (~8.5 passes) and every
-distilled student (16 teacher traces per train question) score much higher on train questions, and the gap is largest for the
-distilled-lineage teachers (12bd, 26bd) whose traces are sharper. pass@16 gaps stay small (+1 to +5) except the 4x RL run.
-
----
-
-## 2026-10-09 — Best 4B medium / hard RL ckpts -> Qwen3-1.7B-Base distillation (traces + distill + evals) LAUNCHED
-
-User request: complete the teacher/student grid for both bands -- 30B RL -> 4B (done), 30B RL -> 1.7B (medium done, hard training),
-and the new 4B RL -> 1.7B. New trace specs q4bm-medium (teacher = s3 .../qwen3-4b-base-rl-full-checkpoints/qwen30b-medium-es5/global_step_510,
-val 0.6581) and q4bh-hard (.../qwen30b-hard-es5/global_step_560, val 0.4117), directions q4bm_medium_r510_to_1p7b / q4bh_hard_r560_to_1p7b,
-same trace contract (3000 train q x 16 + 300 val q x 1, top-128, temp 1, 8192 tokens); pipeline family qwen3-4b-rl (d7c99a5c): traces
-s3://scale-ml/genai/rl-distill/qwen3-4b-rl-traces-topk128-v1/<spec>/, ckpts .../qwen3-4b-rl-distill-ckpts-v1/<spec>-to-q1p7b-bs128-s1000-lr2e-6/,
-evals .../qwen3-4b-rl-distill-evals-v1/<same>/step_*/summary.json, W&B qwen3-4b-rl-distill-v1. One 8-GPU job per band (borrowing off +
-fallback watcher): 8 x TP-1 trace engines, then the same §9 1.7B distill recipe (bs 128, 2e-6 -> 2e-7, 100 warmup, 1000 steps, ckpt every
-250), then n=16 evals of steps 250/500/750/1000 on the band's validation split. Supervisors rl-q3-4b{m,h}-dist-1p7b.
-**Medium DONE 2026-10-10 03:38Z** (job_db4kik3mjdjg088ceklg): traces 48,300 rows / 111.1M tokens (TP1 x 8, ~1,050 tok/s/engine,
-20:11-01:14Z); distill ~5.4 s/step on 8 GPUs, val KL 0.214 (10) -> 0.109 (100) -> 0.0997 (250) -> 0.0956 (500) -> 0.0940 (750) -> 0.0933 (1000).
-Medium-val mean@16 / pass@4 / pass@16: step 250 25.9 / 49.7 / 73.7, 500 26.2 / 50.5 / 74.3, 750 **28.6** / 53.3 / **78.3**, 1000 27.7 / 51.1 / 74.0.
-Same set: 1.7B base 9.1, 30B medium RL -> 1.7B 25.9 (@1000), 1.7B medium RL 29.6 (@280/310, running). The weaker 4B teacher (65.8) gives a
-better 1.7B student than the 30B teacher (75.75) despite a higher KL to its teacher.
-**Hard DONE 2026-10-10 05:40Z** (job_db4kik0c78j0089ltbl0): traces 48,300 rows / 150.1M tokens (20:08-02:51Z); distill ~6.4 s/step on 8 GPUs,
-val KL 0.240 (10) -> 0.136 (100) -> 0.125 (250) -> 0.120 (500) -> 0.118 (750) -> 0.117 (1000). Hard-val mean@16 / pass@4 / pass@16:
-step 250 10.3 / 27.0 / 52.3, 500 11.1 / 28.2 / 52.7, 750 11.5 / 28.8 / 53.0, 1000 **11.9** / 29.6 / **54.0**. Same set: 1.7B base 3.8,
-30B hard RL -> 1.7B 11.3 / 53.0 (@1000), 1.7B hard RL 10.9 (@340, running).
-
-**Teacher -> student grid complete (2026-10-10), in-distribution val mean@16 / pass@16 at the best distill checkpoint:**
-
-| teacher -> student | medium | hard |
-|---|---|---|
-| 30B RL -> 4B | 52.2 / 93.3 | 34.4 / 86.7 |
-| 30B RL -> 1.7B | 25.9 / 75.7 | 11.3 / 53.0 |
-| 4B RL -> 1.7B | **28.6 / 78.3** | **11.9 / 54.0** |
-| direct RL 4B (best) | 65.8 | 41.2 |
-| direct RL 1.7B (running, 2026-10-10 05:40Z) | 30.9 | 10.9 |
-
-The 4B RL teacher beats the 30B RL teacher for a 1.7B student on both bands, despite a weaker teacher (65.8 / 41.2 vs 75.75 / 62.5).
-
----
-
-## 2026-10-09 — Qwen math suite (easy/medium/hard val, GSM8K, MATH500, AIME25/26) on 4B RL-best vs 30B->4B distilled LAUNCHED
-
-User request: put the best 4B RL medium / hard checkpoints and the 30B medium / hard -> 4B distilled students through the extensive math
-eval, AIME duplicated 32x. Models: q4b-rl-medium-best (step 510), q4b-rl-hard-best (step 560), q30bm-to-q4b-s1000, q30bh-to-q4b-s1000
-(final distill step; there is no step-100 save), plus Qwen3-4B-Base as the reference. Sets: Qwen3-30B-band easy / medium / hard validation
-(300 q each), GSM8K test (1,319), MATH500 (500), AIME 2025 / 2026 (30 each) at the Gemma 4 suite's pinned revisions; 16 samples/question,
-AIME 32. Qwen RL prompt contract (0-shot ChatML + boxed instruction, temp 1, 8192 tokens, strict last-box math_verify) -> mean@n,
-pass@k / pass^k. One 4-GPU ScaleTrain job, borrowing off (fallback watcher), one TP-1 engine per GPU on a shared (model, set) queue:
-`run_qwen3_math_suite_st.sh` / `start_qwen3_math_suite_supervisor.sh` (192a3b9a). Results:
-s3://scale-ml/genai/rl-distill/qwen3-math-suite-v1/<model>/<set>/summary.json.
-**DONE 2026-10-09 19:19Z** (35/35; moved to borrowing at the user's request after 18 min queued, ran 16:06-19:19Z on 4 GPUs).
-mean@n / pass@n (n = 16, AIME 32):
-
-| model | easy | medium | hard | gsm8k | math500 | aime2025 | aime2026 | avg mean / pass |
-|---|---|---|---|---|---|---|---|---|
-| Qwen3-4B-Base | 44.8 / 97.3 | 21.0 / 83.3 | 8.3 / 52.3 | 42.2 / 97.3 | 39.9 / 90.4 | 2.8 / 30.0 | 2.7 / 16.7 | 23.1 / 66.8 |
-| 4B RL medium best (@510) | **89.1** / 98.7 | 64.5 / 95.3 | 37.4 / 78.0 | **93.3** / 98.3 | 83.7 / 93.4 | 17.3 / 36.7 | 14.0 / 30.0 | 57.1 / 75.8 |
-| 4B RL hard best (@560) | 87.6 / 98.3 | **65.2** / 94.7 | **39.4** / 83.7 | 92.8 / 98.4 | **84.0** / 95.4 | **19.1 / 53.3** | **15.8 / 36.7** | **57.7 / 80.1** |
-| 30B medium RL -> 4B (s1000) | 85.2 / **99.7** | 52.1 / 93.3 | 27.1 / 73.7 | 91.8 / 98.2 | 77.4 / 94.2 | 10.7 / 40.0 | 9.1 / 23.3 | 50.5 / 74.6 |
-| 30B hard RL -> 4B (s1000) | 85.2 / 99.0 | 57.3 / **96.7** | 34.4 / **86.7** | 91.6 / **98.6** | 81.4 / **95.8** | 16.1 / 43.3 | 11.2 / 30.0 | 53.9 / 78.6 |
-
-pass^n (consistency): RL medium 62.3 / 23.0 / 5.3 / 81.1 / 63.0 / 3.3 / 0.0; RL hard 61.0 / 20.3 / 6.3 / 79.3 / 62.2 / 3.3 / 0.0;
-distill medium 50.0 / 9.0 / 2.7 / 75.3 / 48.4 / 0 / 0; distill hard 50.3 / 13.3 / 2.3 / 71.6 / 53.0 / 3.3 / 0 (same set order). All trained
-models box ~100% (base 70-81%). Direct 4B RL beats distillation from the 30B RL teacher on mean@n on every set (hard-RL best overall);
-the hard-teacher distill has the best pass@16 on all five non-AIME sets but trails RL on AIME (30 q, 1 question = 3.3 pts of pass@32).
-Hard-band training (RL or teacher) transfers down to medium / MATH500 / AIME better than medium-band training.
-Grader note: a first-call math_verify pool cold start took 28 s locally (load ~70) vs the 30 s per-call timeout; re-grading the first
-sample of all 59 finished eval sets with a warmed pool gave 0 mismatches, so pod results are unaffected; grade_band_eval_samples.py now
-warms the pool first (c84c92fc).
-
----
-
-## 2026-10-09 — Best 30B medium / hard RL ckpts -> Qwen3-1.7B-Base distillation LAUNCHED (2 GPUs each, borrowing off)
-
-Same pipeline as the 4B students, student swapped (`STUDENT=q1p7b`, acbea94c): stage 1 skipped (reuses the q30bm-medium / q30bh-hard
-trace bundles), stage 2 = §9 recipe (bs 128, 2e-6 -> 2e-7, 100 warmup, 1000 steps, 4 seqs/micro, KL chunk 4096, ckpt every 250) into
-Qwen/Qwen3-1.7B-Base@ea980cb0 on FSDP2 DP2, stage 3 = n=16 evals of steps 250/500/750/1000 on the band's validation split.
-`TEACHER_SPEC=<q30bm-medium|q30bh-hard> STUDENT=q1p7b GPUS=2 ALLOW_BORROWING=false MAX_RELAUNCHES=200 FAILURE_BACKOFF_SECONDS=3600
-MAX_FAILURE_BACKOFF_SECONDS=3600 bash start_qwen3_30bm_to_4b_distill_supervisor.sh` -> tmux rl-q3-30b{m,h}-dist-1p7b; jobs
-job_db4gaaoc78j007hglkgg (medium) / job_db4gaaoc78j0089ltagg (hard), p5.48xlarge:2. Ckpts .../qwen3-30b-rl-distill-ckpts-v1/<spec>-to-q1p7b-bs128-s1000-lr2e-6/,
-evals .../qwen3-30b-rl-distill-evals-v1/<spec>-to-q1p7b-bs128-s1000-lr2e-6/step_*/summary.json.
-**Medium DONE 2026-10-09 19:27Z** (job_db4gaaoc78j007hglkgg; ~8-9 s/step on 2 GPUs, val KL 0.109 (10) -> 0.0753 (250) -> 0.0731 (1000)).
-Medium-val mean@16 / pass@4 / pass@16: step 250 22.8 / 46.5 / 71.3, 500 23.7 / 47.3 / 71.3, 750 25.3 / 49.7 / 74.7, 1000 **25.9** / 51.1 / 75.7
-(boxed ~99.5%). Same set: 1.7B base 9.1, 1.7B medium RL 21.5 @100 (running), 30B teacher 75.75. Still rising at step 1000.
-Step-1000 student also queued on the math suite (q3-ms-30bm-1p7b-s1000, 1 GPU, SINGLE_PASS=1 = all 7 sets in one vLLM generate call);
-hard student step 500 on the math suite (q3-ms-30bh-1p7b-s500): hard 11.2 mean@16 / 50.0 pass@16.
-Math suite, 30B medium RL -> 1.7B step 1000 (SINGLE_PASS, all 7 sets in one generate call, ~31 min wall on 1 GPU incl. prep/grading;
-medium identical to the pipeline eval because each request carries the same fixed seed), mean@n / pass@n: easy 64.2 / 95.0,
-medium 25.9 / 75.7, hard 11.5 / 49.3, GSM8K 80.2 / 96.9, MATH500 61.4 / 89.4, AIME25 2.9 / 20.0, AIME26 2.1 / 23.3.
-**Hard DONE 2026-10-09 22:30Z** (job_db4gaaoc78j0089ltagg; ~20 s/step on 2 GPUs). Hard-val mean@16 / pass@4 / pass@16 (val KL):
-step 250 9.8 / 25.7 / 49.3 (0.1238), 500 11.2 / 27.5 / 50.0 (0.1206), 750 11.1 / 28.2 / 52.0 (0.1190), 1000 **11.3** / 28.3 / **53.0** (0.1185).
-Same set: 1.7B base 3.8, 1.7B hard RL 8.3 @180 (running), 30B teacher 62.5. KL to the 30B teacher stays ~1.6x the 4B student's (0.073).
-Math suite, 30B hard RL -> 1.7B step 500 (sequential, ~1h40): easy 61.1 / 93.0, medium 24.1 / 77.7, hard 11.2 / 50.0, GSM8K 78.7 / 97.1,
-MATH500 61.8 / 88.6, AIME25 4.8 / 26.7, AIME26 2.1 / 26.7 -- at half the steps it matches the medium-teacher step-1000 student (better
-pass@16 on medium/hard/AIME, ~1-3 pts lower mean on easy/medium/GSM8K).
-
----
-
-## 2026-10-09 — Qwen3-1.7B-Base medium + hard DAPO RL LAUNCHED (2 GPUs each, borrowing off, 600 steps)
-
-Same recipe as the 4B / 30B Qwen runs (GRPO n=16, bsz 64 / mini 32, lr 1e-6, 8k responses, val mean@16 every 10 steps, early stopping
-patience 5 with a 1-point miss tolerance incl. the initial validation), max 600 steps. New `QWEN_SIZE=1.7b` layout (738f26d4):
-Qwen/Qwen3-1.7B-Base@ea980cb0, FSDP2 DP2 (no offload) + vLLM DP2 (TP 1, 24 GiB KV), Qwen3DecoderLayer wrap; launcher gained
-`ALLOW_BORROWING=false`. `QWEN_SIZE=1.7b BAND=<b> ALLOW_BORROWING=false TOTAL_TRAINING_STEPS=600 MAX_RELAUNCHES=200 FAILURE_BACKOFF_SECONDS=3600
-MAX_FAILURE_BACKOFF_SECONDS=3600 bash start_qwen3_30b_a3b_medium_rl_supervisor.sh` -> tmux rl-q3-1p7b-rl-{med,hard}; jobs
-job_db4g91bmjdjg07lcrs2g (medium) / job_db4g91bmjdjg088cejmg (hard), p5.48xlarge:2. Checkpoints
-s3://scale-ml/genai/rl-distill/qwen3-1.7b-base-rl-full-checkpoints/qwen30b-<band>-es5, best_hf under .../qwen3-1.7b-base-rl/qwen3-1.7b-<band>-es5/.
-**Hard DONE 2026-10-10 13:08Z** (max steps 600, never early-stopped; ~2.2 min/step): hard-val mean@16 3.8 (step 0) -> 7.7 (110) -> 9.0 (250)
--> 10.9 (340) -> 12.3 (430) -> best **12.6 @ 550**, 12.2 at 600. best_hf (step 550) + run_outcome verified on S3; the trailing wandb teardown
-ConnectionResetError is harmless (RUN_DONE rc=0). Beats both 1.7B hard distillations (30B RL -> 1.7B 11.3, 4B RL -> 1.7B 11.9).
-**Medium DONE 2026-10-10 14:42Z** (max steps 600, never early-stopped): medium-val mean@16 9.1 (0) -> 14.0 (30) -> 20.25 (70) -> 25.1 (160)
--> 28.4 (250) -> 31.8 (380) -> best **33.8 @ 520**, 32.4 at 600. best_hf (step 520) + run_outcome verified on S3 (RUN_DONE rc=0).
-Beats both 1.7B medium distillations (30B RL -> 1.7B 25.9, 4B RL -> 1.7B 28.6). Final Qwen3 direct-RL vs distillation (val mean@16):
-4B: RL 65.8 / 41.2 vs best distill (30B teacher) 52.2 / 34.4; 1.7B: RL 33.8 / 12.6 vs best distill (4B teacher) 28.6 / 11.9 (medium / hard).
-
----
-
-## 2026-10-09 — Qwen3-30B-A3B hard RL FINISHED (early stopping @500 = max steps)
-
-`q3-30b-rl-hard` (job_db38lnjmjdjg088cefb0, ckpt-fix relaunch from 195) stopped at step 500, which was both the step cap and the 5th
-consecutive miss: best val mean@16 **0.6252 @ step 410**; 490 scored 0.603, 500 scored 0.611. run_outcome early_stopping / final 500 /
-best 410; best_hf (step 410) + _REMOTE_COMPLETE verified on S3 (s3://scale-ml/genai/rl-distill/qwen3-30b-a3b-base-rl/qwen3-30b-a3b-hard-es5/).
-The 30B-hard -> 4B distill below already uses this step-410 checkpoint as its teacher.
-
----
-
-## 2026-10-09 — Best Qwen3-30B-A3B *hard* RL ckpt (step 410, still training) -> Qwen3-4B-Base: traces + distill + hard-val eval LAUNCHED
-
-User request: same pipeline as the medium one, from the current best 30B hard checkpoint (val mean@16 0.6252 @ step 410; the RL run keeps
-going to 500), borrowing OFF. Spec q30bh-hard (teacher s3 .../qwen30b-hard-es5/global_step_410/actor/huggingface, hard band 3000 q x 16 +
-300 val q x 1, TP2 x 2 engines) -> 4B distill (same recipe, ckpt every 250) -> n=16 eval on the hard validation split (the RL hard val set).
-Supervisor `TEACHER_SPEC=q30bh-hard ALLOW_BORROWING=false bash start_qwen3_30bm_to_4b_distill_supervisor.sh` (tmux rl-q3-30bh-dist-4b).
-Outputs: traces s3://scale-ml/genai/rl-distill/qwen3-30b-rl-traces-topk128-v1/q30bh-hard/, ckpts .../qwen3-30b-rl-distill-ckpts-v1/q30bh-hard-to-q4b-bs128-s1000-lr2e-6/,
-evals .../qwen3-30b-rl-distill-evals-v1/q30bh-hard-to-q4b-bs128-s1000-lr2e-6/step_*/summary.json. References on the hard val set: 4B base
-(RL step 0) 8.6, 4B hard RL best 41.2 (@560, still running), 30B hard teacher 62.5 (@410).
-**Stage 1 DONE 2026-10-09 11:38Z:** bundle VALID, 48,300 rows / 143.2M response tokens (~2,970 tokens/response, 2.5x medium).
-Moved to 8 GPUs, then cut over mid-run (06:0xZ) from TP2 x 4 to TP1 x 8 engines with `--pin-engine-identity` so the 24 finished TP2 shards
-were kept; TP1 ran ~1,000-1,100 tok/s per GPU (vs ~435 per GPU at TP2), train split 94 shards done 11:17Z, validation split 11:24Z,
-parallel bundle validation (16 procs) 14 min. Only incident: vLLM engine-init race (status 2) on 4/8 workers at the cutover and 1/8 at the
-validation split, each self-healed by the supervisor's retry (per-worker caches + staggered start fix it for future pods, e67c511d).
-Stage 2 (4B distill, 8 GPUs) started 11:38Z.
-**DONE 2026-10-09 16:16Z** (job COMPLETED). Distill: 1000 steps at ~11 s/step (8 GPUs), val KL 0.1415 (step 10) -> 0.0813 (100) -> 0.0765 (250)
--> 0.0741 (500) -> 0.0731 (750) -> 0.0727 (1000). Hard-val eval (300 q x 16, temp 1, 8192 tok, strict boxed):
-
-| student step | mean@16 | pass@2 | pass@4 | pass@8 | pass@16 | pass^4 | pass^16 | boxed | trunc | mean len |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 250 | 29.5 | 44.4 | 60.2 | 73.7 | 83.0 | 6.4 | 1.7 | 99.5% | 0.1% | 2958 |
-| 500 | 32.7 | 48.0 | 63.1 | 75.4 | 84.0 | 7.9 | 1.7 | 99.5% | 0.1% | 3116 |
-| 750 | 32.3 | 47.5 | 63.0 | 76.1 | 85.3 | 8.2 | 2.0 | 99.6% | 0.1% | 3127 |
-| 1000 | **34.4** | 49.7 | 64.7 | 77.3 | 86.7 | 9.5 | 2.3 | 99.8% | 0.0% | 3033 |
-
-Same set, same metric (mean@16): Qwen3-4B-Base 8.6, **4B distilled from 30B hard RL 34.4**, 4B hard RL best 41.2 (@560), 30B hard RL teacher
-62.5 (@410). Recovers ~48% of the base->teacher gap (medium: ~57%), ~7 pts below direct 4B RL; unlike medium it still rises to step 1000.
-
----
-
-## 2026-10-08 — Best Qwen3-30B-A3B medium RL ckpt (step 320) -> Qwen3-4B-Base: traces + distill + medium-val eval LAUNCHED
-
-User request: distill the best 30B medium RL checkpoint into 4B and eval on the medium val set, normal protocol. One 4-GPU ScaleTrain job
-(`run_qwen3_30bm_to_4b_distill_st.sh`, supervisor `start_qwen3_30bm_to_4b_distill_supervisor.sh` -> tmux rl-q3-30bm-dist-4b, EKS, borrowing):
-1. traces: spec q30bm-medium (teacher = s3 .../qwen3-30b-a3b-base-rl-full-checkpoints/qwen30b-medium-es5/global_step_320/actor/huggingface),
-   3000 train q x 16 + 300 val q x 1, top-128, 2 vLLM engines x TP 2, per-shard S3 mirror -> s3://scale-ml/genai/rl-distill/qwen3-30b-rl-traces-topk128-v1/q30bm-medium/
-2. distill into Qwen3-4B-Base@906bfd4b (STUDENT=q4b, Qwen3DecoderLayer wrap): §9 recipe (bs 128, 2e-6 -> 2e-7, 100 warmup, 1000 steps, val KL
-   every 10) with the 26bd/12br micro-batching (4 seqs / 8192 cap, KL chunk 4096); permanent S3 checkpoint + HF export every 250 steps ->
-   s3://scale-ml/genai/rl-distill/qwen3-30b-rl-distill-ckpts-v1/q30bm-medium-to-q4b-bs128-s1000-lr2e-6/
-3. eval of steps 250/500/750/1000 on the medium validation split (300 q = the RL val set), Qwen band-eval protocol (n=16, temp 1, 8192
-   tokens, strict boxed math_verify = the RL reward) -> mean@16 / pass@k / pass^k at s3://scale-ml/genai/rl-distill/qwen3-30b-rl-distill-evals-v1/.../step_*/summary.json.
-   References on the same set/metric: 30B teacher 75.75 (RL val @320), 4B RL best 65.8 (@510, still running), 4B base 21.0 (RL step 0).
-All three stages resume after preemption (S3 shards / S3 checkpoints / per-step eval markers).
-**Stage 1 DONE 2026-10-08 18:15Z:** bundle VALID, 48,300 rows / 57.0M response tokens (~1,180 tokens/response; trace gen 07:21-16:52Z
-uninterrupted after a broken-node day: i-0dc001458af0d6a38 rejected every 4-GPU pod until ~05:40Z; one borrowing preemption was misreported
-COMPLETED -> supervisor --completion-marker-s3-uri). Stage 2 (4B distill, 4 GPUs) started 18:15Z.
-**DONE 2026-10-08 21:24Z** (receipts verified). Distill: 1000 steps at ~9 s/step, val KL 0.0808 (step 10) -> 0.0495 (100) -> 0.0469 (250)
--> 0.0460 (500) -> 0.0456 (750) -> 0.0455 (1000), i.e. flat after ~250. Medium-val eval (300 q x 16, temp 1, 8192 tok, strict boxed):
-
-| student step | mean@16 | pass@2 | pass@4 | pass@8 | pass@16 | pass^4 | pass^16 | boxed | trunc | mean len |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 250 | 48.8 | 65.0 | 78.5 | 87.3 | 92.7 | 20.2 | 9.0 | 99.6% | 0.1% | 1253 |
-| 500 | 51.9 | 68.0 | 81.2 | 90.0 | 95.0 | 23.4 | 11.0 | 99.6% | 0.3% | 1252 |
-| 750 | 51.5 | 67.1 | 79.8 | 88.1 | 93.3 | 23.6 | 10.3 | 99.8% | 0.1% | 1252 |
-| 1000 | **52.2** | 68.2 | 81.0 | 89.4 | 93.3 | 23.6 | 9.0 | 99.6% | 0.1% | 1244 |
-
-Same set, same metric (mean@16): Qwen3-4B-Base 21.0 (RL step 0), **4B distilled from 30B-RL 52.2**, 4B RL best 65.8 (@510), 30B RL teacher
-75.75 (@320). Distillation recovers ~57% of the base->teacher gap but stays ~14 pts below direct 4B RL; most of the gain lands by step 250.
-
----
-
-## 2026-10-08 — Qwen3-30B-A3B medium RL FINISHED (early stopping @420); 4B hard resume moved to GKE
-
-`q3-30b-rl-med` early-stopped at step 420 (5 consecutive validations > 1 point below the best; 360-420 after the ckpt-fix relaunch):
-best val mean@16 **0.7575 @ step 320**; run_outcome early_stopping / final 420 / best 320, best_hf + receipts verified on S3
-(s3://scale-ml/genai/rl-distill/qwen3-30b-a3b-base-rl/qwen3-30b-a3b-medium-es5/). 4B hard 400->600 extension moved to GKE at the user's
-request (e9b1136c: ST_CLUSTER=gke passthrough, NCCL AF_INET on GKE): job_db3e9nsf8c4g07jroe1g (a3.megagpu.8g:4), supervisor
-`.scale_train_supervisors/q3-4b-rl-hard-20261008-gke`; first GKE launch of this code -- S3 access / log capture unverified at launch.
-
----
-
-## 2026-10-08 — Qwen3-4B-Base hard-band RL FINISHED (max steps 400)
-
-`q3-4b-rl-hard` reached its 400-step cap at 00:02Z (not early-stopped): best val mean@16 **0.3819 @ step 390** (0.371 @ 400, 1 miss);
-completion receipts verified by the supervisor; best_hf under s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl/qwen3-4b-hard-es5/.
-**Extended to 600 steps (user, 00:30Z 10-08)** as for 4B medium: run_complete.json -> run_complete.step400.json, best_hf copied to
-best_hf_at_step400/, best_hf/_REMOTE_COMPLETE.json removed; supervisor `.scale_train_supervisors/q3-4b-rl-hard-20261008` (TOTAL_TRAINING_STEPS=600,
-same ES rule, same W&B id) resumes the step-400 permanent checkpoint (Adam + data cursor + ES state). First pod rejected by a bad node
-("GPU is lost" at admission); supervisor auto-relaunches after its 900 s backoff.
-**4B hard 400 -> 600 DONE 2026-10-09 06:29Z** (max steps, receipts verified): best val mean@16 **0.4117 @ step 560** (was 0.3819 @390 before
-the extension; 0.4096 @440, 0.4098 @550); step 600 scored 0.362. best_hf (step 560) on S3; the step-390 best kept under best_hf_at_step400/.
-
----
-
-## 2026-10-07 — Qwen3-30B-A3B RL: checkpoint-overhead fix + relaunch to 500 steps
-
-Measured share of wall-clock spent checkpointing: 30B medium 34%, 30B hard 29%, 4B hard 6%, 4B medium 4% (30B: rolling save at
-every step-5 ~8 min = 2.5 local + ~5 upload; permanent every 10 ~12 min incl. HF export + vLLM sleep/wake; 366-427 GB each).
-Fixes (958bb6f9): (1) ROLLING_CHECKPOINT_ENABLED=False -> permanent saves every 10 only; (2) ASYNC_CHECKPOINT_UPLOAD=True ->
-dapo_ray_trainer uploads each checkpoint on a background thread, joined before the next save and before the run outcome (S3
-commit marker last, so preemption mid-upload falls back to the previous step). Validation can't overlap the local save (both
-need vLLM's GPU memory in opposite states; ES state saved in the checkpoint must include that step's validation); the upload
-overlaps the next steps instead. Expected 30B overhead ~10%. Cutover (`cutover_qwen3_30b_ckptfix.sh`, detached): medium at
-permanent step 350 (best 0.7575 @320, 1 miss; job_db38bg4f8c4g08flbe70), hard cut over early at the user's request from rolling step 195
-(best 0.5154 @190; job_db38lnjmjdjg088cefb0) -> new supervisors `.scale_train_supervisors/q3-30b-rl-{med,hard}-20261007-ckptfix/`,
-TOTAL_TRAINING_STEPS=500, same S3 prefixes / W&B ids, exact resume (Adam + data cursor + ES state). 4B runs unchanged.
-
----
-
-## 2026-10-06 — Qwen3 medium-band DAPO RL LAUNCHED: 30B-A3B (8 GPUs) + 4B (4 GPUs), ScaleTrain borrowing
-
-Supervisors `rl-q3-30b-rl-med` / `rl-q3-4b-rl-med` (+ `ckpt-janitor-*`), state `.scale_train_supervisors/q3-{30b,4b}-rl-med-20261006/`;
-`start_qwen3_30b_a3b_medium_rl_supervisor.sh` (`QWEN_SIZE=4b` for 4B: FSDP2 DP4, vLLM DP4 TP1, no offload, no R3). W&B ids
-`q3-30b-a3b-medium-es5-s42-v1`, `q3-4b-medium-es5-s42-v1`. Launch fixes on the way: VERL_FSDP2_LOCAL_LOAD per family (b9a57b31,
-30B untied); torchcodec 0.15.0 pin (a9400d35/4467c8a9, PyPI 0.17 broke `import vllm` on cu129 pods); vLLM parked during checkpoint
-saves (0c32176b) -- BOTH runs OOMed at their first permanent (HF-export) save at step 10 with vLLM awake after validation (63.75 /
-66.15 GiB of 79 on GPU 0); after the fix both step-10 permanent saves completed. Step 0 -> 10 val mean@16: 30B 31.1 -> 32.8, 4B 21.0
--> 22.1 (30B val matches the teacher-band expectation 31.3). 30B: ~250 s/step (gen 80 / old-logprob 32 / update 113 / sync 16), R3
-route agreement 98.6%, aux_loss 12.6 (balanced 8), 0.3% clipped; rolling ckpt 366 GB: local 2.5 min + upload 5.2 min (1.2 GB/s);
-restore 17 min (0.36 GB/s download); permanent save ~13 min. 4B: ~150 s/step, 2.6% clipped, 48 GB checkpoints.
-
----
-
-## 2026-10-06 — Qwen3-30B-A3B-Base medium-band DAPO RL: PREPARED, NOT LAUNCHED
-
-Gemma 4 26B-A4B recipe (GRPO n=16, bsz 64 / mini 32, lr 1e-6 + 20 warmup, token-mean, clip 0.2/0.28, 8k + 2k overlong,
-token TIS 2.0, val every 10 on the 300 x16 medium validation split, early stop patience 5 on mean@16, 400 steps max) on the
-Qwen3-30B medium band (train 3,000 / val 300 of the new HF dataset; prompt = teacher's 0-shot ChatML + boxed instruction,
-verified identical to the 30B sampler's prompt for all 3,300 questions). One p5 node, borrowing on, priority high.
-Files: `scale_train/launch_qwen3_30b_a3b_medium_rl.sh`, `scale_train/start_qwen3_30b_a3b_medium_rl_supervisor.sh`
-(supervisor + rolling-checkpoint janitor), `data/prepare_deepscaler_qwen3_30b_difficulty_rl_data.py`; the Gemma 4 run-file
-gained a `Qwen/Qwen3-30B-A3B-Base` branch (Qwen3MoeDecoderLayer, qwen3 jinja, stop ids 151645/151643/151644 + "\nHuman:" /
-"\nuser\n" via new `VERL_ROLLOUT_EXTRA_STOP_TOKEN_IDS` and `\n` escapes in `VERL_ROLLOUT_EXTRA_STOP`).
-Deltas vs Gemma: GEN_TP=2, KV 12 GiB/GPU, MAX_ACTOR_CKPT_TO_KEEP=2. Update (same day): R3 router replay added for Qwen3-MoE
-(`verl/models/transformers/qwen3_moe_router_replay.py`, CPU tests exact on native routes) and enabled; early stopping
-`EARLY_STOPPING_MISS_TOLERANCE=0.01` (a miss = more than 1 point below the best; 5 consecutive misses stop; within 1 point
-resets); rolling checkpoint every 5 steps, permanent every 10. MoE router metrics (monitoring only, not in the loss) on W&B as
-`actor/moe/{aux_loss,z_loss,router_entropy,max_expert_load,max_expert_load_worst_layer,min_expert_load,dead_expert_frac,
-r3_route_agreement}` from the actor-update forwards (padding masked, layer-averaged; aux_loss = top_k = 8 when balanced).
-Checkpoints (original plan, superseded): rolling S3 slot after every step (~366 GB: fp32 shards + Adam) + permanent every 10; full_checkpoint_s3.py now
-transfers files in parallel (16 files x 8 parts; devbox test 1.12 GB/s vs 0.69 single-file, devbox NIC-bound). Local
-DRY_RUN composed the config end to end. Unvalidated on GPUs: memory layout, step time, checkpoint upload time on a pod.
-S3: `s3://scale-ml/genai/rl-distill/qwen3-30b-a3b-base-rl{,-full-checkpoints}/…`; W&B id q3-30b-a3b-medium-es5-s42-v1.
-
----
-
-## 2026-10-06 — HF dataset `JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k` (public)
-
-Replica of `JWei05/DeepScaleR-Easy-Medium-Hard-Gemma-26B-PT-10k` with Qwen3-30B-A3B-Base (n=8 run above) as the teacher:
-hard = 1/8, medium = 2-3/8, easy = 4-8/8 (pools 6,440 / 9,315 / 13,859); 3,300 per band by SHA-256 rank (seed 42), then
-300 validation / 3,000 train (seed 43); same verl schema, manifest and README layout. Builder
-`data/build_deepscaler_qwen3_30b_difficulty_dataset.py` (copy of the Gemma builder with teacher constants swapped);
-grade source `/mnt/efs/jasonwei/verl/data/deepscaler_qwen3_30b_a3b_base_n8_dedup_v2_20261005/questions_with_current_rl_grades.parquet`
-(sha 84965510…, also in the 30B S3 prefix); Hub commit be4dcd8b. Rows hold the plain problem (as in the Gemma version);
-the teacher's 0-shot instruction is in `extra_info.teacher_prompt_instruction` and must be appended at tokenization.
-Not the same questions as the 2026-10-05 300-q band eval sets (those used easy = 4-7/8 and a numpy RNG draw).
-
----
-
-## 2026-10-05 — Qwen3-1.7B/4B-Base on 8B- and 30B-defined difficulty bands (n=16)
-
-Bands from each teacher's own strict k/8 on full DeepScaleR: easy 4-7/8, medium 2-3/8, hard 1/8; 300 random questions
-per (teacher, band), seed 42 (`data/build_qwen3_teacher_band_sets.py`; sets at
-`s3://scale-ml/genai/rl-distill/qwen3-deepscaler-samples/band_sets/`). Students sampled with the identical protocol
-(n=16) on ScaleTrain job `job_db1qvfpmen9g08cv9ih0` (4 GPUs, borrowing; `scale_train/run_qwen3_band_evals_st.sh`, ~37
-min; a local attempt failed because other users' jobs held 72+ GiB on 7/8 GPUs). Strict grading
-(`data/grade_band_eval_samples.py`, `data/summarize_qwen3_band_evals.py`); outputs + grades + `band_table.md` under
-`.../qwen3-deepscaler-samples/band_evals/`. Teacher mean@8 is selection-biased (the sets were picked with those samples).
-
-| set | teacher mean@8 | 1.7B mean@16 | 1.7B pass@16 | 4B mean@16 | 4B pass@16 |
-|---|---|---|---|---|---|
-| 8B easy | 64.6 | 29.2 | 88.3 | 39.4 | 98.3 |
-| 8B medium | 30.5 | 11.7 | 63.7 | 21.2 | 90.7 |
-| 8B hard | 12.5 | 4.0 | 37.7 | 9.4 | 68.0 |
-| 30B easy | 65.9 | 26.2 | 84.3 | 34.7 | 97.3 |
-| 30B medium | 30.6 | 8.3 | 54.3 | 16.6 | 82.0 |
-| 30B hard | 12.5 | 3.7 | 35.7 | 7.6 | 58.3 |
-
-pass^k (all k correct, C(c,k)/C(n,k)): pass^4 = 1.7B 2.7/0.4/0.0, 4B 4.6/0.9/0.1 on 8B easy/medium/hard and 1.7B 3.0/0.2/0.0, 4B 3.3/0.4/0.0 on 30B easy/medium/hard; pass^16 = 0 everywhere (best question 14/16; only 4-17 of 300
-questions per set have all 16 samples boxed). Boxed ~74-78% for both students (teachers 88-89%), truncation 1-3%. 30B-defined bands are harder for both students
-than 8B-defined bands at equal teacher accuracy (30B solves questions the 8B and smaller models don't).
-
----
-
-## 2026-10-04 — Qwen3 base family chosen; Qwen3-8B-Base DeepScaleR sampling (n=8) on ScaleTrain
-
-Switched the controlled student/teacher study to the Qwen3 Base family (1.7B / 4B / 8B; same 36T pretraining tokens
-per the Qwen3 report). First job: Qwen3-8B-Base on the full deduplicated DeepScaleR set (38,796 questions,
-`deepscaler_it_gen_dedup_v2.parquet`), 8 samples/question, temp 1.0, top_p 1.0, 8192 max response tokens, 0-shot native
-ChatML prompt + "Please reason step by step, and put your final answer within \\boxed{}." (bare question boxed only 54%
-in a smoke test, with Python-program/Chinese drift; the instruction gives ~87-89% boxed). Stops: `<|im_end|>` token id
-plus plain-text "\\nHuman:" / "\\nuser\\n" turn starts. ScaleTrain 4 GPUs (borrowing, high), DP4 via
-`scale_train/run_deepscaler_samples_st.sh` (S3-resumable chunk parquets, supervisor relaunch). Bugs fixed before the
-real run: untracked generator not shipped; image .venv flash_attn.cute crash (pin TRITON_ATTN); `${VAR:-...}` default
-mangled `\\boxed{}` to `\\boxed{.}`. First 1,024 questions: 89% boxed, strict mean@8 28.9%, pass@8 70.8%.
-Output: `s3://scale-ml/genai/rl-distill/qwen3-deepscaler-samples/qwen3-8b-base-0shot-qwenmath-n8-8k/` (`all.parquet`,
-`RUN_COMPLETE.json`). **Done 2026-10-05 05:05 UTC.** One prompt (source_index 32326, 3,320 tokens) exceeded the original 2048
-prompt cap; cap raised to 4096 (resume accepts raised caps). Final strict (boxed-only) grading, 38,796 q x 8:
-mean@8 28.52%, pass@8 71.10%, boxed 89.0%; per-question k/8 = 0: 28.9%, 1: 18.8%, 2: 13.4%, 3: 10.6%, 4: 8.9%, 5: 7.8%,
-6: 6.2%, 7: 3.9%, 8: 1.4%. Lenient grading (whole-output extraction) agreed to within 0.3 pt; strict kept.
-Qwen3-30B-A3B-Base (TP2 x DP2, same protocol) auto-launched 05:06 UTC, **done 10:22 UTC** ->
-`.../qwen3-30b-a3b-base-0shot-qwenmath-n8-8k/`: strict mean@8 33.91%, pass@8 76.33%, boxed 87.7%, mean response 985
-tokens; k/8 = 0: 23.7%, 1: 16.6%, 2: 12.6%, 3: 11.4%, 4: 10.0%, 5: 9.5%, 6: 8.0%, 7: 5.9%, 8: 2.3%. Per question vs 8B:
-30B higher 42.5%, equal 33.5%, lower 24.0%; 4,570 solved only by 30B, 2,541 only by 8B; corr(k) 0.744.
-30B response lengths (tokens; strict per-sample grades re-derived 2026-10-06 -> `grades_strict.parquet` in the same prefix):
-all samples mean 985 / median 675 / std 1171 / p99 7574, 0.87% hit 8192; medium band (30B k=2-3, 9,315 q) mean 1026 /
-median 725 / std 1128, 0.70% hit 8192 (correct samples 0.13%, incorrect 0.95%), 1.27% exceed 6144 (Gemma 4 RL's
-overlong-penalty onset); ~60% of capped samples end in a low-entropy repetition loop (zlib tail ratio < 0.25).
-
----
-
-## 2026-08-06 — Borrowing-enabled extra runs have durable full-checkpoint recovery
-
-Three high-priority borrowing jobs were submitted: 12B Medium
-`job_d9qhmp5cufhjo4csicv0`, E4B Medium `job_d9qhmp55herl6oiqnf6g`, and the
-four-GPU E2B Easy continuation `job_d9qhpj55herl6oiqnf70`. All three were
-accepted and initially `QUEUED` with no worker pod. Dedicated tmux supervisors
-monitor pod phases and relaunch a failed/preempted attempt.
-
-Every new step-20 checkpoint is uploaded to a run-specific S3 prefix with
-model, Adam, scheduler/RNG extras, and `data.pt`; a completion marker is written
-last and only manifest-complete checkpoints are restored. The old E2B Easy
-step-200 full checkpoint was lost with its pod's `/tmp`, and the HF export is
-weights-only, so its first extra-100-step attempt necessarily uses fresh Adam
-plus a deterministic 200-batch dataloader fast-forward. Subsequent resumes are
-exact after the first new full checkpoint. Focused checkpoint/recovery tests
-pass (`4 passed`) and Ruff passes.
-
----
-
-## 2026-08-05 — Repaired 12B production startup and step 1 passed
-
-Replacement 12B production job `job_d9pibql5heri67n90crg` waited on its pinned
-guaranteed-quota H100 node until 15:48 UTC, then started with zero pod restarts.
-All eight vLLM servers initialized and the repaired text-only FSDP-to-vLLM sync
-passed the exact point where the predecessor failed on
-`embed_vision.pos_embedding`. W&B run `8t55mm42` started and the full initial
-validation completed at 18.7375% in-distribution, 46.7887% GSM8K, and 16.7500%
-MATH500.
-
-The first real 12B optimizer update then completed in 824.7 seconds. Gradient
-norm was finite at 12.94; token-TIS truncation was `9.9419e-06`; PPO ratio
-metrics were present; and reward groups were 40/64 mixed, 24/64 all zero, and
-0/64 all one. Generation took 90.8 seconds, old-log-probability computation
-87.0 seconds, actor update 640.3 seconds, and weight synchronization 3.2
-seconds. The repaired 12B verl path is therefore proven through step 1; its
-required step-20 checkpoint/export remains under continuous monitoring.
-
-Step 2 subsequently completed in 793.1 seconds and included an actual
-8,192-token response. Gradient norm remained finite at 13.42, TIS truncation
-was `8.3494e-06`, PPO ratio clipping was nonzero, and the pod still had zero
-restarts. Reward groups were 35/64 mixed, 29/64 all zero, and 0/64 all one.
-
----
-
-## 2026-08-05 — E4B production passed step-20 checkpoint/export
-
-Replacement E4B production job `job_d9pht75cufhik662291g` completed step 20,
-saved `global_step_20`, uploaded a new full HF export, completed the scheduled
-in-distribution/GSM8K/MATH500 validation, and continued through step 21 with
-zero pod restarts. The new HF commit is
-`f5993c209242fca83cf42d271c9122763f18da78`; its `step_000020` tree contains
-seven files totaling 17,366,959,359 bytes, including the 17,334,775,284-byte
-`model.safetensors`. Step-20 validation reached 22.425% in-distribution,
-50.634% GSM8K, and 20.425% MATH500. Token TIS, PPO ratio, and reward-group
-metrics remained present; step 20 reported 37/64 mixed groups, 24/64 all zero,
-and 3/64 all one.
-
----
-
-## 2026-08-05 — Packed E2B production passed step-20 checkpoint/export
-
-Both four-GPU children of `job_d9phvft5herivi4ihheg` completed the scheduled
-step-10 in-distribution/GSM8K/MATH500 sweep and continued training. Easy changed
-from 5.4125% to 5.7625% in-distribution, 7.7765% to 8.0797% on GSM8K, and
-4.5625% to 5.0125% on MATH500. Medium changed from 3.2125% to 3.4000%
-in-distribution and 8.1014% to 8.5888% on GSM8K; MATH500 was effectively flat
-at 4.6875% versus 4.6500%.
-
-Medium step 8 logged a non-finite pre-clip gradient norm while every loss,
-rollout-correction, PPO-ratio, and reward metric remained finite. The active
-FSDP engine's anomaly guard zeroed the gradients and skipped that optimizer
-update, so weights were not corrupted. Steps 9 and 10 then completed with
-finite gradient norms 5.19 and 5.29, respectively, including an 8,192-token
-response at step 9. Easy continued through step 11 with finite metrics.
-
-Both children later completed step 20, ran the second scheduled validation,
-saved the local checkpoint, and uploaded a new full HF export. Easy's new commit
-is `9ce950247f3e9e56df942f397b668a87a8dccb60`; Medium's is
-`f329ac40b18154b4f46171145e31cb19eed008f4`. Each `step_000020` export has seven
-files totaling 11,084,114,210 bytes, including the 11,051,930,326-byte
-`model.safetensors` plus tokenizer, processor, config, generation config, and
-chat template. Easy step-20 validation reached 6.3375% in-distribution, 10.0292%
-GSM8K, and 5.8750% MATH500. Medium reached 3.7625%, 8.9028%, and 5.2125%,
-respectively. Easy continued through step 21 after the save.
-
-Both packed children subsequently reached step 40 and produced another full
-HF export. Easy commit `a87df6d5c09abca1795fbbaf9089748b317b59f3`
-landed at 15:34 UTC and Medium commit
-`be22f986c8f7197521bb32177a599a77690da879` at 15:41 UTC. Each
-`step_000040` tree contains seven files totaling 11,084,114,210 bytes, including
-the 11,051,930,326-byte `model.safetensors`.
-
----
-
-## 2026-08-05 — 12B text-only vLLM weight sync skips unused vision branch
-
-The first replacement 12B job reached vLLM initialization but failed its
-initial FSDP-to-vLLM synchronization because the training model emitted
-`embed_vision.pos_embedding`, which vLLM's Gemma 4 Unified model intentionally
-does not expose. The rollout is text-only, so the existing optional multimodal
-reload filter now recognizes Gemma 4's `embed_vision` naming, and the 12B matrix
-profile enables that filter explicitly. Language-model weights remain synced.
-The failed job was `job_d9phq3t5herivi4ihhe0`; it was canceled successfully and
-the tested replacement is `job_d9pibql5heri67n90crg` (borrowing disabled, high
-priority). The focused vLLM-filter and matrix suite passes 22/22.
-
-At 2026-08-05 13:46 UTC the replacement created worker pod
-`g4-12b-easy-med-full-jasonwei-2026080-bsyyl-workers-0-0-vldn4`. The pod is
-still `Pending` with zero restarts and no container startup: it is pinned to a
-currently occupied H100 node, while the autoscaler reports max node-group size.
-This is a capacity wait, not a recurrence of the weight-sync failure.
-
----
-
-## 2026-08-05 — Replacement E4B step 1 confirms throughput improvement
-
-E4B production job `job_d9pht75cufhik662291g` completed step 1 in 559.3
-seconds, down from roughly 830–850 seconds/step on the preceding production
-run. Generation took 26.2 seconds, old-log-probability computation 69.6 seconds,
-and the actor update 454.8 seconds. The step processed 1,024 responses with
-finite loss and gradient norm. TIS truncation was `1.51798e-05`, PPO ratio
-metrics were present, and the reward-group split was 35/64 mixed, 29/64 all
-zero, and 0/64 all one. After three completed steps, the new run's median is
-562.9 seconds/step versus 837.9 seconds over 38 completed steps in its exact-name
-predecessor W&B run `xlc5hevs`, a 32.8% step-time reduction.
-
----
-
-## 2026-08-05 — Packed E2B microbatch-8 production step 1 passed
-
-The Easy child of packed production job `job_d9phvft5herivi4ihheg` completed a
-real four-GPU step 1 in 311.9 seconds with microbatch 8 and the 12,288-token
-adaptive ceiling. It included an 8,192-token response, finite gradient norm
-`4.90`, zero TIS truncation, and PPO clip fraction `2.96e-06`. Generation took
-34.7 seconds, old-log-probability computation 37.1 seconds, and actor update
-232.0 seconds. Reward groups were 18/64 mixed, 46/64 all zero, and 0/64 all
-one. This is the production-scale confirmation of the local throughput canary.
-The Medium child independently passed step 1 in 310.6 seconds with an 8,192-
-token response, finite gradient norm `13.32`, zero TIS truncation, and a group
-split of 10/64 mixed, 54/64 all zero, and 0/64 all one. The matched production
-comparisons now establish the throughput gain beyond the one-step canary: Easy
-has a 293.5-second median over its first six steps versus 893.3 seconds over 38
-steps in exact-name predecessor `zcuagr1z` (67.1% lower), while Medium has a
-299.6-second median over its first five steps versus 842.6 seconds over 38 steps
-in exact-name predecessor `bsfow2oe` (64.4% lower).
-
----
-
-## 2026-08-05 — E2B microbatch-8 / 12,288-token adaptive canary passed
-
-A four-GPU Gemma 4 E2B canary completed a full optimizer update with compiled
-vLLM rollout, an 8,192-token response limit, microbatch 8, and a 12,288 padded-
-token adaptive ceiling. It wrote the complete `global_step_1` checkpoint and
-ended with `RUN_DONE rc=0`. Step time was 140.0 seconds including 54.5 seconds
-of checkpointing; generation took 46.7 seconds, actor update 31.0 seconds, and
-old-log-probability computation 4.17 seconds. Token TIS, PPO ratio clipping, and
-reward-group count/percentage metrics were present and finite. The E2B packed
-production profile now uses microbatch 8 and the 12,288-token ceiling.
-
----
-
-## 2026-08-05 — Math reward uses math_verify OR bounded Miles SymPy
-
-The strict last-box reward now marks an answer correct when either Hugging Face
-`math_verify` or the Miles/DeepScaleR SymPy equivalence grader accepts the same
-extracted final box. `math_verify` runs first; SymPy runs only after a miss and
-has a five-second worker-local timeout so pathological simplification cannot
-stall the reward pool. A stratified 1,800-trace audit found 11 grader
-disagreements, all manually valid equivalents; the OR recovered the one
-SymPy-only case (`(15)x - 80.` versus `15x - 80`) while retaining the ten
-`math_verify` acceptances. The verl focused suite passes 19/19 and the NeMo-RL
-parity gate passes 8/8.
-
----
-
-## 2026-08-05 — Math reward now grades the last well-formed box
-
-The boxed-only `math_verify` path now grades the last balanced `\\boxed{}` or
-`\\fbox{}` in a completion. A completion with no well-formed box still scores
-zero, but an earlier boxed answer no longer invalidates a later correction. The
-majority-vote prediction extractor and the NeMo-RL parity port use the same
-selection rule. Historical results documented below retain the exactly-one-box
-semantics used when those evaluations were run.
-
----
-
-## 2026-08-05 — Production image repaired; E4B KV-cache failure fixed selectively
-
-**Image repair.** The production image had excluded `verl/third_party` because
-the Docker ignore rule `third_party` matched both the root dependency checkout
-and the package directory. The rule is now scoped to `third_party/**`, and the
-Dockerfile asserts that `verl/third_party/vllm/__init__.py` exists. A direct
-container import verified the packaged module.
-
-**E4B failure and recovery.** E4B job `job_d9p7utt5heri8vqpv6v0` failed at
-vLLM startup because a 512 MiB explicit KV cache was too small for the
-12,288-token window; vLLM required about 0.66 GiB. E4B and 12B now use a 1 GiB
-explicit cache. The selectively relaunched E4B job is
-`job_d9p8f4d5heri8vqpv720`; it passed the previous crash point, initialized all
-eight vLLM servers and the agent-loop manager, and entered the 200-step trainer.
-The focused matrix suite passes (`7 passed`).
-
-**Current jobs.** Healthy jobs were not reset. The final monitored set is 12B
-`job_d9p7ntd5heri67n90cd0` (`IN_PROGRESS`, worker capacity-pending), E2B packed
-4+4 `job_d9p87355heri67n90ceg` (`IN_PROGRESS`, worker running), and E4B
-`job_d9p8f4d5heri8vqpv720` (`IN_PROGRESS`, worker running). All retain EKS,
-high priority, borrowing disabled, 200 steps, validation every 10 steps, and
-checkpoint/Hugging Face export every 20 steps.
-
----
-
-## 2026-08-03 — Local 8K gate passed; three production jobs launched
-
-**Local gate.** Gemma 4 E2B Easy-10k completed ten real optimizer steps on four
-H100s with the production 4,096/8,192 prompt/response window, microbatch 2, 64
-prompts x16 responses, and explicit 512 MiB vLLM KV cache. All ten steps had
-finite loss, gradient, and reward metrics; steps 1, 3, 4, 5, 8, 9, and 10 each
-included at least one genuine 8,192-token response. Step 10 also completed the
-full in-distribution/GSM8K/MATH500 validation sweep. The complete step-10 FSDP,
-optimizer, extra-state, and Hugging Face checkpoint was written, the container
-exited zero, and the log ended with `RUN_DONE rc=0`.
-
-**Production topology.** Six logical 200-step runs resolve to three
-borrowing-false, high-priority, full-node EKS jobs. One 12B job runs easy then
-medium sequentially; one E4B job does the same; the E2B job runs easy and
-medium concurrently on disjoint four-GPU halves. Validation remains every ten
-steps and checkpoints/HF pushes every twenty. The three production jobs were
-submitted after the local gate passed and were initially queued with no worker
-pods admitted:
-
-- 12B sequential: `job_d9o8g16rkvumpnejdjgg`
-- E4B sequential: `job_d9o8hcurkvum8ubf6hn0`
-- E2B packed 4+4: `job_d9o8i4ihu8ojb1b2cua0`
-
-The previous remote smoke jobs were canceled successfully.
-
-**Queue reset.** At the user's request on 2026-08-03, the three production jobs
-above were canceled and immediately relaunched to move the matrix to the back
-of the queue. Every cancellation returned `Result: True`; the briefly admitted
-12B worker was still `Pending` and disappeared before relaunch. Replacement
-jobs retain EKS, high priority, borrowing disabled, one full node per topology,
-200 steps, validation every 10 steps, and save/export every 20 steps:
-
-- 12B sequential: `job_d9oegh2hu8ojnqcvi9u0`
-- E4B sequential: `job_d9oeimahu8ojnqcvi9ug`
-- E2B packed 4+4: `job_d9oekfahu8ojnqcvi9v0`
-
-All three replacements were initially `QUEUED` with no worker pods.
-
-**Second queue reset.** At the user's request on 2026-08-04, those three
-queued replacements were canceled and immediately resubmitted once more. All
-three old job records now report `CANCELED`. The new jobs preserve the same
-EKS/high-priority/borrowing-disabled production configuration and were
-verified `QUEUED` after submission:
-
-- 12B sequential: `job_d9ol3655hergioua77u0`
-- E4B sequential: `job_d9ol47t5hergioua77ug`
-- E2B packed 4+4: `job_d9ol4ut5hergioua77v0`
-
-**Entry points.** The sequential 12B/E4B wrapper is
-`scale_train/run_gemma4_easy_medium_sequential.sh`; E2B remains in
-`scale_train/run_gemma4_e2b_easy_medium_packed.sh`. The matrix launcher resolves
-all six runs into the three intended jobs, and focused tests pass.
-
----
-
-## 2026-08-02 — Gemma 4 Easy-10k/Medium-20k six-run RL matrix prepared
-
-**Scope.** Prepared but did not submit six seed-42 DAPO runs: Gemma 4 12B, E4B,
-and E2B on both DeepScaleR Easy-10k and Medium-20k. The 12B/E4B runs reserve one
-eight-GPU node each. The two E2B runs share one full node with four GPUs each,
-isolated CUDA visibility, Ray directories, vLLM port ranges, caches, W&B dirs,
-and checkpoint roots. This is five ScaleTrain jobs containing six logical runs.
-
-**Validation contract.** Each run evaluates its matching 500-question
-in-distribution validation set at x16 (8,000 rows), GSM8K's 1,319 questions at
-x7 (9,233 rows), and MATH-500's 500 questions at x16 (8,000 rows), before
-training and every ten steps. All repeated rows carry stable per-question UIDs.
-The pinned preparation completed end to end and verified train/validation
-non-overlap, exact row counts, uniform repeat counts, and a SHA-256 manifest.
-
-**Training contract.** The matrix retains the current 8k Gemma 4 recipe:
-64 prompts x16 responses, mini-batch 32, LR 1e-6 with 20 warmup steps, 4,096
-prompt + 8,192 response tokens, 2,048-token soft-overlong buffer, strict boxed
-reward, save every 25 steps, and a 500-step production horizon. 12B/E4B use
-microbatch 1; E2B uses the validated configured microbatch 2 with adaptive
-singleton splitting above a 4,096 padded-token ceiling. All use FSDP2 CPU
-offload policy. The new 12B path selects `Gemma4UnifiedTextDecoderLayer` and is
-gated behind a one-step canary because it has not previously trained in this
-repository.
-
-**Entry points.** See `GEMMA4_DIFFICULTY_RL_RUNS.md`,
-`scale_train/gemma4/launch_gemma4_difficulty_matrix.py`, and
-`scale_train/run_gemma4_e2b_easy_medium_packed.sh`. The default launcher action
-is dry-run; `--launch` is required for submission. Focused tests pass, and all
-five smoke-job commands resolve against the full-node EKS build configuration.
-
----
-
-## 2026-07-31 — Finite Gemma 4 gradient spikes accepted; deterministic-cuDNN experiment withdrawn
-
-**Operator decision.** Large but finite Gemma 4 pre-clip gradient norms are not a stop condition for
-this experiment. The scoped `torch.backends.cudnn.deterministic=True` change and its report-v5
-contract were withdrawn. Its clean eight-GPU gate produced a finite norm of `127.41`; this is now
-retained as an observed Gemma 4 training value rather than classified as numerical corruption.
-
-**Production contract.** Training returns to the normal verified stack from `9a3e103f`: cuDNN SDPA
-for training target parity, non-cuDNN SDPA for interleaved validation, singleton microbatches, and
-the 4,096 padded-token ceiling. The finite gradient-magnitude ceiling is disabled by default while
-gradient norms remain logged. Non-finite loss, non-finite gradients, invalid probability masses,
-crashes, stalls, checkpoint failures, and upload failures still fail closed and are monitored by the
-supervisor. A fresh clean receipt is required because production receipts bind the repository
-commit and audited source hashes.
-
----
-
-## 2026-07-31 — Validation-interleaved cuDNN backward anomaly isolated and fixed
-
-**Failure beyond singleton batching.** A clean-HEAD three-step W&B smoke (`5b475fb2`) used the
-audited singleton-microbatch contract and still reached gradient norm `74.66` on step 3 after
-validation ran at steps 0, 1, and 2. The fail-closed gate stopped before the optimizer update; no
-checkpoint from that run is resumable.
-
-**Isolation.** The same exact three train batches with only step-0 and final validation passed in
-W&B run `0ea93c05` at gradient norms `14.78`, `21.02`, and `12.61`, proving that the third batch and
-optimizer sequence are safe without an intervening validation forward. Disabling cuDNN SDPA for
-all forwards also kept gradients finite (`14.73`, `18.63`, `23.20`) but failed target parity:
-weighted log-probability drift `0.01826` and sampled-token p95 `0.09447`.
-
-**Fix and gate.** Training retains cuDNN SDPA so it matches the immutable BF16 target overlay;
-in-process validation uses the non-cuDNN SDPA backend so it cannot contaminate the next backward.
-The audit now executes the real optimizer/scheduler sequence and exact validation cadence. The
-mixed-backend diagnostic passed with exact ordered top-128 support, weighted drift `0.000168`,
-sampled-token p95 `0.000864`, and sequential gradient norms `14.78`, `21.20`, `14.95`. A clean-HEAD
-receipt and fresh three-step W&B checkpoint smoke remain required before production relaunch.
-
----
-
-## 2026-07-31 — E2B-to-E4B paired-microbatch anomaly isolated; singleton production contract
-
-**Failure.** Fresh W&B smoke `b50c8b0e` used the BF16-forward/FP32-master stack and the previously
-authorized microbatch-2/5,120-padded-token policy. Gradient norms were `13.62`, `20.16`, then
-`356.42`; layers 0-1 `per_layer_input_gate` dominated the third step. The supervisor stopped before
-the anomalous optimizer update, so this run is not resumable.
-
-**Isolation.** An exact replay of the same first three deterministic train batches with per-
-microbatch diagnostics reproduced the third-batch failure at gradient norm `62.96`. The different
-magnitude establishes nondeterminism in the bad backward path. Microbatch 1 on the same batches
-produced `14.84`, `21.26`, and `16.10`, completed validation at loss `0.20946`, and saved a complete
-step-3 checkpoint. Disabling activation checkpointing or vocabulary-projection chunk checkpointing
-did not repair paired batches; the evidence points to BF16 cuDNN SDPA backward when two padded
-sequences share a microbatch, not the earlier NeMoRL shared-KV/use-cache bug.
-
-**Fix and gate.** Production now requires microbatch 1, keeps cuDNN SDPA for target parity, and uses
-a defensive 4,096 padded-token ceiling. The training-engine receipt is upgraded to bind the exact
-runtime contract and exercise all first three seed-42 batches (384 distinct rows) rather than only
-the first batch. Focused audit/verifier/launcher tests pass (`34 passed`), and the broader Gemma 4
-data, launcher, supervisor, checkpoint, batching, gradient-diagnostic, and engine suite passes
-(`252 passed`). A clean eight-GPU receipt and fresh three-step W&B smoke are still required before
-launching the 750-step run.
-
----
-
-## 2026-07-31 — Gemma 4 source traces complete; cross-engine target policy and preparation tooling
-
-**Scope.** Preparation only for the two Gemma 4 distillation-vs.-RL lines. No 750-step
-distillation, benchmark production, post-distillation RL, or model training run was started. The
-canonical status and ambiguity ledger are in
-[`docs/GEMMA4_RESULTS.md`](docs/GEMMA4_RESULTS.md) (was GEMMA4_DISTILL_VS_RL_EXPERIMENTS.md).
-
-**Complete local vLLM source bundles.** Both directions contain 48,615 train plus 1,000 validation
-rows (1,216 train and 25 validation shards), five responses per registered question unit, exact
-stored token IDs/response masks, and top-128 full-vocabulary-normalized vLLM targets:
-
-| Direction | Dataset index | Experiment | Response tokens | Local root |
-|---|---|---|---:|---|
-| E4B-RL step 100 → E2B | `8b5712e0f5dea3388340a9bc91a6ceee40ff2ff990e66b7238090e240daeda6c` | `b515965fcdc31caebae1e71cf696731f4271182bdaca8af8326888d0b196af92` | 14,049,865 | `/lambda/nfs/Jason-scale/rl-distill-traces/gemma4-e4b-rl100-topk128` |
-| E2B base → E4B | `d170166abad89588880f5c0a9eac43006f9a32bbe27cec28d7eb97c65288dbcc` | `f77e9dd611371030cc7752d4f4d0c92d4890448d9fe48594efdf3e223a5a409e` | 8,257,057 | `/lambda/nfs/Jason-scale/rl-distill-traces/gemma4-e2b-base-topk128` |
-
-Both indexes preserve the historical 9,723-row train roster, 200 validation UIDs, 180 duplicate-text
-train occurrences, and seven train/validation text overlaps. Clean evaluation must also report the
-193-question non-overlap subset. Sampling is temperature/top-p 1.0, top-k disabled, with
-4,096/8,192/12,288 prompt/response/context caps. The tokenizer and template hashes are
-`f3ab24e73e9022f7b8d77113f543debd3779ef1e96c6452c68aaa9f3e6b81d17` and
-`27b8801d8b61a413a9bb3b54b6f55e16217eff3e55f7c560377c8a162dd63c1c`.
-
-**HF publication status.** Both source bundles are public and independently verified at immutable
-commits:
-
-| Direction | Public repository | Commit | Dataset index |
-|---|---|---|---|
-| E4B-RL step 100 → E2B | `JWei05/gemma4-e4b-rl100-topk128-traces` | `2b6e49a0a456ee9d67b16a1dc61785562bee90c9` | `8b5712e0f5dea3388340a9bc91a6ceee40ff2ff990e66b7238090e240daeda6c` |
-| E2B base → E4B | `JWei05/gemma4-e2b-base-topk128-traces` | `e32aaa02681ae83b3d7256b1b155c9084da2f289` | `d170166abad89588880f5c0a9eac43006f9a32bbe27cec28d7eb97c65288dbcc` |
-
-Each commit contains exactly 2,485 registered files. Independent remote verification compared every
-path and size, LFS SHA-256 for every Parquet, and Git blob SHA-1 for every non-LFS file. The initial
-private E2B upload had previously failed closed with `Private repository storage limit reached`, and
-the corresponding early E4B upload-result log was empty; those facts remain historical rather than
-current publication status.
-
-**Cross-engine audit.** Expanded vLLM-versus-unsharded-HF diagnostics used exact stored sequences and
-covered 32 traces per teacher: 1,870 E2B positions and 1,975 E4B positions. The two unsharded-HF
-paths (native Gemma 4 forward and manual projection) had max absolute error 0. Tie-safe top-1 was 0.99572/0.99747,
-top-128 overlap 0.98504/0.97654, weighted absolute log-probability delta mean 0.017996/0.010180,
-probability-L1 mean 0.017343/0.010221, and sampled-token delta p95 0.09419/0.06082 for E2B/E4B.
-Both pass the calibrated diagnostic thresholds, but the engines are not bit-identical.
-
-**Target policy.** Keep each vLLM bundle immutable as the generation record. The intended primary
-distillation path preserves the exact stored IDs and derives a separate unsharded-HF top-128 target overlay
-with full-sequence teacher forcing, BF16+SDPA, causal predecessor scoring, Gemma 4 softcapping, and
-FP32 full-vocabulary normalization. This remains offline precomputation: no online teacher and no
-re-tokenization. A real FSDP2-engine target audit is still required before claiming numerical
-equivalence to the distributed training forward.
-
-**Prepared code.** Added the immutable-index-bound cross-engine audit, a disjoint resumable overlay
-rescorer with exact chunked/native parity mode, focused CPU tests, and guarded operator documentation.
-Added `preflight_gemma4_training_topk_overlay.py` and schema-based launcher routing: an overlay is
-accepted only with its exact source index, parity receipt, target/student identities, and verified
-one-to-one shard/row/token binding. The combined source/overlay/launcher suite passed 48 tests. The
-trace generator now returns a distinct status for deterministic schema failures, and the supervisor
-refuses identical-seed retries. The source-bundle uploader now commits only content-verified staged
-snapshots to an otherwise empty destination branch, pins the observed parent commit, defaults to
-private visibility, and suppresses raw provider exceptions so tokens cannot reappear in formatted
-tracebacks. Bulk GPU rescoring, overlay generation/finalization, and overlay upload were not run.
-
-**Status.** Both immutable source bundles are publicly published and remotely verified. Repository
-review/test/commit/push remains preparation only. Integrated GPU audit, bulk rescore, student smoke,
-both experimental lines, production evaluation, and post-distillation RL remain held.
-
----
-
-## 2026-07-30 (fixed run, 100 steps) — verl val-curve parity EXACT; truncation bimodality does NOT reproduce
-
-**Run.** `e1du1oyu` (`nemorl-dapo-gemma4-e2b-pt-DeepScaleR-4of4strict-seed42-8k-local4g-v2`), the
-relaunch on the fixed stack (see ROOT CAUSE entry below), local 4×H100, ~4.5–6 min/step, ckpts at
-25/50/75/100.
-
-**Validation parity vs verl (`recbw9dcxso`) — every PARITY_CHECKLIST milestone matched:**
-
-| step | 0 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| nemo (fixed) | 5.91 | 6.47 | 7.28 | 10.78 | 13.50 | 14.22 | 13.56 | 14.97 | 15.28 | 16.69 | **16.78** |
-| verl ref | 6.16 | 6.00 | 6.78 | 10.0 | 12.59 | 14.19 | — | — | — | — | **16.59** |
-
-Step-1 `probs_ratio` 1.000020; grad_norm sane throughout. The corrupted run (`ihdn67bj`) had
-flatlined at 5.78 by step 30 — the fix is what unlocked learning, and the two frameworks now
-agree to within mean@16 noise across the entire curve.
-
-**Bimodality verdict (the repro's purpose), 99 training steps:** NeMo-RL clean steps (n=55)
-grad_norm 0.25–3.81; truncated steps (n=44) 0.44–15.0. Spikes >3 concentrate on truncated steps
-(7 vs 2), so a mild truncation-keyed heavy tail exists — but the regimes **overlap**, vs verl's
-disjoint clean 1.3–6.8 / truncated 83–3108. `compare_grad_norms.py`: "regimes overlap — differs
-from verl". With 44 truncated steps and zero events near verl's regime, on a run with exact val
-parity, the evidence points to verl's extreme bimodality being **framework-specific behavior on
-truncated sequences, not a property of the DAPO algorithm or the data**. Caveats: NeMo logs the
-last of 2 mini-batch grad norms (hides ~half the candidate events, not all 44); vLLM sampler
-numerics differ; distributional comparison only. (Supersedes the retracted `ihdn67bj` verdict —
-same conclusion, but that one was measured on a corrupted objective and inadmissible.)
-
-**Status.** Run continues open-ended past step 100 for curve extension; next verl-side step is
-deciding whether to hunt the verl-only mechanism (e.g. rmpad/padded-path logit handling on at-cap
-sequences) or accept the framework-specific classification.
-
----
-
-## 2026-07-30 — NeMo-RL repro running LOCALLY on 4×H100 (gate PASSED 0.0591; 2 config/doc fixes)
-
-**Goal.** Stand up the gemma-4 E2B NeMo-RL repro on a local 4×H100 box (192-222-53-241, driver 580 /
-CUDA 13 — no cuda-compat needed) and get the full training run going, per the nemo_rl_repro README.
-
-**Setup (fresh box, ~50 min end-to-end).** sudo apt cuda-toolkit-13-0 + cudnn9/libcudnn9-dev-cuda-13 +
-librdmacm-dev; Kitware cmake 4.0.3; uv 0.12. Driver venv `/tmp/nemo-rl-venv`
-(`UV_PROJECT_ENVIRONMENT=... uv sync --locked --extra automodel --no-install-package deep-ep`, torch
-2.11.0+cu130, TE 2.15.0), worker venvs `/tmp/nemo-rl-worker-venvs`, HF cache `/tmp/hf-home` (E2B
-prefetched), data via `prepare_deepscaler_4of4strict_rl_data.sh` → `/tmp/verl/data`. Launch wrappers
-on the box: `/tmp/nemo-rl-local/{env.sh,build_venv.sh,run_gate.sh,run_train.sh}`. CPU gates re-passed
-here: strict reward 6/6, tokenization 5/5 (via the real nemo_rl processor path in the py3.13 venv).
-
-**Fixes (each root-caused).**
-1. README prereq gap: `git submodule update --init third_party/nemo-rl` is not enough — the uv sync
-   dies on `nemo-gym ... not a workspace member`. Nested submodules required: **`--recursive`**
-   (Gym/Automodel/Megatron-Bridge). README updated.
-2. `checkpointing.keep_top_k: null` in the committed repro yaml **fails MasterConfig pydantic
-   validation** on nemo-rl 5f89b3ae (`CheckpointingConfig.keep_top_k` is `NotRequired[int]` — absent
-   OK, explicit null not; the pod gate must have run a pre-commit working copy). Fixed in-config:
-   `keep_top_k: 1000000` (keep-all intent, valid int).
-3. First 4-GPU gate: val PASSED then the train step **OOM'd** (12.0 GiB fp32 alloc, 11.45 free).
-   Root cause chain: at 4 ranks the FSDP shards are 2× the 8-GPU pod run's, and the 12 GiB transient
-   is a **full fp32 [12288, 262144] logits tensor in train()** — upstream nemo-rl bug:
-   `LossPostProcessor.__call__` (`nemo_rl/models/automodel/train.py`) never forwards `chunk_size` to
-   `prepare_loss_input`, so `policy.logprob_chunk_size: 4096` is silently ignored in the training
-   loss path (honored only in the logprob pass). Zero-edit fix: **`policy.dtensor_cfg.cpu_offload=true`**
-   (CLI override in the local wrappers; gradient-identical, exercised in their own grpo-deepscaler
-   recipes) — frees the static shard memory so the transient fits.
-
-**Gate (4 GPUs, full 3200-sample val): PASSED.** step-0 `validation/accuracy = 0.0591` ∈ [0.045,
-0.075] (pod 0.0550, old local 2-GPU 0.0508); reference policy auto-skipped; train step 1 completed:
-loss 0.2581, avg reward 0.0576, mean gen length 194.7 tok, 346 s/step (81% policy_training — the
-cpu_offload tax; generation 41 s).
-
-**Run `ihdn67bj` (36 steps) — KILLED: training was silently corrupted from step 1** (see the
-follow-up entry below). Its val curve (5.91→6.22→6.25→5.78 at 0/10/20/30 vs verl 6.16→6.00→6.78→10.0)
-is a *no-learning* baseline, not a comparison point; step-25 ckpt is garbage-trained (discardable).
-
----
-
-## 2026-07-30 (later) — ROOT CAUSE: act-ckpt + gemma-4 KV-shared layers = garbage training forward
-
-**Symptom (user-flagged).** `train/probs_ratio` bulk 0.05–0.45 with min 0 / max up to 1.7e6, and
-`train/probs_ratio_clamped` pinned at ~0.80 (the lower PPO clip bound) — deterministic from step 1
-(gate + full run logged identical values), while `gen_kl_error`/`policy_kl_error` ≈ 8e-4 (tiny).
-Since those two metrics compare prev↔generation (NOT curr), and the step-1 train-data dump shows
-prev↔gen agreeing to −0.0008 ± 0.04 nats over 199k tokens, the **training forward (`curr`) was the
-corrupted side** — and the loss consumes the same `ratios` tensor, so training optimized garbage.
-(Step-1 LR is 1e-14 under LinearLR warmup: both mini-batches are at numerically identical weights,
-so real policy movement is excluded.)
-
-**Root cause (proven by offline CPU repro, `/tmp/nemo-rl-local/repro_curr_vs_prev.py`).** gemma-4
-E2B has KV-shared layers (`num_kv_shared_layers > 0`). nemo-rl PR #2224 makes every trainer forward
-request `use_cache=True` because on transformers < 5.5.2 the shared layers otherwise fall back to
-untrained K/V projections (upstream **Automodel#1705** — the exact same bug, root-caused by NVIDIA in
-April). But HF transformers 5.5.0 **force-disables the cache in grad-mode when gradient checkpointing
-is on** (our worker logs: "`use_cache=True` is incompatible with gradient checkpointing. Setting
-`use_cache=False`"). Repro on identical base weights, dumped step-1 sequence: use_cache=False forward
-diverges from the dumped logprob-pass values by **−10.4 nats mean** (98.9% of loss ratios < 0.8, min
-0 — the exact wandb signature); flipping only use_cache=True matches to **−0.0001 ± 0.04** (ratios
-1.0007). So `activation_checkpointing: true` (the 07-29 pod OOM "fix") silently poisons ALL gemma-4
-E2B training on the locked transformers 5.5.0; no pod run ever logged a train step, so it went unseen.
-**The 8-GPU ScaleTrain config/image has the same poison — do not launch pods until fixed there.**
-
-**Fix stack (local, all verified):**
-1. transformers **5.5.0 → 5.5.4** in the driver + DTensor-policy-worker venvs (within nemo-rl's
-   `>=5.5.0,<5.6.0` pin; HF #45312 in ≥5.5.2 dissociates KV sharing from the cache — nemo-rl's own
-   TODO endorses this). Repro on 5.5.4: use_cache=False now matches (−0.0001 ± 0.04); tokenization
-   parity re-passed 5/5. NOTE: a bare worker-venv rebuild reverts to the locked 5.5.0 — reapply.
-2. Act-ckpt must stay ON for memory (without recompute, activations at 12288 seq = 75.1 GiB → OOM
-   even with cpu_offload; measured). Now safe on 5.5.4.
-3. **`nemo_rl_repro/sitecustomize.py` (new adapter file, zero vendored edits):** on ≥ 5.5.2 it
-   disables nemo-rl's `_needs_kv_cache_for_shared_layers` workaround via a lazy meta-path hook
-   (loads in every Ray actor through the PYTHONPATH the launcher already exports; also copied into
-   the worker venv site-packages). Needed because the workaround's use_cache=True path CRASHES on
-   5.5.4 (`modeling_gemma4.py` `shared_kv_states` KeyError 13 in `get_logprobs`); with the patch all
-   passes run use_cache=False, which is now correct.
-4. Also fixed en route: `keep_top_k: null` → int (pydantic), cpu_offload=true (4-rank static memory),
-   and documented the (memory-only, numerically-inert) `LossPostProcessor` chunk_size gap — upstream
-   fixed the Megatron twin in #2871/#2872 but never the automodel side.
-
-**Cross-check vs upstream/PR #2224 (user question).** Our pin (5f89b3ae, 2026-07-27) already contains
-PR #2224 (merged 2026-06-14) + follow-ups (#3297, #3124); config matches every gemma-4 correctness
-knob in their E2B recipe; nothing in `5f89b3ae..origin/main` touches the affected files. NVIDIA's
-recipe never hit this because it runs 4096-token sequences with act-ckpt OFF; their known-good recipe
-also runs TIS on (we deliberately match verl: off).
-
-**Two more landmines found while re-gating on 5.5.2+ (each root-caused, both defused by
-`nemo_rl_repro/sitecustomize.py`, zero vendored edits):**
-- 5.5.4's new KV-sharing passes anchor K/V between layers by MUTATING a plain `shared_kv_states`
-  dict kwarg. **FSDP2's pre-forward input cast (`MixedPrecisionPolicy.cast_forward_inputs=True`
-  default) rebuilds kwargs containers** (`_apply_to_tensors`), so each fully-sharded decoder layer
-  receives a fresh COPY — anchors write into copies, shared layers read empty dicts →
-  `modeling_gemma4.py` KeyError 13 in get_logprobs, with either use_cache mode, custom or stock
-  class. Fix: force `cast_forward_inputs=False` (value-wise a no-op: model/activations already
-  bf16; fp32 output cast gated separately on output_dtype).
-- The Automodel custom gemma4 class predates the 5.5.2 mechanism entirely →
-  `+policy.dtensor_cfg.automodel_kwargs.force_hf=true` (stock HF class; refit/generation validated
-  through the gate). Dead ends tried and documented: TP=2 (E2B forward breaks under the dtensor TP
-  plan: mixed Tensor/DTensor aten.where), act-ckpt off (75.1 GiB activations OOM).
-
-**GATE PASSED end-to-end (run `4ndtkcry`): step-1 `probs_ratio = 1.000017`,
-`probs_ratio_clamped = 1.000017` (was pinned 0.80), ratio min/max 0.795/1.298 (was 0/1.7e6),
-grad_norm 0.74, val 0.0600 ∈ [0.045, 0.075], rc=0.** Full run relaunched as wandb
-`DAPO/nemorl-dapo-gemma4-e2b-pt-DeepScaleR-4of4strict-seed42-8k-local4g-v2` (ckpts/logs
-`/tmp/verl/{ckpts,logs}/...-local4g-v2`). Final local recipe = locked stack + transformers 5.5.4
-(driver + policy-worker venvs; reverts on worker-venv rebuild — reapply) + sitecustomize (both
-patches) + act-ckpt ON + cpu_offload ON + force_hf. verl-comparison caveats unchanged (vLLM venv
-untouched; training math identical). Upstream-worthy reports: Automodel#1705-class bug reachable
-via nemo-rl on the LOCKED stack whenever act-ckpt is on for E2B/E4B; the FSDP2
-cast_forward_inputs dict-copy breaking 5.5.2+ gemma-4 KV sharing; `LossPostProcessor` chunk_size
-gap (automodel twin of #2871).
-
----
-
-## 2026-07-29 — NeMo-RL repro on ScaleTrain: parity gate PASSED at scale; baked image; OOM→act-ckpt
-
-**Goal.** Run the 10-step NeMo-RL comparison (`MAX_STEPS=10`) on ScaleTrain to collect cross-framework
-grad norms vs the verl reference (recovery `recbw9dcxso`, bimodal law: clean steps 1.3–6.8, ≥1
-truncated response → 83–3108). Directive: keep relaunching, borrowing-true + borrowing-false pair.
-
-**Headline result.** On 8×H100 with the full 3200-sample val, the step-0 GO/NO-GO gate returned
-**validation/accuracy = 0.0550** — inside the verl baseline band [0.045, 0.075] and matching the local
-2-GPU gate (0.0508). The whole parity stack (12-shot chat template byte-identical tokenization, strict
-boxed-only reward port, PT model, sampling params, stop strings) is now validated at production scale.
-
-**Pod-attempt ledger** (each fixed one blocker; all fixes in `scale_train/run_nemorl_gemma4_e2b_repro.sh`):
-1. `job_d9kofjhq` — TE build: `cudnn.h` not found (pip cudnn wheel lands mid-`uv sync`) → apt
-   `libcudnn9-dev-cuda-13` before the sync.
-2. (launch killed) — docker context swept a stale multi-GB `third_party/nemo-rl/venvs/` from an early
-   local run → dockerignored + deleted.
-3. (launcher crash) — my `rm -rf` of that dir raced the launcher's repo staging copy → sequenced.
-4. `job_d9kpfd1q` — data prep died on `python3: command not found` (pod login shell resets PATH; image
-   venv dropped) and was non-fatal → gate crashed 1 h later on missing parquet. Fix: absolute venv
-   python + hard fail-fast (`DATA_PREP_OK` marker).
-5. `job_d9kqj9hq` — **GATE_PASS 0.0550**, then the first training step **OOM'd** (71.8 GiB PyTorch
-   alloc / 80 GiB H100). Root cause: verl-parity `max_total_sequence_length=12288` is 3× NVIDIA's own
-   E2B recipe (4096) with activation recompute off. Fix (parity-neutral, gradient-identical):
-   `policy.dtensor_cfg.activation_checkpointing: true` (their 26B/31B recipes use it) +
-   `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
-6. Current pair on the fix: `job_d9l2cgpq` (borrow-on) + `job_d9l2huer` (borrow-off), queued 16:24Z.
-
-**Baked image** (user: no more hour-long pod setup). New `st_config/Dockerfile.nemorl` + build config
-`train-rl-distill-nemorl` (78.9 GB): CUDA-13 toolkit/compat/cuDNN-dev, Kitware cmake, driver venv with
-TE compiled, and both worker venvs (`VllmGenerationWorker`, `DTensorPolicyWorkerV2`) prefetched to
-`/opt/ray_venvs` via their `prefetch_venvs.py` (positional filters; deep-ep needs
-`/usr/local/cuda-13.0/lib64/stubs` on `LIBRARY_PATH` in the GPU-less build). Heavy layers depend only
-on `third_party/nemo-rl` → cached across launches; run script auto-detects baked artifacts and
-fast-skips (startup ~95 → ~35–40 min, dominated by HF download + gate).
-
-**Analysis prep.** `nemo_rl_repro/compare_grad_norms.py` — pulls the newest nemorl wandb run +
-`recbw9dcxso`, tabulates `train/grad_norm` vs `train/truncation_rate`, prints a bimodality verdict.
-Verified both frameworks log the same quantity (pre-clip global L2 per optimizer step; NeMo-RL:
-`nemo_automodel scale_grads_and_clip_grad_norm`, no PP/EP scaling in our dense no-PP case).
-
-**Status.** Attempt-6 pair queued; monitors on job status + pod logs. Next: gate re-pass → 10 steps →
-run `compare_grad_norms.py` for the cross-framework verdict.
-
-**2026-07-30 UPDATE — first 10 NeMo-RL steps (local 4×H100, run `ihdn67bj`).** Attempt-6 nb pod
-crashed at vLLM init (`expandable_segments` incompatible with vLLM's memory pool — removed; act-ckpt
-is the real OOM fix). Attempt-7 ScaleTrain pair queued for hours (cluster packed); meanwhile local
-4-GPU gates (`m2jrli33` failed step 1, `b9b03y2f` finished: val 0.0591, grad_norm 2.43) proved 4-way
-training fits with activation checkpointing (~346 s/step), and the full run `ihdn67bj` delivered
-steps 1–10. **Result: verl's truncation bimodality does NOT reproduce** — grad norms 1.4–37.7 with
-6/10 steps containing 1–2 truncated responses and zero spikes near verl's 83–3108 regime
-(`compare_grad_norms.py` verdict: "regimes overlap"). Caveats: NeMo logs last-of-2 optimizer-step
-grad norm (verl averaged both); truncated-in-all-wrong-group coincidence may not have occurred yet
-at these truncation rates. ScaleTrain pair cancelled as redundant (jobs d9l8k5hq/d9l8tdpq); the
-local run continues past step 10 to sharpen the test as responses lengthen. Env images published:
-ECR `tmp:rl-distill-nemorl-cu130-20260729` (full) and hf.co/JWei05/nemorl-gemma4-cu130-env
-(env-only, public).
-
-> **⚠ RETRACTED (2026-07-30, see the ROOT CAUSE entry above): the bimodality verdict from
-> `ihdn67bj` is INVALID.** That run's training forward was silently corrupted from step 1
-> (act-ckpt × KV-shared layers on transformers 5.5.0 — `train/probs_ratio_clamped` pinned at
-> 0.80), so its grad norms are gradients of a garbage objective, not the DAPO loss. The
-> gate `b9b03y2f` cited here had the same poison in its train step (its VAL number remains
-> valid). The bimodality test restarts from scratch on the fixed run `e1du1oyu` (`-local4g-v2`).
-
----
-
-## 2026-07-28 — NeMo-RL exact-replication adapters for the gemma-4 E2B DAPO run (CPU gates green)
-
-**Goal.** Reproduce `DAPO-gemma4-e2b-pt-DeepScaleR-4of4strict-seed42` (**8k variant**: 8192 max
-response + 2048 overlong buffer) in NVIDIA NeMo-RL (`third_party/nemo-rl`, commit `5f89b3ae`) with
-zero edits to the vendored checkout, so framework-level differences can be isolated from recipe
-effects. Follows the verified interface study (workflow `wf_e4fa6102-3e1`).
-
-**What was built** (all under `rl-distill-scripts/nemo_rl_repro/`):
-- `rl_distill_nemo/deepscaler_dataset.py` — `DeepScalerStrictParquet`, verl-parquet → NeMo response
-  dataset (dotted-path reference; no registry edit).
-- `rl_distill_nemo/strict_math_env.py` — `math_strict` env: verbatim port of our strict boxed-only
-  scorer from `verl/utils/reward_score/math_verify.py` (exactly-one-`\boxed{}`, LatexExtractionConfig
-  only, spawn-pool verify with 30s timeout + pool pre-warm) wrapped in NeMo's
-  `BaseMathEnvironment`/worker pattern.
-- `run_grpo_repro.py` — wrapper that registers the env + `PY_EXECUTABLES.SYSTEM` actor entry and
-  execs nemo-rl's `examples/run_grpo.py:main()`; exports PYTHONPATH so Ray actors import the adapters.
-- `config/dapo_gemma4_e2b_pt_repro.yaml` — inherits their `grpo_math_1B.yaml` (NOT the gemma4-it
-  recipe: its TE FusedAdam kwargs would merge into and crash `torch.optim.AdamW` — `_override_` is
-  top-level-only in their loader); encodes every verl knob (64×16, gbs 512, token-mean, 0.2/0.28/c10,
-  AdamW 1e-6/wd0.1, warmup 20, shaping 2048/1.0/**8192 explicit**, temp/top_p 1.0 top_k null, stops
-  `<end_of_turn>/<start_of_turn>`, val 3200@10 + at-start, seed 42, save 25) + the recipe's gemma-4
-  deltas (freeze towers, mbs/logprob 1, chunk 4096, packing off/dyn-batching on, gpu_mem_util 0.5
-  flagged). Wandb: `DAPO/nemorl-dapo-gemma4-e2b-pt-DeepScaleR-4of4strict-seed42-8k`, entity rl-distill.
-- `PARITY_CHECKLIST.md` — matched-knob table, unmatchable caveats (approx-entropy, grad_norm
-  last-of-2, vLLM sampler numerics, stop-string in response length), go/no-go gate.
-
-**Results (CPU gates).** `tests/test_strict_reward.py`: **PASS 6/6**, port and verl reference agree
-(correct/wrong/two/no box, equivalent latex `1/2`≡`\frac{1}{2}`, malformed latex no-crash).
-`tests/test_tokenization_parity.py`: **PASS 5/5** byte- and token-identical vs the verl reference
-(12-shot template ~1.6k tok prompts, single BOS) — via the marked 3-line replicated processor path
-(`import nemo_rl.models.policy` asserts transformers <5.12; our `.venv-gemma4*` has 5.14.1 — their
-own uv venv is unaffected). Ran from `/tmp/.venv-gemma4-cu129` (EFS was RPC-saturated, load ~800).
-Config verified end-to-end through their inheritance loader (all overrides + interpolations resolve).
-
-**Status / next.** Adapters + gates done; **launch pending** the separately-built nemo-rl uv venv.
-Launch: see `run_grpo_repro.py` header; then the PARITY_CHECKLIST go/no-go — step-0
-`validation/accuracy ∈ [0.045, 0.075]` (verl baseline 6.16%@n=3200) with `grpo.max_num_steps=1`
-before the full run. Deviation from the study: `grpo.max_num_epochs=100` (verl ran
-`trainer.total_epochs=100`; study said 1, which would stop at ~151 steps).
-
-**Goal.** Get verl DAPO RL working on `google/gemma-4-E2B`/`E4B` (PT), then land one production E2B
-+ one E4B run: DeepScaleR strict-4/4 split, 12-shot prompt, 20k max response, seed 42, 1 node.
-
-**Stack.** New `.venv-gemma4` (`setup_env_gemma4.sh`): torch 2.11 + vllm 0.25.1 + transformers 5.14.1,
-**cu129 variant** (runs on the p5 fleet's CUDA-12.8 driver — gemma-4 does *not* need CUDA 13).
-ScaleTrain runner: `scale_train/run_gemma4_pt_deepscaler_4of4strict_rl.sh` (reuses the
-`train-rl-distill` image; builds the venv in /tmp at job start).
-
-**Fix ladder (each root-caused; all in-repo, gemma-3 paths untouched).**
-1. cu129 venv variant (driver compat).
-2. `VERL_FSDP2_LOCAL_LOAD=1` — FSDP2 loader NCCL broadcast desync (rank0 +8 collectives) → deadlock.
-3. `VERL_ROLLOUT_EXTRA_STOP` — gemma-4 has no `<end_of_turn>` token; without stop strings responses
-   never terminate (20480-token rambles). With stops: mean response ~193 tokens, 87% single-boxed.
-4. math-verify dep + `MATH_VERIFY_OK` fail-fast guard (missing dep silently scored 0.0).
-5. flash-attn-free padding fallback in `verl/utils/attention_utils.py` (transformers `_unpad_input`).
-6. Chunked entropy: flags on `actor_rollout_ref.actor.fsdp_config.*` + non-rmpad branch patch in
-   `verl/workers/engine/fsdp/transformer_impl.py` (fp32 entropy blob was 21–40GB).
-7. `use_dynamic_bsz=False` + all `*_micro_batch_size_per_gpu=1` (padded-forward logits OOM).
-8. `free_cache_engine=False` + `enable_sleep_mode=False` (vLLM cumem sleep/wake broken on cu129);
-   resident engine at util 0.25 (E2B/4×H100) / 0.3+OFFLOAD (E4B/8×H100).
-9. v16: fused `F.cross_entropy` logprobs — killed `logprobs_from_logits_v2`'s fp32 autograd retention…
-10. …but `F.cross_entropy` is on **autocast's fp32 cast-list**: one 21.5GiB fp32 upcast of the
-    [22k, 262k] logits on any near-max-length sample (killed both v16 twins, steps 1–3). **v17:
-    `_ChunkedLogprobsFromLogits`** in `verl/utils/torch_functional.py` — chunked fp32 gather−logsumexp
-    forward, softmax-recompute backward (2GiB fwd transient, zero extra retention).
-11. v17 died on its own backward's 10.8GB `empty_like` grad buffer → **v18: in-place backward**
-    (grad written into the logits buffer; flash-attn `inplace_backward` contract).
-12. v18 still ~51-53GB retained at step-1 backward → the non-rmpad NO_PADDING branch of
-    `prepare_model_outputs` itself: `cat([logits.unbind()])` logits duplicate (+10.6GB) + its padded
-    base-grad in backward (+10.6GB), unconditional `div_(temperature)` DivBackward full-vocab grad at
-    temp 1.0, chunked entropy bypassing `entropy_checkpointing`, and graph-attached meta tensors across
-    the accumulation loop. **v19 fixes all four** (padded-direct logprobs — bit-identical to packed;
-    div skip at temp 1.0; checkpointed chunked entropy; detached metas). Composed update-flow peak at
-    [22057, 262144]: base+3GiB. E2B arms also gain OFFLOAD=True for Adam headroom at steps ≥2.
-13. v19 still died at step 1 — **gemma-4's own forward applies `final_logit_softcapping=30.0`**
-    (`logits/cap → tanh → *cap`): 2-3 extra full-vocab tensors per forward, tanh retains its 10.8GB
-    output for backward. Found in minutes by the new **local harness**
-    `gemma4_local_update_memtest.py`, which runs the real TrainingWorker + prod config on
-    a worst-case batch (4× 22,057-token samples) through old-logprob → update → post-Adam update, with
-    memory-history snapshots and a 55.7GB budget check (79.19 − 23.5 resident vLLM). **v20: build_model
-    nulls `text_config.final_logit_softcapping` and prepare_model_outputs re-applies it fused into the
-    chunked logprobs (backward ×(1−tanh²), exact to 8e-6) or chunked in-place for no-grad passes; vLLM
-    reads the untouched checkpoint config.** Harness green: old-logprob 26.4GB, update 44.1GB with real
-    pg_loss (first-ever completed worst-case update), post-Adam 61.2GB at world-1 (optimizer term
-    quarters at prod world-4 → ~33GB/rank projected). **Standing rule: no ScaleTrain submission without
-    a green harness run.**
-
-**Baselines (strict-4/4 val, temp 1.0, 12-shot, step-0; from authoritative single-line `step:0` logs
-— earlier numbers parsed from wandb's wrapped pprint dumps were wrong).** E2B acc mean@16 5.2–6.1%,
-best@16 26–30%, resp len ~170–185 tok (many reproductions); E4B acc mean@16 **12.4–12.6%**, best@16
-41–45%, resp len ~250–270 tok (6×). Training confirmed healthy when it runs: E2B 4 steps (entropy
-0.94–1.06, sane pg_loss), E4B 2 steps — pre-v19 durability was luck of batch lengths. ~8 min/step at
-micro=1 (perf debt: flash-attn CE build / padding-aware budgets later).
-
-**Update (2026-07-27 ~14:00Z): 8k runs learning fast.** E2B-8k (`bw9dcxso`): val 6.16→6.00→6.78→
-10.0→**12.59%** (step 40) — >2× baseline; step-25 ckpt pushed (NOTE: same HF repo/path as the 20k
-run's step-25 — superseded it; old snapshot only in HF git history. Add a config suffix to
-HF_PUSH_REPO if configs must be kept separate). E4B-8k (`1tyrqscv`): val 12.06→13.97→**22.97%**
-(step 20), step-25 ckpt pushed. 8k curves dominate the 20k config's early trajectory
-(E2B-20k was 7.25% at step 20; E4B-20k 13.41% at step 10). ~3-4 min/step at 8k vs ~8-12 at 20k.
-
-**Update (2026-07-27 ~06:55Z): restarted at 8k response length (user request).** The 20k v20 pair
-trained cleanly (E2B: 26 steps, val 5.03→5.63→7.25%, step-25 ckpt pushed to HF
-`JWei05/DAPO-gemma4-e2b-PT-DeepScaleR-4of4strict-seed42/step_000025`; E4B: 16 steps, val
-12.97→13.41%) and was then replaced by a `MAX_RESPONSE_LENGTH=8192` + `OVERLONG_BUFFER_LEN=2048`
-pair (env-only change, same image): E2B-8k job_d9jg45k89ikduq9ss6fg (4×H100), E4B-8k
-job_d9jg4q9q1fpdvq22m7u0 (8×H100), borrowing false, priority high.
-
-**Status (2026-07-27 ~01:15Z). v20 WORKS — production runs live.** The harness-validated v20 quad all
-passed step 0 val at baseline and trained: E2B twins cleared steps 1–5+ (past v14's all-time record of
-4 luck-steps; step-2 post-Adam regime included), E4B twins cleared steps 1–3. Consolidated per the
-goal (one run per model, borrowing false): **E2B = job_d9j9k0c89ikd2e6dlipg / wandb `bo3fu4ow`
-(4×H100, util 0.25, offload), E4B = job_d9j9kh9q1fpdkf56p82g / wandb `fsrp64mz` (8×H100, util 0.3,
-offload)** — DeepScaleR strict-4/4, 12-shot, 20k max response, seed 42, priority high. -brw twins
-cancelled healthy (flushed steps 5/3 on exit). Watchpoints: step-10 val, step-25 checkpoint + HF push.
-Deferred: math-verify trace spot-check + response-length distribution; perf debt ~8 min/step (micro=1).
-Full forensic detail in memory `gemma4-verl-rl-enablement.md`.
-
----
-
-## 2026-09-13 — Hugging Face Hub cleanup (user request)
-
-**Rule:** delete model repos last modified before 2026-07-30 (datasets untouched; repos created before but modified after the cutoff kept); the two Gemma 4 `4of4strict-seed42` RL repos (2026-07-27/28) were explicitly kept. 37 repos deleted (irreversible), 77 model repos remain.
-
-Earlier the same day: `JWei05/Distill-gemma4-e4b-base-medium-to-{12b,26b}-base` pruned to `step_001000` with the other steps' LFS blobs purged (0.47 TB + 1.01 TB); their `step_001000` exports copied to `s3://scale-ml/genai/rl-distill/gemma4-e4b-base-distill-final-exports/`.
-
-Deleted repos (several are still referenced by legacy Gemma 3 launch/eval scripts, which now point at nothing):
-
-- `JWei05/dapo-gemma3-1b-pt`
-- `JWei05/gemma3-4b-pt-sft-nemotron-cascade2-16k`
-- `JWei05/gemma3-4b-pt-sft-distill-from-27b`
-- `JWei05/gemma3-4b-pt-sft-distill-from-12b`
-- `JWei05/dapo-gemma3-4b-pt-sft-nc2-16k`
-- `JWei05/gemma3-1b-pt-sft-distill-from-4b`
-- `JWei05/gemma3-1b-pt-sft-distill-from-12b`
-- `JWei05/gemma3-1b-pt-sft-distill-from-27b`
-- `JWei05/gemma3-1b-pt-onpolicy-distill-from-dapo4b-step60`
-- `JWei05/gemma3-1b-pt-onpolicy-distill-from-dapo12b-step80`
-- `JWei05/gemma3-1b-pt-onpolicy-distill-from-dapo27b-step80`
-- `JWei05/gemma3-4b-pt-onpolicy-distill-from-dapo12b-step80`
-- `JWei05/gemma3-4b-pt-onpolicy-distill-from-dapo27b-step80`
-- `JWei05/gemma3-4b-pt-moe-2e-top1-sft-16k`
-- `JWei05/gemma3-4b-pt-moe-4e-top1-sft-16k`
-- `JWei05/dapo-gemma3-4b-pt`
-- `JWei05/gemma3-4b-pt-sft-distill-from-27b-rl-step40-seed43`
-- `JWei05/gemma3-4b-pt-sft-distill-from-12b-rl-step20-seed43`
-- `JWei05/gemma3-4b-pt-sft-distill-from-27b-rl-step40-seed43-all33296-n4`
-- `JWei05/gemma3-4b-pt-sft-distill-from-12b-rl-step20-seed43-all33296-n4`
-- `JWei05/qwen35-9b-swe-save-smoke`
-- `JWei05/Qwen3-4B-Instruct-2507-Scalar-Critic`
-- `JWei05/DAPO-Gemma3-4B-PT-RL-DAPO17k`
-- `JWei05/Qwen3-4B-Instruct-2507-Hybrid-Scalar-Reasoning-Critic`
-- `JWei05/Qwen3-4B-Instruct-2507-Reasoning-Critic`
-- `JWei05/Qwen2.5-3B-Instruct-DeepScaleR-Canonical-Critic`
-- `JWei05/dapo-gemma3-4b-pt-moe-2e-megatron-rl`
-- `JWei05/DAPO-Gemma3-1B-PT-FewShotMath-seed43`
-- `JWei05/DAPO-Gemma3-1B-PT-FewShotMath-seed44`
-- `JWei05/DAPO-Gemma3-1B-PT-FewShotMath-seed42`
-- `JWei05/DAPO-Gemma3-4B-PT-FewShotMath`
-- `JWei05/DAPO-Gemma3-4B-PT-FewShotMath-seed43`
-- `JWei05/DAPO-Gemma3-1B-PT-DeepScaleR`
-- `JWei05/DAPO-Gemma3-4B-PT-DeepScaleR`
-- `JWei05/DAPO-Gemma3-1B-PT-DeepScaleR-4of4-seed42`
-- `JWei05/DAPO-Gemma3-1B-PT-DeepScaleR-4of4-seed43`
-- `JWei05/DAPO-Gemma3-1B-PT-DeepScaleR-4of4strict-seed42-local`
-
-## 2026-09-14 — 12B distilled RL (medium) finished
-- `g4-12b-distill-rl-med` (RL on top of the E4B-base→12B off-policy distilled student, DeepScaleR medium, seed 42, ES patience 5): early stopping at step 240, best val mean@16 **0.497 @ step 190** (from ≈0.08 at step 0). Best HF snapshot + receipt on S3 (`gemma4-12b-from-e4bbase-distill-rl/gemma4-12b-medium-from-e4bbase-distill-es5/best_hf/`). Details: docs/GEMMA4_RESULTS.md (was DISTILLATION_EXPERIMENTS.md §9.0).
-- On-policy distillation take 3 (student-top-128 reverse KL + tail bucket) running: job_dajtd33ns19g0896plog, step 40+, no flattening so far (§9.0f). Plain student-top-k run (take 2) collapsed by step 150 and was cancelled; its step-50 results stand (§9.0e).
-
-## 2026-09-16 — devbox-008 restart backup
-
-Infra is stop/starting devbox-008 (erases `/opt/dlami/nvme` = `/tmp` and `/dev/shm`). Everything of ours on `/tmp` that had no S3/Hub copy
-was synced to `s3://scale-ml/genai/rl-distill/devbox-008-backup-20260916/` (≈62 GB): `gemma4_12bd_evals/passk`, `gemma4_distill_study_eval/results`,
-`gemma4_e4b_val32`, `gemma4_stk50_kl`, `local_eval_raw`, `gemma4_distill_views`, `jasonwei_hf_stage/onpolicy_stk_step50`, the paper draft
-(`tmax-research.*/paper`, `paper.tar`), two eval jsonl dumps and the local 12B-resume logs. Not uploaded (recoverable elsewhere): 26B checkpoint
-copies (S3), Hub staging dirs (uploads finished), trace bundles (S3), HF/vLLM caches, agent scratch. `local_eval_models` (569 GB of Qwen2.5-3B
-GRPO eval exports) was left for the user to decide. `/dev/shm` held only 238 MB of ours. The local venv `/tmp/.venv-gemma4` is rebuilt by
-`setup_env_gemma4.sh` + `rl-distill-scripts/utils/patches/`. GitHub `main` pushed through `dd6647dc`.
-
----
-
-## Archived entries (out of scope after the 2026-10 repo cleanup)
-
-Entries only about dropped work (Gemma 3 incl. the DeepScaleR 4/4 filtering and 1B/4B RL, the Ouro loop study, Qwen3-30B-A3B as a
-distillation student) were removed from the log above; one line each, newest first.
-
-- 2026-10-09 — pass@32 evals: Qwen3-30B-A3B-Base vs Qwen3-4B-Base vs 4B->30B distilled students — the 4B->30B students fall to the 4B teacher's level within 250 steps and stay flat (s1000 mean@32 medium 18.2 / hard 7.9 vs 4B base 20.8 / 8.6 and 30B base 27.9 / 13.0) — full text in git history (commit 55a95cce)
-- 2026-10-07 — Qwen3-4B-Base -> Qwen3-30B-A3B-Base distillation (step 2): PREPARED, NOT LAUNCHED — later ran on 8 GPUs and finished both bands (val KL medium 0.0620 -> 0.0387, hard 0.0983 -> 0.0324 @1000); the untied-lm_head FSDP2 deadlock was fixed with VERL_FSDP2_WRAP_EMBED_LM_HEAD=0 — full text in git history (commit 55a95cce)
-- 2026-10-07 — Qwen3-4B-Base -> 30B-A3B distillation, step 1: top-128 teacher traces (ScaleTrain, 1 GPU per band) — both bundles VALID (48,300 rows each; 56.7M / 60.6M response tokens medium / hard); the untrained 4B needed --restrict-to-tokenizer-vocab — full text in git history (commit 55a95cce)
-- 2026-10-03 — Ouro looped-LM baseline evals (1 vs 4 loops, 12-shot vs 0-shot) — 24/24 done; 4-step 0-shot best (2.6B 68.6 / 55.5 / 41.0 mean@4 easy / medium / hard), 12-shot 20-29 pts worse, 1-step ~0-11 — full text in git history (commit 55a95cce)
-- 2026-07-22 — 1B-PT RL relaunch on the strict 4/4 split + heavy wandb trace logging — Gemma 3 1B; added per-step `train/generations` W&B tables; launch blocked by Ray startup timeouts on the overloaded box (load-gated retry armed) — full text in git history (commit 55a95cce)
-- 2026-07-22 — Strict boxed-only grading + full strict re-eval of GEMMA3_PT_EVAL_REPLICATION.md — strict boxed-only math_verify became the default; strict ~= lenient for greedy, lower for temp-1.0 sampling (DeepScaleR-250 4B 4.0 -> 1.6) — full text in git history (commit 55a95cce)
-- 2026-07-22 — DeepScaleR 4/4-subset RL: 1B x2 seeds (local) + 4B x1 (ScaleTrain) — Gemma 3 RL on the 10,404-q 4/4 subset (train 10,204 / val 200, HF JWei05/DeepScaleR-4of4-RL); launched, then superseded by the strict 4/4 split — full text in git history (commit 55a95cce)
-- 2026-07-21/22 — DeepScaleR difficulty filtering (via Gemma-3-4B-IT pass rate) + 4B-PT check — Gemma-3-4B-IT x4 over 40,315 q (mean@4 38.8%, pass@4 53.7%; 46.3% 0/4, 25.8% 4/4); Gemma-3-4B-PT greedy only 19% on the 4/4 bin — full text in git history (commit 55a95cce)
+The Qwen3 / Gemma math log, with the pre-fork entries this file used to repeat, is `rl-distill-scripts/PROGRESS_LOG.md`
+on branch `main` (this branch forked from `main` at `53dd501c` on 2026-10-27).
