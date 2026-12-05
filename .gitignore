@@ -157,3 +157,39 @@ plots/*.png
 *.pdf
 rl-distill-scripts/results/
 /thesis_proposal.md
+
+# rl-distill: nested clones (not submodules; .gitmodules lists only recipe and lm-evaluation-harness)
+/third_party/
+
+# rl-distill: generated figures below the top level of plots/ (PDFs are covered by *.pdf; scripts and JSON stay visible)
+/plots/**/*.png
+
+# rl-distill: generated ledgers next to the figures. The five tracked JSON side-cars are listed so they stay visible;
+# to track a new one, add a line for it here.
+rl-distill-scripts/figures/*.csv
+rl-distill-scripts/figures/*.json
+!rl-distill-scripts/figures/gemma4_12b_base_to_e4b_step1000_eval_20261027.json
+!rl-distill-scripts/figures/qwen3_distill_vs_teacher.json
+!rl-distill-scripts/figures/qwen3_flops_matched_opd_vs_rl_medium.json
+!rl-distill-scripts/figures/qwen3_opd_v1_plateau_audit_20261027.json
+!rl-distill-scripts/figures/qwen3_predistill_inspection.json
+
+# rl-distill: meeting notes, kept out of git
+rl-distill-scripts/docs-paper/
+
+# rl-distill: job-id lists written by launchers
+rl-distill-scripts/scale_train/*.jsonl
+
+# rl-distill: one-off launch scripts untracked on 2026-10-26 (kept locally; in git history)
+/rl-distill-scripts/local_jobs/distill_12bd_medium_to_e4b_lr1e-6_gpu4.sh
+/rl-distill-scripts/local_jobs/distill_12br_medium_to_e4b_gpu4.sh
+/rl-distill-scripts/local_jobs/e4b_microbatch_sweep.sh
+/rl-distill-scripts/local_jobs/eval_9_0j_math.sh
+/rl-distill-scripts/local_jobs/rl_12b_onpolicy_bkt50_local4.sh
+/rl-distill-scripts/local_jobs/trace_12br_medium_dp2.sh
+/rl-distill-scripts/scale_train/cutover_q30bh_tp1.sh
+/rl-distill-scripts/scale_train/cutover_qwen3_30b_ckptfix.sh
+/rl-distill-scripts/scale_train/run_qwen3_onpolicy_distill_queue.sh
+/rl-distill-scripts/scale_train/run_qwen3_opd_8b_teacher_followup.sh
+/rl-distill-scripts/scale_train/run_qwen3_opd_sweep_followup.sh
+/rl-distill-scripts/scale_train/stop_26b_rl_and_launch_distills.sh

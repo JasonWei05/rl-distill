@@ -80,3 +80,34 @@ Under `s3://scale-ml/genai/rl-distill/`:
 Success is behavioral matching to the smaller teacher across difficulty, including pass@k and entropy/NLL.
 This holds student architecture fixed and removes RL from the matching stage; it does not prove that all
 knowledge acquired during the original 1.7B pretraining has been erased.
+
+## Completed results (verified 2026-11-01)
+
+Training completed 2026-10-30 23:04 UTC at step 1000. All 18 evaluation summaries completed by
+2026-10-31 03:39 UTC; ScaleTrain job `job_dbidl3ush7hg08dhc2qg` is COMPLETED and the supervisor
+is COMPLETED_RECEIPTS. All four permanent checkpoints are complete in S3. No RL follow-up was launched.
+
+Each band uses 300 held-out questions and 32 samples/question. Cells below are **pass@1 / actual pass@32 (%)**.
+
+| Model | Easy | Medium | Hard |
+|---|---:|---:|---:|
+| 0.6B base teacher | 11.65 / 75.00 | 3.14 / 40.67 | 1.57 / 25.67 |
+| 1.7B base (original) | 31.20 / 92.67 | 9.34 / 67.67 | 3.67 / 44.00 |
+| 1.7B distilled, step 250 | 9.31 / 70.00 | 2.47 / 36.67 | 1.21 / 22.33 |
+| 1.7B distilled, step 500 | 10.23 / 74.33 | 2.80 / 39.33 | 1.36 / 24.00 |
+| 1.7B distilled, step 750 | 9.36 / 72.67 | 2.93 / 39.33 | 1.28 / 23.00 |
+| 1.7B distilled, step 1000 | 10.23 / 73.67 | 2.82 / 36.67 | 1.52 / 27.33 |
+
+The final student is much closer to the smaller teacher’s accuracy/pass@k than the original student.
+This supports approximate performance matching without RL, but does not establish erased pretraining knowledge
+or identical output distributions. In particular, own-sample token-mean NLL still differs:
+
+| Model | Easy NLL | Medium NLL | Hard NLL |
+|---|---:|---:|---:|
+| 0.6B base teacher | 3.5040 | 2.9207 | 3.2214 |
+| 1.7B base (original) | 0.9653 | 0.9888 | 1.0010 |
+| 1.7B distilled, step 1000 | 2.4936 | 2.2150 | 2.3318 |
+
+NLL uses eight own-generated responses/question (2400 sequences/band). Full pass@1..32 curves,
+boxed/truncation rates and response lengths are in the S3 evaluation summaries, with a local copy at
+`.scale_train_supervisors/q3-0p6bbase-dist-1p7b-20261030-g2-streaming-r4/final_eval_summaries.json`.

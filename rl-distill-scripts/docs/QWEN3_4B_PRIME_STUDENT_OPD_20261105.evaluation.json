@@ -1,0 +1,352 @@
+{
+  "schema_version": 1,
+  "kind": "post_training_evaluation_handoff",
+  "prepared_at": "2026-11-05T06:42:54.086887+00:00",
+  "status": "EASY_MEDIUM_COMPLETE_HARD_TRAINING",
+  "submitted_eval_jobs": 2,
+  "execution": "Goal agent submits after completion gates pass; this file is not an executable task manifest.",
+  "training_plan": ".scale_train_supervisors/qwen3-4b-prime-student-opd-20261105/plan.json",
+  "source_wandb": {
+    "organization": "jwwei-carnegie-mellon-university-org",
+    "entity": "rl-distill",
+    "project": "DAPO"
+  },
+  "evaluator": {
+    "launcher": "rl-distill-scripts/scale_train/launch_qwen3_passk32_evals_st.sh",
+    "entrypoint": "rl-distill-scripts/scale_train/run_qwen3_passk32_evals_st.sh",
+    "manifest_validator": "rl-distill-scripts/scale_train/qwen3_eval_manifest.py",
+    "code_ref": "0773a1370993f53156237f8b303ef66c0a4e790f",
+    "code_verification": "Shared evaluator, manifest parser, generator, grader, NLL scorer and template match this commit (git diff --quiet returned 0).",
+    "image": "692474966980.dkr.ecr.us-west-2.amazonaws.com/scale_train/shared/training/tmp:20260829-002920.cd13c11a-e0f3-4f65-a74b-0e0c5d72d58a",
+    "image_preflight": "Registry metadata reads unavailable to ml-worker. Current Running OPD containers resolve the selected image to observed_image_id. Verify this same digest in each future evaluation pod.",
+    "historical_controller": "Do not invoke the d06-only watcher: its account, training world size, paths, teacher labels and borrowing defaults belong to that experiment.",
+    "observed_image_id": "692474966980.dkr.ecr.us-west-2.amazonaws.com/scale_train/shared/training/tmp@sha256:a353003dd6e36ac72f367be1593e958033127d0d4f3e6568f843ea82f1e4139e",
+    "runtime_image_evidence": ".scale_train_supervisors/qwen3-4b-prime-student-opd-20261105/evaluation-image-running-pod-evidence.json"
+  },
+  "resources": {
+    "cluster": "eks",
+    "gpus_per_job": 2,
+    "gpu_type": "H100",
+    "tensor_parallel_size": 1,
+    "parallel_model_slots_per_job": 2,
+    "allow_borrowing": true,
+    "priority": "high",
+    "team": "egp",
+    "product": "train.enterprise_rlvr",
+    "max_initial_jobs": 3,
+    "max_initial_gpus": 6
+  },
+  "protocol": {
+    "dataset_repo": "JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k",
+    "dataset_revision": "be4dcd8b1fad7d5eb7bf721f0210baf78277aaa9",
+    "split": "<difficulty>/validation.parquet",
+    "questions": 300,
+    "samples_per_question": 32,
+    "pass_at_k": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "sampling_seed": 42,
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": -1,
+    "max_prompt_tokens": 4096,
+    "max_response_tokens": 8192,
+    "max_model_len": 12288,
+    "template": "rl-distill-scripts/data/qwen3_base_native_chat.jinja",
+    "append_boxed_instruction": true,
+    "boxed_instruction": "Please reason step by step, and put your final answer within \\boxed{}.",
+    "stop_strings": [
+      "<|im_end|>",
+      "\nHuman:",
+      "\nuser\n"
+    ],
+    "stop_token_ids": [
+      151645,
+      151643,
+      151644
+    ],
+    "grader": "strict boxed math_verify from the pinned evaluator",
+    "own_sample_nll": true,
+    "nll_samples_per_question": 8,
+    "diagnostics": [
+      "mean accuracy",
+      "pass@k",
+      "own-sample NLL",
+      "mean response length",
+      "truncation fraction"
+    ],
+    "interpretation": "Uses training-validation questions and validation-selected checkpoints; not independent test estimates."
+  },
+  "selection": {
+    "best": "Raw maximum validation mean@16 over the complete history; earliest step wins an exact tie.",
+    "final": "Final completed training checkpoint, retained separately.",
+    "history_required": "Every scheduled validation at 0,10,...,final, plus final if not a multiple of 10. Reject missing or nonfinite records.",
+    "best_zero": "Use the shared pre-RL student initialization export when the raw best is step 0.",
+    "deduplicate": "When best and final name the same export, evaluate once and preserve both roles.",
+    "aliases": "Resolve explicit global_step_N exports; do not evaluate mutable best_hf aliases."
+  },
+  "completion_gates": [
+    "Verify actual training completion and durable run_complete.json against run ID, difficulty, seed, checkpoint root and training world size 4.",
+    "Verify the best-HF completion marker belongs to this artifact root and same final step.",
+    "Require final step within 1..1000 and complete validation history from rl-distill/DAPO.",
+    "Verify all selected HF exports with completion receipts, expected files and object sizes.",
+    "Before submission, recheck job state, existing evaluation state/launch intent and output namespace to avoid duplicate launches."
+  ],
+  "result_gates": [
+    "Bind an immutable task manifest to its SHA-256 and record code, data and protocol provenance.",
+    "Reuse historical control evaluations only when checkpoint, validation data, prompting, sampling, response cap and grading match.",
+    "Require exact source/band, 300 questions, 32 samples, all requested pass@k scores, finite NLL with positive token/sequence counts, and saved traces/grades.",
+    "A summary marker alone does not establish protocol compatibility."
+  ],
+  "runs": [
+    {
+      "id": "q3-p4b-opd-easy-20261105",
+      "difficulty": "easy",
+      "seed": 42,
+      "training_wandb_path": "rl-distill/DAPO/q3-opd-q4be-s500-to-q4b-init-p4b1000-pgk1-v1-20261105-s42",
+      "training_checkpoint_world_size": 4,
+      "training_completion_uri": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-full-checkpoints/q4be-s500-to-q4b-init-p4b1000-pgk1-v1-20261105/run_complete.json",
+      "training_checkpoint_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-full-checkpoints/q4be-s500-to-q4b-init-p4b1000-pgk1-v1-20261105",
+      "best_hf_completion_uri": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1/q4be-s500-to-q4b-init-p4b1000-pgk1-v1-20261105/best_hf/_REMOTE_COMPLETE.json",
+      "training_artifact_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1/q4be-s500-to-q4b-init-p4b1000-pgk1-v1-20261105",
+      "student_initialization_export": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-distill-ckpts-v1/q1p7b-base-all-to-q4b-bs128-s1000-lr2e-6/global_step_1000/huggingface",
+      "evaluation_s3_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-evals-20261105/q3-p4b-opd-easy-20261105",
+      "primary_tasks": [
+        "raw_best_student",
+        "final_student"
+      ],
+      "controls_to_reuse_or_evaluate_if_missing": {
+        "direct_4b_prime_rl": {
+          "wandb_url": "https://wandb.ai/rl-distill/DAPO/runs/q3-4b-easy-p4b1000-es10-s42-v1",
+          "best_step": 930,
+          "best_validation_score": 0.8989583333333333,
+          "checkpoint_s3_uri": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl-full-checkpoints/qwen30b-easy-p4b1000-es10/global_step_930/actor/huggingface"
+        },
+        "frozen_original_4b_rl_teacher": {
+          "step": 500,
+          "export": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl-full-checkpoints/qwen30b-easy-es5/global_step_500/actor/huggingface",
+          "validation_mean_at_16": 0.890625
+        }
+      },
+      "evaluation_job_name": "q3-p4b-opd-eval-easy-20261105",
+      "evaluation_state_dir": ".scale_train_supervisors/q3-p4b-opd-eval-easy-20261105",
+      "launch_environment_fixed": {
+        "CODE_REF": "0773a1370993f53156237f8b303ef66c0a4e790f",
+        "GPUS": "2",
+        "ALLOW_BORROWING": "true",
+        "EVAL_N": "32",
+        "JOB_NAME": "q3-p4b-opd-eval-easy-20261105"
+      },
+      "evaluator_overrides_fixed": {
+        "EVAL_S3": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-evals-20261105/q3-p4b-opd-easy-20261105",
+        "EVAL_TP": "1",
+        "EVAL_OWN_NLL": "true"
+      },
+      "manifest_overrides_required_after_selection": [
+        "EVAL_TASK_MANIFEST_S3_URI",
+        "EVAL_TASK_MANIFEST_SHA256"
+      ],
+      "evaluation_status": "COMPLETED_VERIFIED",
+      "evaluation_job_id": "job_dbm5pbi74hdg07l250r0",
+      "evaluation_manifest_sha256": "5312de36f4c40806179d7075e2f7745166817e309b944745ca7c41769fd9efd3",
+      "evaluation_recorded_at": "2026-11-05T10:41:45.648461+00:00",
+      "verified_tasks": [
+        "q3-p4b-opd-easy-s210",
+        "q3-p4b-opd-easy-s250",
+        "q3-4b-rl-teacher-easy-s500",
+        "q3-4bp-direct-rl-easy-s930"
+      ],
+      "result_verification": ".scale_train_supervisors/q3-p4b-opd-eval-easy-20261105/result-verification-latest.json",
+      "evaluation_completed_at": "2026-11-05T11:19:39Z",
+      "evaluation_verified_at": "2026-11-05T11:21:34.879661+00:00",
+      "completion_verification": ".scale_train_supervisors/q3-p4b-opd-eval-easy-20261105/completion-verified.json"
+    },
+    {
+      "id": "q3-p4b-opd-medium-20261105",
+      "difficulty": "medium",
+      "seed": 42,
+      "training_wandb_path": "rl-distill/DAPO/q3-opd-q4bm-s510-to-q4b-init-p4b1000-pgk1-v1-20261105-s42",
+      "training_checkpoint_world_size": 4,
+      "training_completion_uri": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-full-checkpoints/q4bm-s510-to-q4b-init-p4b1000-pgk1-v1-20261105/run_complete.json",
+      "training_checkpoint_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-full-checkpoints/q4bm-s510-to-q4b-init-p4b1000-pgk1-v1-20261105",
+      "best_hf_completion_uri": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1/q4bm-s510-to-q4b-init-p4b1000-pgk1-v1-20261105/best_hf/_REMOTE_COMPLETE.json",
+      "training_artifact_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1/q4bm-s510-to-q4b-init-p4b1000-pgk1-v1-20261105",
+      "student_initialization_export": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-distill-ckpts-v1/q1p7b-base-all-to-q4b-bs128-s1000-lr2e-6/global_step_1000/huggingface",
+      "evaluation_s3_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-evals-20261105/q3-p4b-opd-medium-20261105",
+      "primary_tasks": [
+        "raw_best_student",
+        "final_student"
+      ],
+      "controls_to_reuse_or_evaluate_if_missing": {
+        "direct_4b_prime_rl": {
+          "wandb_url": "https://wandb.ai/rl-distill/DAPO/runs/q3-4b-medium-p4b1000-es10-s42-v1",
+          "best_step": 870,
+          "best_validation_score": 0.6202083333333334,
+          "checkpoint_s3_uri": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl-full-checkpoints/qwen30b-medium-p4b1000-es10/global_step_870/actor/huggingface"
+        },
+        "frozen_original_4b_rl_teacher": {
+          "step": 510,
+          "export": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl-full-checkpoints/qwen30b-medium-es5/global_step_510/actor/huggingface",
+          "validation_mean_at_16": 0.658125
+        }
+      },
+      "evaluation_job_name": "q3-p4b-opd-eval-medium-20261105",
+      "evaluation_state_dir": ".scale_train_supervisors/q3-p4b-opd-eval-medium-20261105",
+      "launch_environment_fixed": {
+        "CODE_REF": "0773a1370993f53156237f8b303ef66c0a4e790f",
+        "GPUS": "2",
+        "ALLOW_BORROWING": "true",
+        "EVAL_N": "32",
+        "JOB_NAME": "q3-p4b-opd-eval-medium-20261105"
+      },
+      "evaluator_overrides_fixed": {
+        "EVAL_S3": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-evals-20261105/q3-p4b-opd-medium-20261105",
+        "EVAL_TP": "1",
+        "EVAL_OWN_NLL": "true",
+        "WANDB_ENTITY": "rl-distill",
+        "WANDB_PROJECT": "DAPO",
+        "WANDB_ORG": "jwwei-carnegie-mellon-university-org"
+      },
+      "manifest_overrides_required_after_selection": [
+        "EVAL_TASK_MANIFEST_S3_URI",
+        "EVAL_TASK_MANIFEST_SHA256"
+      ],
+      "evaluation_status": "COMPLETED_VERIFIED",
+      "evaluation_job_id": "job_dbmatqq74hdg08bpb3mg",
+      "evaluation_manifest_sha256": "83f60909dbeeb7794e49e93361c60b7fee833b94c3a1f70d664074e91e202da2",
+      "evaluation_recorded_at": "2026-11-05T16:31:27.732019+00:00",
+      "training_completion_verification": "/mnt/efs/jasonwei/rl-distill/.scale_train_supervisors/qwen3-4b-prime-student-opd-20261105/medium-training-completion-verified.json",
+      "evaluation_best_step": 170,
+      "evaluation_final_step": 270,
+      "verified_tasks": [
+        "q3-p4b-opd-medium-s170",
+        "q3-p4b-opd-medium-s270",
+        "q3-4bp-direct-rl-medium-s870"
+      ],
+      "result_verification": ".scale_train_supervisors/q3-p4b-opd-eval-medium-20261105/result-verification-partial-20261105-1728.json",
+      "evaluation_results_status": "VERIFIED",
+      "evaluation_results_verified_at": "2026-11-05T18:23:34.527846+00:00",
+      "remaining_evaluation_tasks": [],
+      "evaluation_completed_at": "2026-11-05T18:19:39Z",
+      "evaluation_redundant_job_id": "job_dbmck1274hdg08bpb3qg",
+      "evaluation_completion_receipt": ".scale_train_supervisors/q3-p4b-opd-eval-medium-20261105/completion-verified.json"
+    },
+    {
+      "id": "q3-p4b-opd-hard-20261105",
+      "difficulty": "hard",
+      "seed": 42,
+      "training_wandb_path": "rl-distill/DAPO/q3-opd-q4bh-s560-to-q4b-init-p4b1000-pgk1-v1-20261105-s42",
+      "training_checkpoint_world_size": 4,
+      "training_completion_uri": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-full-checkpoints/q4bh-s560-to-q4b-init-p4b1000-pgk1-v1-20261105/run_complete.json",
+      "training_checkpoint_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-full-checkpoints/q4bh-s560-to-q4b-init-p4b1000-pgk1-v1-20261105",
+      "best_hf_completion_uri": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1/q4bh-s560-to-q4b-init-p4b1000-pgk1-v1-20261105/best_hf/_REMOTE_COMPLETE.json",
+      "training_artifact_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1/q4bh-s560-to-q4b-init-p4b1000-pgk1-v1-20261105",
+      "student_initialization_export": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-distill-ckpts-v1/q1p7b-base-all-to-q4b-bs128-s1000-lr2e-6/global_step_1000/huggingface",
+      "evaluation_s3_root": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-evals-20261105/q3-p4b-opd-hard-20261105",
+      "primary_tasks": [
+        "raw_best_student",
+        "final_student"
+      ],
+      "controls_to_reuse_or_evaluate_if_missing": {
+        "direct_4b_prime_rl": {
+          "wandb_url": "https://wandb.ai/rl-distill/DAPO/runs/q3-4b-hard-p4b1000-es10-s42-v1",
+          "best_step": 750,
+          "best_validation_score": 0.31333333333333335,
+          "checkpoint_s3_uri": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl-full-checkpoints/qwen30b-hard-p4b1000-es10/global_step_750/actor/huggingface"
+        },
+        "frozen_original_4b_rl_teacher": {
+          "step": 560,
+          "export": "s3://scale-ml/genai/rl-distill/qwen3-4b-base-rl-full-checkpoints/qwen30b-hard-es5/global_step_560/actor/huggingface",
+          "validation_mean_at_16": 0.4116666666666667
+        }
+      },
+      "evaluation_job_name": "q3-p4b-opd-eval-hard-20261105",
+      "evaluation_state_dir": ".scale_train_supervisors/q3-p4b-opd-eval-hard-20261105",
+      "launch_environment_fixed": {
+        "CODE_REF": "0773a1370993f53156237f8b303ef66c0a4e790f",
+        "GPUS": "2",
+        "ALLOW_BORROWING": "true",
+        "EVAL_N": "32",
+        "JOB_NAME": "q3-p4b-opd-eval-hard-20261105"
+      },
+      "evaluator_overrides_fixed": {
+        "EVAL_S3": "s3://scale-ml/genai/rl-distill/qwen3-4bp-student-opd-v1-evals-20261105/q3-p4b-opd-hard-20261105",
+        "EVAL_TP": "1",
+        "EVAL_OWN_NLL": "true",
+        "WANDB_ENTITY": "rl-distill",
+        "WANDB_PROJECT": "DAPO",
+        "WANDB_ORG": "jwwei-carnegie-mellon-university-org"
+      },
+      "manifest_overrides_required_after_selection": [
+        "EVAL_TASK_MANIFEST_S3_URI",
+        "EVAL_TASK_MANIFEST_SHA256"
+      ],
+      "separate_control_evaluation_state_dir": ".scale_train_supervisors/qwen3-all-eval32-20261105/jobs/q3-all32-hard-controls-20261105",
+      "separate_control_evaluation_job_id": "job_dbmcpvq74hdg07l251gg",
+      "separate_control_evaluation_status": "IN_PROGRESS"
+    }
+  ],
+  "recovery": "Reuse completed per-model/per-band tasks after verifying summary provenance; rerun an interrupted task under the same immutable manifest.",
+  "historical_control_review": {
+    "at": "2026-11-05T08:33:21.099485+00:00",
+    "scope": "Known historical roots listed in eval-control-prefix-inventory.json; no claim that all possible remote namespaces were searched.",
+    "decisions": [
+      {
+        "band": "medium",
+        "control": "frozen_original_4b_rl_teacher",
+        "teacher_step": 510,
+        "historical_summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-medium-val-evals-v1/rl_4b_med_s510/summary.json",
+        "observed_samples_per_question": 16,
+        "observed_pass_at_k": [
+          "1",
+          "2",
+          "4",
+          "8",
+          "16"
+        ],
+        "own_nll_present": false,
+        "generation_manifest_present": false,
+        "reuse_for_requested_evaluation": false,
+        "decision": "Evaluate this exact teacher export with the planned 32-sample plus own-NLL protocol after training completion.",
+        "reason": "This candidate has only 16 samples and no NLL output, so it cannot provide pass@32 or own-sample NLL."
+      },
+      {
+        "band": "hard",
+        "control": "frozen_original_4b_rl_teacher",
+        "teacher_step": 560,
+        "historical_summary_uri": "s3://scale-ml/genai/rl-distill/qwen3-hard-val-evals-v1/rl_4b_hard_s560/summary.json",
+        "observed_samples_per_question": 16,
+        "observed_pass_at_k": [
+          "1",
+          "2",
+          "4",
+          "8",
+          "16"
+        ],
+        "own_nll_present": false,
+        "generation_manifest_present": false,
+        "reuse_for_requested_evaluation": false,
+        "decision": "Evaluate this exact teacher export with the planned 32-sample plus own-NLL protocol after training completion.",
+        "reason": "This candidate has only 16 samples and no NLL output, so it cannot provide pass@32 or own-sample NLL."
+      }
+    ],
+    "other_controls": "No compatible candidate established for the easy teacher or three direct 4B-prime RL controls in the inventoried roots. Keep the planned evaluate-if-no-compatible-result behavior."
+  },
+  "control_export_verification": {
+    "at": "2026-11-05T09:15:28.663977+00:00",
+    "receipt": ".scale_train_supervisors/qwen3-4b-prime-student-opd-20261105/evaluation-control-export-readiness.json",
+    "direct_4b_prime_rl_steps": {
+      "easy": 930,
+      "medium": 870,
+      "hard": 750
+    },
+    "status": "VERIFIED"
+  },
+  "completed_eval_jobs": 1,
+  "updated_at": "2026-11-05T18:13:37.634571+00:00"
+}

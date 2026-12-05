@@ -1,6 +1,8 @@
 # Gemma 4 results: RL vs. distillation (E2B / E4B / 12B)
 
-Last updated: 2026-10-27
+> **Stopped by user on 2026-11-04:** all Gemma training/evaluation experiments and automatic follow-ups are stopped. Seven running OPDs and one older queued GKE reproduction job were canceled; existing checkpoints and results are retained. Do not resume or launch Gemma follow-ups without a new user instruction. Stop receipts: `.scale_train_supervisors/gemma-stop-20261104/`.
+
+Last updated: 2026-11-04
 
 This is the single results document for every Gemma 4 experiment in this repo. It consolidates the former
 `GEMMA4_DISTILL_VS_RL_EXPERIMENTS.md`, `DISTILLATION_EXPERIMENTS.md` (§1–§9.1), `GEMMA4_RL_DISTILL_BASE_EVALS.md`,
@@ -31,6 +33,52 @@ Contents
 
 Numbers are `mean@16 / pass@16` (%) on the 300-question in-distribution (ID) validation split of the model's band
 unless noted (§2.4). RL-logged validation numbers are `val-core/math/acc/mean@16` as fractions.
+
+### Current OPD v1 comparisons (2026-11-04)
+
+The new PG-k1 OPD v1 batch has completed 12B RL → E4B on easy and medium. At the validation-selected checkpoints,
+the new 300-question ×32-sample evaluations give:
+
+| Difficulty | E4B direct RL checkpoint | Direct RL pass@1 / pass@32 | 12B RL → E4B OPD v1 checkpoint | OPD pass@1 / pass@32 |
+|---|---:|---:|---:|---:|
+| Easy | 100 | 69.6250% / 97.0000% | 70 | 63.8646% / 94.3333% |
+| Medium | 90 | 28.8021% / 80.6667% | 140 | 35.8438% / 87.6667% |
+
+Direct RL leads on easy by 5.76 percentage points of pass@1 and 2.67 points of pass@32. OPD leads on medium by
+7.04 and 7.00 points, respectively. These are single-seed results using the same base-student revision, dataset,
+prompt, sampling settings and grader. The questions also serve as the training validation set used for checkpoint
+selection; they are not an independent test set. Pass@k was recomputed from saved grades with exact coverage of
+all 9,600 question/sample pairs; the new traces were not independently regraded.
+
+The easy OPD checkpoint still has a long-response tail: 211/9,600 samples (2.20%) reach 8,192 tokens, versus
+1/9,600 (0.01%) for direct RL. Those capped samples account for 57.75% of its generated response tokens.
+Its mean length is 311.8 tokens overall and 134.7 excluding capped samples; direct RL averages 172.7 overall.
+Even making every currently capped OPD sample correct would improve pass@1 by at most 2.20 points, less than
+the 5.76-point observed gap. Medium OPD has 20 capped samples (0.21%) and averages 535.2 tokens, versus 184.6
+and no capped samples for direct RL. These describe the evaluated checkpoints; they do not establish why the
+policies learned different behavior. Derived counts are in `evals/e4b-easy-medium-response-diagnostics.json` under
+the same controller directory as the comparison audit.
+
+Easy OPD stopped at step 170 and medium at 240. The easy final-checkpoint evaluation is now complete:
+**58.0313% pass@1 / 95.3333% pass@32** at step 170, versus **63.8646% / 94.3333%** at the
+validation-selected step 70. Continuing training lowered pass@1 by 5.83 points while pass@32 rose by 1.00 point
+(three additional questions solved at least once). The final model averages 144.4 response tokens, with only
+18/9,600 responses (0.1875%) capped at 8,192 tokens. The shrinking response tail therefore did not coincide
+with recovery of single-sample accuracy in this run. The same protocol and all 9,600 recorded sample grades
+were checked; this remains a single-seed comparison on the training validation questions.
+
+The frozen easy 12B RL teacher at step 70 scores **83.6563% pass@1 / 98.6667% pass@32** under the same
+300×32 protocol. Its mean response length is 127.1 tokens, with four capped responses (0.0417%). The selected
+E4B OPD student remains 19.79 points below this teacher on pass@1 and 5.76 points below direct E4B RL.
+This easy-band deficit therefore occurs despite a teacher substantially stronger than either E4B policy.
+
+At 08:13 UTC, all scheduled evaluations for the completed easy/medium E4B OPDs are complete; six other OPDs
+are running and 12B hard → E4B is queued after preemption, with its step-45 recovery checkpoint verified. See the
+[live OPD v1 results](../figures/gemma4_primary_opd_v1.md) for current states and sampled results.
+Audits: `.scale_train_supervisors/gemma4-opd-v1-20261103/evals/e4b-easy-medium-rl-vs-opd-audit.json`
+with `e4b-easy-opd-final170-comparison-audit.json` and `e4b-easy-teacher70-comparison-audit.json` in the same directory.
+
+### Findings from the earlier experiment matrix
 
 - **Distilling a bigger RL teacher beats direct RL for the E4B student on medium/hard, and gains grow with k.**
   Medium: 12B-teacher student 32.9 / 82.7, 26B-teacher student 37.5 / 89.3 vs E4B RL 29.1 / 71.3 (base 8.6 / 60.3).
@@ -196,6 +244,77 @@ off-cluster; the pinned exports are what every downstream trace and eval used. E
 (model + Adam + `data.pt` + `validation_early_stopping.json`) are under
 `s3://scale-ml/genai/rl-distill/gemma4-difficulty-s42-20260819-full-checkpoints/<run>/`, best-HF under
 `…/gemma4-difficulty-s42-20260819/`. Offline math for the six E2B/E4B RL models is in §6.
+
+**Ongoing convergence extensions (status at 2026-11-03 03:42 UTC).** Five +100-step continuations were
+authorized: E2B easy/medium/hard, E4B hard, and 12B hard. E4B hard resumed its full state from 170 and is
+through 194/270 on four H100s with borrowing true; 12B hard resumed from 160 and is through 185/260 on
+one eight-H100 node with borrowing false. Both use high priority, automatic recovery, permanent saves every
+10 steps, rolling saves every 5, and patience 10 with a one-time reset at the original terminal step.
+Their permanent checkpoints at 190/180 have been verified, including the saved stopping state.
+The 12B rolling recovery checkpoint at 185 is also verified (32 files, 143.14 GB).
+
+The first new 12B validation reached **0.283541667 at step 170**, up from 0.276666667 at 140;
+step 180 scored 0.278125 with one stopping miss. E4B scored 0.114791667 at 190, down from
+0.126041667 at 180, and retains its original best of 0.158958333 at 120, with two misses.
+
+The user authorized **fresh Adam state and a 20-step warmup** for the three E2B continuations on
+November 3 after the full-checkpoint search found only HF weights. All three were submitted,
+initializing from easy **130**, medium **280**, and hard **230**. Easy/medium are Running through
+new updates 5/7. Hard lost its first update to preemption and was reclaimed again during initialization;
+its replacement with more frequent recovery saves is QUEUED. Each uses two
+H100s, borrowing true, high priority, LR 1e-6 after warmup, and **100 new training updates** numbered
+0–100 in a new W&B run. This is a weights-only continuation with fresh scheduler/RNG/data/stopping state;
+the original validation histories remain separate. Recovery after preemption restores the new full state,
+including warmup progress, once the first full checkpoint exists. Hard was preempted before its first
+save and will restart from pinned HF weights on readmission. The original recipe, dataset revision, seed, save cadence, and patience 10
+are retained, except hard now saves a rolling full checkpoint every update after two preemptions
+before its first save. Easy/medium retain rolling frequency 5, and all permanent saves/validations
+remain every 10 updates. Easy starts at its best available HF export, 40 steps before its original terminal 170.
+The corresponding weight lineages reach 230/380/330 at the new cap. This convergence
+check is ongoing; the downstream evaluations in §6 refer to the pinned exports above. Full provenance,
+recovery receipts, and subsequent observations are in the
+[convergence audit](GEMMA4_CONVERGENCE_AUDIT_20261102.md). Live W&B runs:
+[E4B hard](https://wandb.ai/egarcial-cmu/DAPO/runs/g4-ext100-e4b-hard-s42-20261102) and
+[12B hard](https://wandb.ai/egarcial-cmu/DAPO/runs/g4-ext100-12b-hard-s42-20261102).
+New E2B W&B runs:
+[easy](https://wandb.ai/egarcial-cmu/DAPO/runs/g4-e2b-easy-freshadam100-s42-20261103),
+[medium](https://wandb.ai/egarcial-cmu/DAPO/runs/g4-e2b-medium-freshadam100-s42-20261103),
+[hard](https://wandb.ai/egarcial-cmu/DAPO/runs/g4-e2b-hard-freshadam100-s42-20261103).
+
+At 02:14 UTC, easy was replaced by `job_dbkk6lqctmkg07mhgi2g` after a CUDA OOM
+in its first backward pass (no completed training update or full checkpoint).
+The replacement uses actor/inference microbatch size 1 and padded-token batching
+caps 4096, retaining sequence lengths and the rest of the experiment. Five existing
+microbatch tests passed. Its first update succeeded at 02:37:47Z with finite loss/gradient
+and LR 5e-8. Medium's second update verified LR 1e-7; its 771.5s duration confirms slower
+execution persisted beyond the first update, with actor updates taking most of the time.
+Fresh initial validation scores were 41.0%/22.333333%/13.395833% for current easy/medium/hard;
+easy's failed attempt had separately scored 41.25% before the repair.
+
+At 02:55 UTC, hard was replaced with `job_dbkkq24dqvrg08bf398g` after two
+preemptions before a full checkpoint. The old queued job was canceled successfully
+and verified to have no pods. Only `ROLLING_CHECKPOINT_FREQ` changed from 5 to 1;
+all other environment settings match the prior run, and all 71 submitted settings,
+code pin, and borrowing-true/high/2-H100 policy were verified. The replacement is
+queued with its supervisor and rolling-checkpoint janitor active. Its first full
+checkpoint and runtime warmup still need verification. Easy completed update 2
+with finite loss/gradient and LR 1e-7; medium reached update 3 at LR 1.5e-7.
+
+At 03:15 UTC, medium's first rolling full checkpoint at update 5 passed
+verification: 15 files / 57.48 GB, complete model/Adam/extra-state shards and
+data cursor. Both saved scheduler states record step 5 and LR 2.5e-7, with
+RNG state present. It can preserve the new warmup progress on recovery;
+a forced preemption test was not performed. Easy reached update 3, and
+hard's replacement remains queued for capacity.
+
+At 03:41:53 UTC, easy's first full rolling checkpoint at update 5 also passed:
+15 files / 57.48 GB, model/Adam/extra-state shards, and data cursor. Both ranks
+saved scheduler last_epoch 5, step_count 6, LR 2.5e-7, and RNG state. Its fresh
+stopping tracker retains the repaired attempt's initial 41.0%, zero misses,
+and patience 10; the failed attempt's 41.25% W&B summary is not the recovery
+state. Update 5 had finite loss 0.01267520 and gradient norm 7.36039. Thus both
+running E2B continuations have verified full recovery checkpoints, including
+warmup progress. Hard remains queued without a recovery checkpoint.
 
 ### 3.3 Seeds (E4B medium) and 4× batch
 

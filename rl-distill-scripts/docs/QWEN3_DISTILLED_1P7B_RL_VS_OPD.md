@@ -1,12 +1,134 @@
 # Distilled 1.7B: direct RL versus 1.7B RL teacher on-policy distillation
 
-Submitted 2026-11-01 **21:39Z** after user approval. At **23:06Z**, all six original
-jobs are IN_PROGRESS with Running workers, active supervisors, and zero restarts.
-All six have independently verified resumable checkpoints. OPD easy reached
-35.29% validation mean accuracy at step 20 (10.73% initially); training remains
-in progress. See the [generated report](../figures/qwen3_distilled_1p7b_rl_vs_opd.md)
-and its observation timestamps for newer results. No final-evaluation jobs have
-been submitted yet. Scheduling: EKS, borrowing **false**,
+Submitted 2026-11-01 **21:39Z** after user approval. As of **2026-11-04 07:29 UTC**, all six training runs and their best/final-checkpoint sampled evaluations are complete. Easy direct RL stopped at step 710; medium and hard direct RL reached step 1000. OPD v1 stopped at steps 350/260/270 for easy/medium/hard. Training completion receipts and final checkpoints are verified.
+
+## Completed comparison
+
+Both arms start from the same 1.7B checkpoint obtained by off-policy distillation from the 0.6B base model. The OPD arm uses the corresponding original-base 1.7B RL teacher. Each row below uses the checkpoint selected by the training validation score; pass@k is then measured with 32 sampled responses on each of the 300 validation questions. The checkpoint-selection and sampled-evaluation questions overlap, so this is not an independent held-out test or a multi-seed comparison.
+
+| Difficulty | Direct RL step | Direct RL pass@1 / pass@32 | OPD v1 step | OPD v1 pass@1 / pass@32 |
+|---|---:|---:|---:|---:|
+| Easy | 660 | 71.9896% / 95.6667% | 260 | 71.5313% / 98.0000% |
+| Medium | 890 | 32.0625% / 78.0000% | 260 | 33.1354% / 86.0000% |
+| Hard | 990 | 11.6563% / 50.0000% | 170 | 13.2813% / 57.6667% |
+
+Easy direct RL has slightly higher sampled pass@1 at the validation-selected checkpoints, while OPD has higher pass@32 at every difficulty and higher pass@1 on medium and hard. Final checkpoints are reported separately in the [full comparison](../figures/qwen3_distilled_1p7b_rl_vs_opd.md); they were not substituted for the validation-selected checkpoints to maximize the displayed sampled score.
+
+The last evaluation to finish was medium direct RL (`job_dblddam5okag07nhh27g`), which exited successfully at 07:28 UTC. Its best checkpoint at step 890 scored 32.0625% pass@1 and 78.0000% pass@32; its final step 1000 scored 30.8021% and 75.6667%. Both checkpoints' per-k scores were independently recomputed from the saved 300×32 grades, and source identities, NLL summaries, and nonempty artifacts passed audit. Evidence is in `d06-grid-20261101/evaluation_checks.jsonl`, `eval_status.json`, and `eval_watcher_state.json`.
+
+## Earlier monitoring notes
+
+The dated entries below preserve observations made while training was in progress; the completed comparison above supersedes their status statements.
+
+**Hard RL progress, 2026-11-03 11:06 UTC:** step 940 scored 11.458333%.
+Its permanent checkpoint and both scheduler/RNG shards verified. The best
+remains 12.0625% at 890; because the new score is within the configured
+one-percentage-point tolerance, the saved stopping miss count reset to zero.
+Training continues. Evidence: `rl-hard940-verified.json` in the d06 controller.
+
+**Medium RL progress, 2026-11-03 11:00 UTC:** step 720 scored 29.520833%,
+below its 30.791667% best at 650. All checkpoint files and both scheduler/RNG
+shards verified. The saved state records one stopping miss out of five and
+no trigger. Evidence: `rl-medium720-verified.json` in the d06 grid controller.
+
+**Hard RL progress, 2026-11-03 10:44 UTC:** step 930 scored 10.958333%,
+below its 12.0625% best at 890. The permanent checkpoint and both
+scheduler/RNG shards verified. The saved stopping state records one miss
+out of five and no trigger; this score is more than one percentage point
+below the best. Training and the completion-to-evaluation watcher continue.
+Evidence: `rl-hard930-verified.json` in the d06 grid controller.
+
+**Saved progress, 2026-11-03 10:19 UTC:** medium step 710 scored 30.3125%;
+hard step 920 scored 11.6250%. Both permanent checkpoints passed all file-size
+checks and both ranks' scheduler/RNG audits. Their best validations remain
+30.791667% at 650 and 12.0625% at 890. Both have zero current early-stopping
+misses because these results remain within the configured one-percentage-point
+tolerance. Their final sampled evaluations still await natural completion.
+Evidence: `rl-medium710-verified.json` and `rl-hard920-verified.json` in the
+d06 grid controller.
+
+**Easy RL completion, 2026-11-03 08:31 UTC:** training stopped at step 710
+after five validations more than one percentage point below its best. Best
+validation is 72.770833% at step 660; terminal validation is 71.333333% at 710.
+The ScaleTrain job is COMPLETED and its worker exited 0. The terminal checkpoint,
+best checkpoint, best-HF export and natural early-stop completion receipt are
+independently verified. The terminal full checkpoint has 15 files /
+24,722,918,277 bytes. Evidence: `rl-easy-completion-verified.json` and
+`rl-easy710-verified.json` in the d06 grid controller.
+
+Final sampled evaluation of both checkpoints was automatically submitted as
+`job_dbkpmskdqvrg08bf39ng`, two H100s, borrowing false/high. Its manifest selects
+exactly best660 and final710 from the complete 72-row validation history.
+Both evaluation tasks started on 2026-11-03 at 09:08 UTC, one checkpoint per
+GPU. The running worker's code archive digest and six critical runtime files
+match pinned commit `0773a137`; the remote task manifest and both exact checkpoint
+starts are verified in `q3-d06-eval-rl-easy-v1/runtime-startup-verified.json`.
+The evaluation uses the same 300 questions ×32 responses and own-sample NLL
+protocol as the completed OPDs.
+
+**Easy RL evaluations completed, 2026-11-03 09:35 UTC:** the ScaleTrain job
+is COMPLETED and its worker Succeeded. Both checkpoints' summaries, source
+identities and artifact sizes passed audit; all pass@k values were independently
+recomputed from the 300 ×32 response grades.
+
+| Easy policy | pass@1 | pass@32 | Own-sample NLL (nats/token) | Mean response tokens |
+|---|---:|---:|---:|---:|
+| Distilled initialization → RL, best-validation step 660 | 71.9896% | 95.6667% | 0.396054 | 1678.8 |
+| Distilled initialization → RL, final step 710 | 71.1042% | 94.6667% | 0.428253 | 1718.7 |
+| Distilled initialization → OPD v1, final step 350 | 72.3438% | 98.0000% | 0.221431 | 725.1 |
+| Original 1.7B base → RL teacher, step 470 | 72.1771% | 96.3333% | 0.220796 | 727.3 |
+
+Easy RL recovered comparable pass@1. Final OPD has higher observed pass@32
+and shorter responses, while the new RL policies have higher own-sample NLL.
+These are sampled, single-seed comparisons; own-sample NLL is an entropy
+estimate rather than exact full-vocabulary entropy. Medium and hard RL remain
+unfinished. The generated report contains all per-k results and compute costs.
+
+**Live comparison, 2026-11-03 09:28 UTC:** easy RL is completed; medium
+and hard have running workers with zero container restarts, borrowing false/high,
+and two H100s each. W&B has logged medium step 699 and hard step 899.
+Medium's best validation remains 30.791667% at step 650; hard improved to
+12.0625% at step 890. Matched OPD raw bests are 33.916667% and 13.645833%,
+respectively. These two RL comparisons remain provisional. The easy RL
+evaluation worker is running, but both best660/final710 summaries remain pending.
+
+**Live check, 2026-11-03 06:17 UTC:** all three RL jobs remain IN_PROGRESS,
+with Ready workers, zero container restarts, two H100s each, borrowing false,
+and high priority. Logged updates are easy676 / medium652 / hard819. Raw best
+validation is easy72.7708% at660, medium30.7917% at650, hard11.6250% at790.
+Their matched completed OPDs reached72.3333%,33.9167%,13.6458%; original-base
+RL reached72.6042%,34.7292%,14.0625%. These are validation-selection results;
+final sampled evaluations of the new direct-RL checkpoints remain pending.
+Medium's new result supersedes the older milestone paragraph below.
+
+**Interim result, 2026-11-03 05:19 UTC:** distilled-student RL reached a new
+easy validation best of **72.7708% at step 660**, compared with 72.3333% for
+its matched OPD run and 72.6042% for original-base RL. This is a small lead on
+the checkpoint-selection validation set; final RL pass@k evaluation remains
+pending, and this is a single-seed result. It establishes recovery to comparable easy-task
+performance, not erasure of pretraining knowledge. The RL phase through 660
+costs 8.5952 essential EFLOP, versus 0.7020 for completed easy OPD; initial
+distillation and teacher RL costs are separate in the generated report.
+Hard RL also improved to 11.6250% at 790; medium's best remains 29.9583% at
+580. Both still trail their matched OPDs. Full checkpoint receipts are
+`rl-easy660-verified.json` and `rl-hard790-verified.json` in the d06 controller.
+
+| OPD difficulty | Final step | Raw best validation / step | Final validation |
+|---|---:|---:|---:|
+| Easy | 350 | 72.3333% / 260 | 72.1250% |
+| Medium | 260 | 33.9167% / 260 | 33.9167% |
+| Hard | 270 | 13.6458% / 170 | 12.9792% |
+
+All matched OPD evaluations completed successfully: easy
+`job_dbk04elsaclg089fmacg`, medium `job_dbk0d4tsaclg089fmaf0`, and hard
+`job_dbjvp1tsaclg07ls0m90`. Every student/teacher summary and per-question grade
+file passed an independent audit. Medium evaluated student260 once for both
+best/final roles and frozen teacher680. Medium260 improved the raw
+maximum by less than the configured 0.5-point threshold, so patience still
+triggered; its ES-selected best-HF alias points to160 and is not used for final
+evaluation. See the
+[generated report](../figures/qwen3_distilled_1p7b_rl_vs_opd.md) and its observation
+timestamps for newer results. Scheduling: EKS, borrowing **false**,
 priority **high**, **2 H100s per job** (12 if all six run concurrently), team `egp`,
 product `train.enterprise_rlvr`. No borrowing fallback.
 
@@ -150,7 +272,8 @@ actual pass@1/2/4/8/16/32, response lengths, truncation, and own-sample NLL as a
 approximate entropy measure. OPD's automatic `best_hf` follows the 0.005 improvement
 threshold and can differ slightly from the raw maximum; resolve exact checkpoint
 steps before final evaluation. Reuse existing initialization evals where protocols
-match. Offline evals are specified in the manifest; no eval jobs are submitted.
+match. Offline evals are submitted by the supervised handoff only after training
+completion and export verification; see the timestamped status above.
 
 Performance recovery would be consistent with retained capabilities that are hard
 to elicit after distillation. This design controls architecture and the initial
@@ -159,6 +282,41 @@ isolate a pure pretraining effect. The distilled student's entropy is still lowe
 than 0.6B's, and this is one seed per condition. Best-checkpoint comparisons use
 the validation set for selection. Account for the shared initial distillation and
 the original teacher RL cost separately from each arm's student training cost.
+
+### Completed OPD evaluations
+
+The 2026-11-02 matched evaluation uses 300 held-out questions ×32 responses per
+checkpoint. All pass@k values were independently recomputed from the grades;
+own-sample NLL uses eight responses per question (2,400 sequences).
+
+| Difficulty | Policy | pass@1 | pass@32 | Own-sample NLL, nats/token |
+|---|---|---:|---:|---:|
+| Easy | OPD student, best validation step260 | 71.5313% | 98.0000% | 0.220887 |
+| Easy | OPD student, final step350 | 72.3438% | 98.0000% | 0.221431 |
+| Easy | Frozen original-base RL teacher, step470 | 72.1771% | 96.3333% | 0.220796 |
+| Medium | OPD student, best and final step260 | 33.1354% | 86.0000% | 0.409266 |
+| Medium | Frozen original-base RL teacher, step680 | 34.7500% | 84.0000% | 0.395274 |
+| Hard | OPD student, best validation step170 | 13.2813% | 57.6667% | 0.561308 |
+| Hard | OPD student, final step270 | 13.5729% | 58.3333% | 0.555370 |
+| Hard | Frozen original-base RL teacher, step910 | 13.5938% | 55.6667% | 0.558133 |
+
+On easy and hard, final OPD approximately matches teacher pass@1 and own-sample
+NLL. Medium's observed pass@1 is 1.61 percentage points below the teacher, while
+pass@32 is 2 points higher and NLL is slightly higher. Across all three bands,
+the higher observed student pass@32 is a sampled difference, not an established
+improvement. Easy/hard final checkpoints also score above their validation-selected
+checkpoints on these new samples, so their lower training-validation scores
+alone do not establish a performance decline. Easy direct RL and its sampled
+evaluations have completed; medium and hard direct RL remain in training.
+The full three-band RL-versus-OPD comparison remains provisional.
+
+The easy student phase cost 0.533236 EFLOP through best260 and 0.701964 EFLOP
+through final350; hard cost 0.448377 through best170 and 0.693295 through final270.
+Medium cost 0.786999 EFLOP through its best/final260. These exclude the shared
+initial distillation (3.235544 EFLOP) and the frozen teacher's RL training
+(easy 4.148427 / medium 8.585975 / hard 8.434461 essential EFLOP). Full per-k scores,
+response lengths, truncation and source artifacts are in the generated report
+and `.scale_train_supervisors/d06-grid-20261101/evaluation_checks.jsonl`.
 
 ## Prepared files and launch procedure
 

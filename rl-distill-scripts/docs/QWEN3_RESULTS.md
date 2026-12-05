@@ -1,5 +1,7 @@
 # Qwen3 results: RL vs distillation (1.7B / 4B / 8B, with 30B-A3B teachers)
 
+> **Status:** historical. These results use the v1 difficulty dataset, the recipe of 2026-10 and one score per run taken at that run's best checkpoint. The headline comparison of RL and distillation is superseded by [QWEN3_V2_TIS.md](QWEN3_V2_TIS.md).
+
 Last updated: 2026-10-26
 
 This doc collects every Qwen3 result from the distill-vs-RL study in one place. The chronological source is
@@ -68,8 +70,9 @@ Qwen3-14B-Base was added 2026-10-26 (§5.6).
 ### Difficulty bands
 
 The bands come from HF dataset `JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k` (public).
-- easy / medium / hard: revision `be4dcd8b`. very_hard: revision `9bec69ca`.
-- Builders: `data/build_deepscaler_qwen3_30b_difficulty_dataset.py`, `data/build_deepscaler_qwen3_30b_very_hard_band.py`.
+- easy / medium / hard: revision `be4dcd8b`. Current very_hard: revision `5b9063e8` (all original 0/8, revised 2026-11-04).
+- Historical very_hard results in this document used revision `9bec69ca` (0/8 followed by ≥1/16 on resampling). They are not evaluations on the revised split.
+- Builders: `data/build_deepscaler_qwen3_30b_difficulty_dataset.py`, `data/build_deepscaler_qwen3_30b_zero8_band.py`; the older filtered builder is `data/build_deepscaler_qwen3_30b_very_hard_band.py`.
 - RL data prep: `data/prepare_deepscaler_qwen3_30b_difficulty_rl_data.py`.
 
 The pool is 38,796 deduplicated DeepScaleR questions, graded with Qwen3-30B-A3B-Base at n=8 under the prompt above. That
@@ -80,10 +83,12 @@ grading gave mean@8 33.9%, pass@8 76.3%, boxed 87.7%. For comparison, the 8B bas
 | easy | 4–8 / 8 | 13,859 | 3,000 train / 300 val |
 | medium | 2–3 / 8 | 9,315 | 3,000 / 300 |
 | hard | 1 / 8 | 6,440 | 3,000 / 300 |
-| very_hard (discontinued) | 0/8, then ≥1/16 in a 16-sample resample (seed 1042) | 3,634 of 9,182 | 3,000 / 300 |
+| very_hard (current) | 0/8 in the original eight samples, no resample filter | 9,182 | 3,000 / 300 |
+| very_hard (historical revision `9bec69ca`) | 0/8, then ≥1/16 in a 16-sample resample (seed 1042) | 3,634 of 9,182 | 3,000 / 300 |
 
 - Selection: SHA-256 hash rank (seed 42), then validation split (seed 43).
-- Resample of the 9,182 questions at 0/8: 39.6% were solved at least once in 16 new samples and 60.4% stayed 0/16. Output:
+- The revised very_hard split selects 3,300 directly from all 9,182 original 0/8 questions with seed 42, then 300 validation questions with seed 43. Resample scores do not enter selection. The internal prep script pins the new revision and both file hashes. Old very-hard training was stopped; fresh 1.7B, 4B and 14B seed-42 runs use the new split.
+- Historical resample of the 9,182 questions at 0/8: 39.6% were solved at least once in 16 new samples and 60.4% stayed 0/16. These outcomes are not a filter for the current split. Output:
   `B/qwen3-deepscaler-samples/qwen3-30b-a3b-base-0shot-qwenmath-zero8-n16-seed1042-8k/`.
 - n=8 sample bundles: `B/qwen3-deepscaler-samples/qwen3-{8b,30b-a3b}-base-0shot-qwenmath-n8-8k/`.
 - Earlier 300-q band sets (2026-10-05, 8B- and 30B-defined bands, `data/build_qwen3_teacher_band_sets.py`) used different
@@ -599,9 +604,11 @@ Per-token entropy in nats, medium / hard / very_hard:
 
 - Script: [`../analysis/qwen3_flops_matched_opd_vs_rl.py`](../analysis/qwen3_flops_matched_opd_vs_rl.py). Run it with
   `DIR --download` to fetch the W&B tables and history, then with `DIR` to build the ledger and plot.
+  Use `--from-json rl-distill-scripts/figures/qwen3_flops_matched_opd_vs_rl_medium.json` to render the saved ledger.
 - Figure: ![FLOP-matched OPD vs RL, 1.7B medium](../figures/qwen3_flops_matched_opd_vs_rl_medium.png).
 - Data: [`../figures/qwen3_flops_matched_opd_vs_rl_medium.json`](../figures/qwen3_flops_matched_opd_vs_rl_medium.json).
-- Runs: `q3-1.7b-medium-es5-s42-v1`, `q3-4b-medium-es5-s42-v1`, and `q3-opd-q4bm-s{20..250}-to-q1p7b-base-pgk1-base-v1-s42`.
+- Runs: `q3-1.7b-medium-es5-s42-v1`, `q3-4b-medium-es5-s42-v1`, and
+  `q3-opd-q4bm-s{20,50,100,150,200,250,510}-to-q1p7b-base-pgk1-base-v1-s42`.
 
 **Accounting choices (user-chosen):**
 - "Essential" FLOPs only: no checkpoint recompute, padding, old-logprob recompute, validation, or LM head on prompt positions.
@@ -613,7 +620,13 @@ Per-token entropy in nats, medium / hard / very_hard:
 - OPD step: student generation + teacher scoring + student training, for all 128 samples.
 - Per-sample lengths come from the per-step 100-trace W&B tables, rescaled to the logged batch means.
 - Distill point: x = 4B RL FLOPs to step k + OPD FLOPs to its peak; y = peak val within OPD steps 1–200. A faint line shows
-  the full OPD curve offset by the teacher FLOPs. The 4B@510 anchor is not plotted.
+  the full OPD curve offset by the teacher FLOPs. After an x-axis break, the best-teacher (4B@510) run shows its
+  full-run best separately: **38.2917% at OPD step 380**, marked with a star and labeled as an extended run.
+  The diamond is the exact step-200 score, **36.00%**; the best within its first 200 steps was **36.9167% at step 190**.
+  These are different selection windows: the extended-run star is not a 200-step sweep result.
+  Its 4B teacher reached **65.8125% at RL step 510**; the direct 1.7B RL best was **34.7292% at step 680**.
+  Teacher compute is **29.9710 EFLOP**. Total teacher + OPD compute is **31.4789 EFLOP at step 200** and
+  **32.8880 EFLOP at the step-380 peak** (2.9170 EFLOP for OPD), a **3.5625-point** gain over direct RL.
 
 | 4B teacher step | 20 | 50 | 100 | 150 | 200 | 250 |
 |---|---|---|---|---|---|---|
