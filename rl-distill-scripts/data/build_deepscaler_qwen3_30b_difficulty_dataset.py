@@ -179,8 +179,10 @@ def select_band(
     validation_size: int,
     selection_seed: int,
     validation_seed: int,
+    *,
+    score_bounds: tuple[int, int] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, int]:
-    low, high = BANDS[band]
+    low, high = BANDS[band] if score_bounds is None else score_bounds
     candidates = source[source["current_rl_n_correct"].between(low, high)].copy()
     available = len(candidates)
     if available < selection_size:
@@ -217,10 +219,13 @@ def to_verl_rows(
     split: str,
     selection_seed: int,
     validation_seed: int,
+    *,
+    difficulty_definition: str | None = None,
 ) -> pd.DataFrame:
     records: list[dict[str, Any]] = []
-    low, high = BANDS[band]
-    definition = f"{low}/8" if low == high else f"{low}/8-{high}/8"
+    if difficulty_definition is None:
+        low, high = BANDS[band]
+        difficulty_definition = f"{low}/8" if low == high else f"{low}/8-{high}/8"
     for split_index, row in enumerate(selected.itertuples(index=False)):
         n_correct = int(row.current_rl_n_correct)
         records.append(
@@ -234,7 +239,7 @@ def to_verl_rows(
                     "source_uid": str(row.uid),
                     "upstream_dataset": UPSTREAM_DATASET,
                     "difficulty_band": band,
-                    "difficulty_definition": definition,
+                    "difficulty_definition": difficulty_definition,
                     "split": split,
                     "teacher_model": TEACHER_MODEL,
                     "teacher_revision": TEACHER_REVISION,
@@ -275,7 +280,10 @@ def validate_materialized(
     frames: dict[str, dict[str, pd.DataFrame]],
     selection_size: int,
     validation_size: int,
+    *,
+    bands: dict[str, tuple[int, int]] | None = None,
 ) -> None:
+    definitions = BANDS if bands is None else bands
     all_band_uids: dict[str, set[str]] = {}
     expected_columns = {"uid", "data_source", "prompt", "reward_model", "extra_info"}
     for band, splits in frames.items():
@@ -291,7 +299,7 @@ def validate_materialized(
             raise ValueError(f"Train/validation overlap in {band}")
         all_band_uids[band] = train_uids | validation_uids
 
-        low, high = BANDS[band]
+        low, high = definitions[band]
         for split, frame in splits.items():
             if set(frame.columns) != expected_columns:
                 raise ValueError(f"Unexpected columns for {band}/{split}: {list(frame.columns)}")

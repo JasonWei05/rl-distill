@@ -21,8 +21,9 @@ import pandas as pd
 
 REPO_ID = "JWei05/DeepScaleR-Easy-Medium-Hard-Qwen3-30B-A3B-Base-10k"
 REVISION = "be4dcd8b1fad7d5eb7bf721f0210baf78277aaa9"   # easy / medium / hard (unchanged files at later revisions too)
-# very_hard (0/8 on the n=8 run, >=1/16 on the 16-sample resample) was added in a later commit
-REVISION_BY_BAND = {"very_hard": "9bec69ca0c432e6286cafdf8b26b4c6aa737084e"}
+# very_hard now samples all original 0/8 questions, without resample filtering.
+# Historical filtered very_hard remains available at 9bec69ca; use its pinned code for replay.
+REVISION_BY_BAND = {"very_hard": "5b9063e8f07fe022af825465038b9979ff8aebec"}
 INSTRUCTION = "Please reason step by step, and put your final answer within \\boxed{}."
 VALIDATION_REPEATS = 16
 BANDS = ("easy", "medium", "hard", "very_hard")
@@ -41,8 +42,8 @@ EXPECTED_FILES = {
         "validation": (300, "21755b21aeb1826482d719f58edb2cdfdc3954473b09c1058a9fd5016cc0b6d7"),
     },
     "very_hard": {
-        "train": (3000, "706e4c5d022300ebfffec7832f02bd6ae2395f26e915ad4638e74e1ae7e82d5e"),
-        "validation": (300, "cbe198447d6d95f575510eec39c08968d96379645d15f9bfd3d16069447bed59"),
+        "train": (3000, "9b316b05776e02d713d006890579aee86a320272b4de2fd2cc43204163c831a3"),
+        "validation": (300, "6ad7dd9d9415b83c79e113311bd4270d170a49431b741e81034f7fa54c5b750f"),
     },
 }
 
@@ -111,6 +112,9 @@ def prepare_band(data_dir: Path, band: str, *, repeats: int = VALIDATION_REPEATS
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
         frame.to_parquet(tmp, index=False)
         os.replace(tmp, path)
+    print(f"DATASET_PROVENANCE band={band} revision={REVISION_BY_BAND.get(band, REVISION)} "
+          f"train_sha256={EXPECTED_FILES[band]['train'][1]} "
+          f"validation_sha256={EXPECTED_FILES[band]['validation'][1]}", flush=True)
     print(f"DATASET_READY band={band} train={train_path} validation={val_path}", flush=True)
     return train_path, val_path
 

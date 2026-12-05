@@ -74,6 +74,7 @@ ALLOWED_DIRECTIONS = {
     # very_hard band RL teachers: 30B (best step 460) -> 4B / 1.7B and 4B (best step 620) -> 1.7B, 16 samples.
     "q30bvh_very_hard_r460_to_4b",
     "q4bvh_very_hard_r620_to_1p7b",
+    "q4bv2vh_ip256_to_1p7b",
 }
 
 
@@ -92,6 +93,7 @@ SAMPLING_OVERRIDES_BY_DIRECTION = {
     "q0p6b_base_all_to_1p7b": QWEN3_SAMPLING_OVERRIDES,
     "q30bvh_very_hard_r460_to_4b": QWEN3_SAMPLING_OVERRIDES,
     "q4bvh_very_hard_r620_to_1p7b": QWEN3_SAMPLING_OVERRIDES,
+    "q4bv2vh_ip256_to_1p7b": QWEN3_SAMPLING_OVERRIDES,
 }
 
 

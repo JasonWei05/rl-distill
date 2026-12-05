@@ -112,6 +112,8 @@ DIRECTIONS = (
     # very_hard band RL teachers: 30B (best val step 460) -> 4B / 1.7B and 4B (best val step 620) -> 1.7B, same Qwen contract.
     "q30bvh_very_hard_r460_to_4b",
     "q4bvh_very_hard_r620_to_1p7b",
+    # v2-data IcePop 4B very_hard mb256 RL teacher (best step 270) -> Qwen3-1.7B-Base, 1 train sample (off-policy KL warm start).
+    "q4bv2vh_ip256_to_1p7b",
 )
 SPLITS = ("train", "validation")
 

@@ -38,6 +38,13 @@ def to_verl(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def add_stable_uids(df: pd.DataFrame, prefix: str) -> pd.DataFrame:
+    """Add one stable UID per unique validation question before replication."""
+    out = df.copy().reset_index(drop=True)
+    out["uid"] = [f"{prefix}-{index}" for index in range(len(out))]
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--inp", default="~/verl/data/deepscaler_it_gen/deepscaler_it_gen_dedup_v2.parquet")
@@ -75,7 +82,7 @@ def main() -> None:
         f_va = os.path.join(outdir, f"{stem}_val500.parquet")
         f_vx = os.path.join(outdir, f"{stem}_val500_x16.parquet")
         to_verl(tr).to_parquet(f_tr, index=False)
-        va_v = to_verl(va)
+        va_v = add_stable_uids(to_verl(va), f"{stem}_val500")
         va_v.to_parquet(f_va, index=False)
         pd.concat([va_v] * 16, ignore_index=True).to_parquet(f_vx, index=False)
         files[name] = [f_tr, f_va]  # x16 replica stays LOCAL only (mean@16 prep artifact)

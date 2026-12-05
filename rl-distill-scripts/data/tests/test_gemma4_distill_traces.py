@@ -106,7 +106,7 @@ def _semantic(split: str, *, unique_questions: int, samples_per_question: int = 
             "distributed_executor_backend": None,
             "mm_encoder_attn_backend": None,
         },
-        "generator": {"commit": "c" * 40, "repository_dirty": False, "source_sha256": "6" * 64},
+        "generator": {"source_sha256": "6" * 64},
         "environment_versions": {"python": "test", "pyarrow": pa.__version__, "vllm": "test"},
     }
     return value
@@ -119,6 +119,7 @@ def _run_config(split: str, *, unique_questions: int, samples_per_question: int 
         "schema_version": schema.SCHEMA_VERSION,
         "generation_config_sha256": schema.hash_json(semantic),
         "semantic_config": semantic,
+        "generator_repository": {"commit": "c" * 40, "repository_dirty": False},
         "input_parquet": "/synthetic.parquet",
         "created_at": "2026-07-30T00:00:00+00:00",
     }
@@ -485,6 +486,7 @@ def test_full_generator_cpu_smoke_with_fake_vllm(tmp_path, monkeypatch):
 
     class FakeLLM:
         tokenizer = FakeTokenizer()
+        llm_engine = SimpleNamespace(model_config=SimpleNamespace(get_vocab_size=lambda: 2048))
 
         def get_tokenizer(self):
             return self.tokenizer
