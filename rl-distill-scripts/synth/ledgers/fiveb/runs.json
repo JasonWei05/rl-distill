@@ -1,0 +1,486 @@
+{
+ "launched": "2026-11-30T06:02Z",
+ "code": "65f758d8",
+ "runs": [
+  {
+   "tag": "chess-5b200m-b5",
+   "run": "200m_5B_noinj_b8x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 128,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b5.json"
+  },
+  {
+   "tag": "chess-5b200m-b4",
+   "run": "200m_5B_noinj_b8x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 128,
+   "lr": 4e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b4.json"
+  },
+  {
+   "tag": "chess-5b200m-b7",
+   "run": "200m_5B_noinj_b16x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 256,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b7.json"
+  },
+  {
+   "tag": "chess-5b200m-b6",
+   "run": "200m_5B_noinj_b16x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 256,
+   "lr": 4e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b6.json"
+  },
+  {
+   "tag": "chess-5b200m-b9",
+   "run": "200m_5B_noinj_b32x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 512,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b9.json"
+  },
+  {
+   "tag": "chess-5b200m-b8",
+   "run": "200m_5B_noinj_b32x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 512,
+   "lr": 4e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b8.json"
+  },
+  {
+   "tag": "chess-5b200m-b11",
+   "run": "200m_5B_noinj_b64x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 1024,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b11.json"
+  },
+  {
+   "tag": "chess-5b200m-b10",
+   "run": "200m_5B_noinj_b64x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 1024,
+   "lr": 4e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b10.json"
+  },
+  {
+   "tag": "chess-5b200m-b13",
+   "run": "200m_5B_noinj_b128x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 2048,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b13.json"
+  },
+  {
+   "tag": "chess-5b200m-b12",
+   "run": "200m_5B_noinj_b128x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 2048,
+   "lr": 4e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b12.json"
+  },
+  {
+   "tag": "chess-5b200m-b3",
+   "run": "200m_5B_noinj_b4x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 64,
+   "lr": 5.66e-05,
+   "budget": 1048576,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b3.json"
+  },
+  {
+   "tag": "chess-5b200m-b2",
+   "run": "200m_5B_noinj_b4x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 64,
+   "lr": 4e-05,
+   "budget": 1048576,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b2.json"
+  },
+  {
+   "tag": "chess-5b200m-b15",
+   "run": "200m_5B_noinj_b256x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 4096,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b15.json"
+  },
+  {
+   "tag": "chess-5b200m-b14",
+   "run": "200m_5B_noinj_b256x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 4096,
+   "lr": 4e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b14.json"
+  },
+  {
+   "tag": "chess-5b100m-b5",
+   "run": "100m_5B_noinj_b8x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 128,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-100m-b5.json"
+  },
+  {
+   "tag": "chess-5b100m-b4",
+   "run": "100m_5B_noinj_b8x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 128,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-100m-b4.json"
+  },
+  {
+   "tag": "chess-5b100m-b7",
+   "run": "100m_5B_noinj_b16x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 256,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-100m-b7.json"
+  },
+  {
+   "tag": "chess-5b100m-b6",
+   "run": "100m_5B_noinj_b16x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 256,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-100m-b6.json"
+  },
+  {
+   "tag": "chess-5b200m-b1",
+   "run": "200m_5B_noinj_b2x4_n16_lr5.66e-05_lv",
+   "size": "200m",
+   "B": 32,
+   "lr": 5.66e-05,
+   "budget": 524288,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b1.json"
+  },
+  {
+   "tag": "chess-5b200m-b0",
+   "run": "200m_5B_noinj_b2x4_n16_lr4e-05_lv",
+   "size": "200m",
+   "B": 32,
+   "lr": 4e-05,
+   "budget": 524288,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-200m-b0.json"
+  },
+  {
+   "tag": "chess-5b50m-b5",
+   "run": "50m_5B_noinj_b8x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 128,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-50m-b5.json"
+  },
+  {
+   "tag": "chess-5b50m-b4",
+   "run": "50m_5B_noinj_b8x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 128,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-50m-b4.json"
+  },
+  {
+   "tag": "chess-5b100m-b9",
+   "run": "100m_5B_noinj_b32x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 512,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-100m-b9.json"
+  },
+  {
+   "tag": "chess-5b100m-b8",
+   "run": "100m_5B_noinj_b32x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 512,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": false,
+   "plan": "fiveb/plans/f5b-100m-b8.json"
+  },
+  {
+   "tag": "chess-5b100m-b11",
+   "run": "100m_5B_noinj_b64x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 1024,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b11.json"
+  },
+  {
+   "tag": "chess-5b100m-b10",
+   "run": "100m_5B_noinj_b64x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 1024,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b10.json"
+  },
+  {
+   "tag": "chess-5b100m-b13",
+   "run": "100m_5B_noinj_b128x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 2048,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b13.json"
+  },
+  {
+   "tag": "chess-5b100m-b12",
+   "run": "100m_5B_noinj_b128x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 2048,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b12.json"
+  },
+  {
+   "tag": "chess-5b50m-b7",
+   "run": "50m_5B_noinj_b16x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 256,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-50m-b7.json"
+  },
+  {
+   "tag": "chess-5b50m-b6",
+   "run": "50m_5B_noinj_b16x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 256,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-50m-b6.json"
+  },
+  {
+   "tag": "chess-5b100m-b3",
+   "run": "100m_5B_noinj_b4x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 64,
+   "lr": 8e-05,
+   "budget": 1048576,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b3.json"
+  },
+  {
+   "tag": "chess-5b100m-b2",
+   "run": "100m_5B_noinj_b4x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 64,
+   "lr": 5.66e-05,
+   "budget": 1048576,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b2.json"
+  },
+  {
+   "tag": "chess-5b100m-b15",
+   "run": "100m_5B_noinj_b256x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 4096,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b15.json"
+  },
+  {
+   "tag": "chess-5b100m-b14",
+   "run": "100m_5B_noinj_b256x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 4096,
+   "lr": 5.66e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b14.json"
+  },
+  {
+   "tag": "chess-5b50m-ext4m",
+   "run": "50m_5B_noinj_b32x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 512,
+   "lr": 8e-05,
+   "budget": 4194304,
+   "borrow": false,
+   "plan": "plans/f5b-50m-ext4m.json"
+  },
+  {
+   "tag": "chess-5b50m-ext4m",
+   "run": "50m_5B_noinj_b32x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 512,
+   "lr": 5.66e-05,
+   "budget": 4194304,
+   "borrow": false,
+   "plan": "plans/f5b-50m-ext4m.json"
+  },
+  {
+   "tag": "chess-5b50m-ext4m",
+   "run": "50m_5B_noinj_b64x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 1024,
+   "lr": 8e-05,
+   "budget": 4194304,
+   "borrow": false,
+   "plan": "plans/f5b-50m-ext4m.json"
+  },
+  {
+   "tag": "chess-5b50m-ext4m",
+   "run": "50m_5B_noinj_b64x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 1024,
+   "lr": 5.66e-05,
+   "budget": 4194304,
+   "borrow": false,
+   "plan": "plans/f5b-50m-ext4m.json"
+  },
+  {
+   "tag": "chess-5b50m-ext4m",
+   "run": "50m_5B_noinj_b128x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 2048,
+   "lr": 8e-05,
+   "budget": 4194304,
+   "borrow": false,
+   "plan": "plans/f5b-50m-ext4m.json"
+  },
+  {
+   "tag": "chess-5b50m-ext4m",
+   "run": "50m_5B_noinj_b128x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 2048,
+   "lr": 5.66e-05,
+   "budget": 4194304,
+   "borrow": false,
+   "plan": "plans/f5b-50m-ext4m.json"
+  },
+  {
+   "tag": "chess-5b50m-b3",
+   "run": "50m_5B_noinj_b4x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 64,
+   "lr": 8e-05,
+   "budget": 1048576,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-50m-b3.json"
+  },
+  {
+   "tag": "chess-5b50m-b2",
+   "run": "50m_5B_noinj_b4x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 64,
+   "lr": 5.66e-05,
+   "budget": 1048576,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-50m-b2.json"
+  },
+  {
+   "tag": "chess-5b50m-b15",
+   "run": "50m_5B_noinj_b256x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 4096,
+   "lr": 8e-05,
+   "budget": 2097152,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-50m-b15.json"
+  },
+  {
+   "tag": "chess-5b50m-ext4m",
+   "run": "50m_5B_noinj_b256x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 4096,
+   "lr": 5.66e-05,
+   "budget": 4194304,
+   "borrow": false,
+   "plan": "plans/f5b-50m-ext4m.json"
+  },
+  {
+   "tag": "chess-5b100m-b1",
+   "run": "100m_5B_noinj_b2x4_n16_lr8e-05_lv",
+   "size": "100m",
+   "B": 32,
+   "lr": 8e-05,
+   "budget": 524288,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b1.json"
+  },
+  {
+   "tag": "chess-5b100m-b0",
+   "run": "100m_5B_noinj_b2x4_n16_lr5.66e-05_lv",
+   "size": "100m",
+   "B": 32,
+   "lr": 5.66e-05,
+   "budget": 524288,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-100m-b0.json"
+  },
+  {
+   "tag": "chess-5b50m-b1",
+   "run": "50m_5B_noinj_b2x4_n16_lr8e-05_lv",
+   "size": "50m",
+   "B": 32,
+   "lr": 8e-05,
+   "budget": 524288,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-50m-b1.json"
+  },
+  {
+   "tag": "chess-5b50m-b0",
+   "run": "50m_5B_noinj_b2x4_n16_lr5.66e-05_lv",
+   "size": "50m",
+   "B": 32,
+   "lr": 5.66e-05,
+   "budget": 524288,
+   "borrow": true,
+   "plan": "fiveb/plans/f5b-50m-b0.json"
+  }
+ ]
+}
