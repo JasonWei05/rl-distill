@@ -60,6 +60,11 @@ MAX_QUESTIONS="${MAX_QUESTIONS:-0}"   # >0 only for a local smoke test of this r
 TP="${TP:-1}"
 if (( n_gpus % TP != 0 )); then echo "FATAL: ${n_gpus} GPUs not divisible by TP=${TP}" >&2; exit 2; fi
 n_dp=$((n_gpus / TP))
+# Split one sampling run over several jobs: TOTAL_SHARDS question shards overall, this job runs shards
+# [SHARD_BASE, SHARD_BASE + n_dp). Defaults = one job does everything. All jobs share OUT_S3; each uploads only its own
+# shards, and only a job covering every shard merges all.parquet (otherwise it writes SHARDS_DONE_<base>.json).
+SHARD_BASE="${SHARD_BASE:-0}"; TOTAL_SHARDS="${TOTAL_SHARDS:-${n_dp}}"
+if (( SHARD_BASE + n_dp > TOTAL_SHARDS )); then echo "FATAL: shards ${SHARD_BASE}+${n_dp} exceed TOTAL_SHARDS=${TOTAL_SHARDS}" >&2; exit 2; fi
 mkdir -p "${WORK}/out"
 export HF_HOME=/tmp/hf_cache
 "${PY}" - <<PY
@@ -73,10 +78,10 @@ echo "RESTORED parts=$(find "${WORK}/out" -name 'part_*.parquet' | wc -l) gpus=$
 ( while true; do sleep "${SYNC_SECONDS}"; aws s3 sync --only-show-errors --exclude "*.tmp" "${WORK}/out" "${OUT_S3}/out" || true; done ) &
 SYNC_PID=$!
 pids=()
-for g in $(seq 0 $((n_dp - 1))); do
-  CUDA_VISIBLE_DEVICES="$(seq -s, $((g * TP)) $((g * TP + TP - 1)))" "${PY}" rl-distill-scripts/data/generate_deepscaler_4bpt_samples.py \
+for g in $(seq "${SHARD_BASE}" $((SHARD_BASE + n_dp - 1))); do
+  CUDA_VISIBLE_DEVICES="$(seq -s, $(((g - SHARD_BASE) * TP)) $(((g - SHARD_BASE) * TP + TP - 1)))" "${PY}" rl-distill-scripts/data/generate_deepscaler_4bpt_samples.py \
     --model "${WORK}/model" --input "${WORK}/input.parquet" --chat-template "${TEMPLATE}" \
-    --output "${WORK}/out/shard${g}.parquet" --shard-id "${g}" --num-shards "${n_dp}" --tensor-parallel-size "${TP}" --n "${N}" \
+    --output "${WORK}/out/shard${g}.parquet" --shard-id "${g}" --num-shards "${TOTAL_SHARDS}" --tensor-parallel-size "${TP}" --n "${N}" \
     --max-tokens "${MAX_TOKENS}" --max-model-len $((MAX_TOKENS + MAX_PROMPT_TOKENS)) --max-prompt-tokens "${MAX_PROMPT_TOKENS}" \
     --temperature 1.0 --top-p 1.0 --top-k -1 --stop-strings "${STOP_STRINGS}" --stop-token-ids "${STOP_TOKEN_IDS}" \
     --append-boxed-instruction --boxed-instruction "${PROMPT_INSTRUCTION}" \
@@ -92,6 +97,11 @@ kill "${SYNC_PID}" 2>/dev/null || true
 aws s3 sync --only-show-errors --exclude "*.tmp" "${WORK}/out" "${OUT_S3}/out"
 if [ "${rc}" != 0 ]; then
   echo "FATAL: a generator shard failed" >&2; tail -n 30 "${WORK}"/out/shard*.log >&2; exit 1
+fi
+if (( TOTAL_SHARDS != n_dp )); then
+  echo "{\"shard_base\": ${SHARD_BASE}, \"n_shards\": ${n_dp}, \"total_shards\": ${TOTAL_SHARDS}}" > "${WORK}/SHARDS_DONE_${SHARD_BASE}.json"
+  aws s3 cp --only-show-errors "${WORK}/SHARDS_DONE_${SHARD_BASE}.json" "${OUT_S3}/SHARDS_DONE_${SHARD_BASE}.json"
+  echo "DS_SAMPLES_DONE partial shards ${SHARD_BASE}..$((SHARD_BASE + n_dp - 1)) of ${TOTAL_SHARDS} $(date -u +%FT%TZ)"; exit 0
 fi
 "${PY}" - <<PY
 import glob, json, pandas as pd
