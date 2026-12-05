@@ -3,7 +3,7 @@
 schedule), bf16 compute, plus eval_curve.py (B1-B5, n 16, every 250th step and the last) next to each SFT, each on its own GPU.
 VARIANTS=noinj (env) plans only the not-injected SFT (the 20m / 32m models)."""
 import json, os, re, sys
-CHUNK = {"20m": 16, "32m": 16, "50m": 16, "100m": 8, "200m": 8, "410m": 4}
+CHUNK = {"5m": 16, "10m": 16, "20m": 16, "32m": 16, "50m": 16, "100m": 8, "200m": 8, "410m": 4}
 VARIANTS = os.environ.get("VARIANTS", "inj noinj").split()
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1].startswith("-"):  # no run, or --help

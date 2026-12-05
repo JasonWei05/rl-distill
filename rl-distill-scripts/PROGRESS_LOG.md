@@ -15,6 +15,24 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-05 — chess: hand-off for the small-teacher task (5M / 10M sizes, public data on the Hub) (done)
+
+- **Goal (user):** let others pretrain (lr tuned), SFT and RL models smaller than the 20M, which then teach the 20M 5B
+  base (weak-to-strong on-policy distillation, arXiv 2607.05394); they write the distillation code.
+- **Code:** `model.ARCH` gains `5m` (256 wide, 6 layers, 2 heads; 5,137,408 parameters) and `10m` (384 wide, 6 layers,
+  3 heads; 11,539,200): the `20m` at half and three quarters of its width. Both sizes added to `pack.pretrain` of
+  `configs/chess_pretrain.yaml` and to `CHUNK` of `plans/sft_plan_cot410.py`. Guide: `synth/SMALL_TEACHERS.md`.
+- **Public data (user decision):** new public Hub dataset `JWei05/chess-rl-distill-data`, in the S3 layout:
+  `data/chess_cot410_noinj`, `chess/traces/cot410_noinj`, `data/chess_rlb_b{1,2,3}full`,
+  `chess/bases/cot410noinj_20m_5B@1875`, `chess/bases_pt/20m_5B_lr0.008_s0` (copies of the S3 directories). The model
+  repos `JWei05/chess-20m-5b-pretrain` and `JWei05/chess-20m-5b-sft` were made public; the rest of the collection
+  stays private. The pretraining games were already public (`chess-pre-to-post/pretrain_v1_20b`).
+- **Checked:** `corpus.py --parts 1` from the public source (293.7M training tokens, 28 s); `pretrain.py` for 78 steps
+  at each new size on one H100 (lr 8e-3, 2e7 tokens): `5m` 3.8M tokens/s, `10m` 2.6M tokens/s. CPU suite 392 passed,
+  92 skipped.
+- **Not done:** no `5m` / `10m` lr sweep, SFT or RL run; RL batch size and lr are not tuned for these sizes.
+- **Status:** done.
+
 ## 2026-12-05 — synth: branches consolidated, code cleanup (done)
 
 - **Goal (user):** the chess / synthetic-task code up to date, clean, correct and well tested, with no code bloat; the

@@ -18,6 +18,9 @@ Sections: [Layout](#layout), [Environment](#environment), [Common jobs](#common-
 [Published chess experiments](#published-chess-experiments-scripts-ledgers-log-entries),
 [Branches](#branches-what-is-and-is-not-here), [Conventions](#conventions), [Tests](#tests).
 
+Hand-off for the small-teacher task (5M / 10M models pretrained, SFT'd and RL'd to teach the 20M; public data paths):
+[`SMALL_TEACHERS.md`](SMALL_TEACHERS.md).
+
 ## Layout
 
 Modules that the scripts import:

@@ -35,6 +35,8 @@ ARCH = {  # hidden layers heads kv_heads ffn [head size]
     "XS": (192, 4, 4, 2, 768),     # 2.2M
     "S": (256, 4, 4, 2, 1024),     # 3.9M
     "L": (384, 6, 6, 3, 1536),     # 13.3M
+    "5m": (256, 6, 2, 2, 768, 128),        # 5.1M    the 20m at half and three quarters of its width (6 layers, 128-wide
+    "10m": (384, 6, 3, 3, 1152, 128),      # 11.5M   heads, ffn 3 x hidden): small teachers for the 20m; not their sizes
     "20m": (512, 6, 4, 4, 1536, 128),      # 20.5M   Qwen3 with 128-wide heads: the pre2post-chess sizes (their released
     "32m": (512, 8, 8, 4, 1536, 128),      # 31.5M
     "50m": (512, 12, 8, 4, 1536, 128),     # 47.2M   configs; parameters over their 81 words)
