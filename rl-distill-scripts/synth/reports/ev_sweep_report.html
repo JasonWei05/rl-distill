@@ -1,0 +1,267 @@
+<title>5B scaling sweep</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a live scaling-law sheet for a batch x learning-rate RL sweep at two model sizes
+   IDEA a survey sheet: each run a contour climbing with rollouts, the frontier the ridge line, the band's position surveyed per budget
+   PICTURE two frontier charts (20M, 50M) of every run's curve with the per-budget best joined, then the four power-law fit panels
+   COLOUR land #fbfbf2 ground, ink #13242e, 20M blue and 50M orange as in the band pages, a blue ramp for batch size, contour brown heat
+   TYPE Overpass 800 + Overpass
+   LAYOUT title and key figures across the top; frontiers side by side; fits in a row of four; matrix with a budget slider; run board */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6edf0);--ink2:light-dark(#4d5d66,#9fb1b9);--panel:light-dark(#ffffff,#112631);
+--edge:light-dark(#e2dfcf,#23404d);--grid:light-dark(#eeebdc,#1b3440);--z20:light-dark(#257de0,#4b9cf0);--z50:light-dark(#e8641f,#f08a4f);
+--lo:light-dark(#b9d6f6,#2a4f6e);--hi:light-dark(#0f3f86,#9fd0ff);--heat:light-dark(#a8551b,#e0965e);--done:#0aac23;--bad:#dc3c3d;--queue:light-dark(#b3bcc1,#4a5f6b)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(22px,3vw,40px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.top{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(18px,4vw,48px);align-items:end}
+h1{font-weight:800;font-size:clamp(32px,4.2vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px}
+.lede{font-size:17px;max-width:66ch;margin:0}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(7em,1fr));gap:10px}
+.kf{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
+.kf b{display:block;font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kf span{font-size:13px;color:var(--ink2)}
+.meta{font-size:13px;color:var(--ink2);margin-top:8px}
+.sec{margin-top:clamp(22px,3.5vw,40px)}
+.sec>h2{font-size:22px;font-weight:800;margin:0 0 4px;letter-spacing:-.01em}
+.cap{font-size:14px;color:var(--ink2);margin:0 0 10px;max-width:92ch}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:12px 12px 6px;position:relative}
+.card h3{font-size:15px;font-weight:800;margin:0 0 2px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.card h3 span{font-weight:400;font-size:13px;color:var(--ink2)}
+.fig{position:relative;height:360px}
+.fig.sm{height:230px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+svg text{font:12px Overpass,sans-serif;fill:var(--ink2);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;font-size:13px;color:var(--ink2)}
+.tog{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--edge);border-radius:999px;padding:5px 12px;min-height:34px;cursor:pointer}
+.tog[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--ink2);align-items:center;margin:2px 0 6px}
+.legend i{display:inline-block;width:16px;height:3px;border-radius:2px;vertical-align:4px;margin-right:5px}
+input[type=range]{width:min(420px,100%);accent-color:var(--heat)}
+.mx{display:grid;gap:3px;font-size:12px}
+.mx .h{color:var(--ink2);text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mx .r{color:var(--ink2);align-self:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mc{border-radius:5px;padding:6px 2px;text-align:center;font-weight:800;font-size:13px;font-variant-numeric:tabular-nums;border:1px solid transparent}
+.mc.best{outline:2px solid var(--ink);outline-offset:-1px}
+.mc.near{border-color:var(--ink)}
+.mc.na{background:repeating-linear-gradient(45deg,transparent 0 4px,var(--grid) 4px 6px);color:var(--ink2);font-weight:400}
+.pc{border-radius:5px;padding:4px 2px 7px;text-align:center;font-size:12px;position:relative;background:color-mix(in srgb,var(--st) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--st) 50%,transparent)}
+.pc b{display:block;font-size:13px;font-variant-numeric:tabular-nums}
+.pc i{position:absolute;left:3px;bottom:2px;height:3px;border-radius:2px;background:var(--st)}
+.key{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--ink2);margin-top:8px}
+.key i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px;background:var(--st)}
+.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:7px 10px;font-size:13px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.12);z-index:3;white-space:nowrap}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:13px;width:100%}
+th,td{padding:5px 8px;text-align:right;border-bottom:1px solid var(--edge);font-variant-numeric:tabular-nums;white-space:nowrap}
+th{color:var(--ink2);font-weight:600}
+td:first-child,th:first-child{text-align:left}
+.notes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 28px;font-size:15px}
+.notes p{margin:0 0 8px}
+details summary{cursor:pointer;font-weight:600;margin:6px 0}
+@media(max-width:1000px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.top,.two,.notes{grid-template-columns:minmax(0,1fr)}.fig{height:300px}}
+@media(max-width:600px){.four{grid-template-columns:minmax(0,1fr)}table{font-size:12px}th,td{padding:4px 4px}}
+</style>
+
+<div class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>5B scaling sweep</h1>
+      <p class="lede" id="lede"></p>
+      <p class="meta" id="meta"></p>
+    </div>
+    <div class="figs" id="figs"></div>
+  </div>
+
+  <div class="sec">
+    <h2>Frontier: every run, and the best setting at each budget</h2>
+    <p class="cap">Each line is one batch size × learning rate on B1, validated at the same 37 budgets (300 puzzles × 32 samples). Lighter lines are smaller batches. Black dots join the best run at each budget: filled once every run has reported there, hollow while some haven't (the best so far). The axis starts at the starting model's score.</p>
+    <div class="ctl"><span>x axis</span><button class="tog" data-x="t" aria-pressed="true">Rollouts</button><button class="tog" data-x="tf" aria-pressed="false">Training TFLOPs</button></div>
+    <div class="legend" id="blegend"></div>
+    <div class="two">
+      <div class="card"><h3>20M <span id="s20"></span></h3><div class="fig" id="f20m"></div></div>
+      <div class="card"><h3>50M <span id="s50"></span></h3><div class="fig" id="f50m"></div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2 id="fith">Scaling laws of the near-optimal band</h2>
+    <p class="cap" id="fitcap"></p>
+    <div class="ctl"><span>points</span><button class="tog" data-m="band" aria-pressed="true">Band (within 1.5 pts)</button><button class="tog" data-m="best" aria-pressed="false">Single best</button>
+      <span class="legend" style="margin:0 0 0 10px"><span><i style="background:var(--z20)"></i>20M</span><span><i style="background:var(--z50)"></i>50M</span></span></div>
+    <div class="four">
+      <div class="card"><h3>Batch B<sub>opt</sub> <span>rollouts per update</span></h3><div class="fig sm" id="fB"></div></div>
+      <div class="card"><h3>Learning rate η<sub>opt</sub></h3><div class="fig sm" id="flr"></div></div>
+      <div class="card"><h3>Updates U<sub>opt</sub> <span>budget ÷ B</span></h3><div class="fig sm" id="fU"></div></div>
+      <div class="card"><h3>B<sub>opt</sub>/η<sub>opt</sub>²</h3><div class="fig sm" id="fr"></div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>Batch × learning-rate matrix</h2>
+    <p class="cap">Validation pass@1 (%) of every cell at one budget. The outlined cell is the best; bordered cells are within 1.5 points of it. Hatched cells haven't reached the budget, or don't validate near it because their step is larger.</p>
+    <div class="ctl"><label for="bud">Budget</label><input type="range" id="bud" min="0" max="36" step="1"><b id="budv"></b></div>
+    <div class="two"><div class="card"><h3>20M</h3><div class="scroll"><div class="mx" id="m20m"></div></div></div><div class="card"><h3>50M</h3><div class="scroll"><div class="mx" id="m50m"></div></div></div></div>
+  </div>
+
+  <div class="sec">
+    <h2>Run board</h2>
+    <p class="cap" id="boardcap"></p>
+    <div class="two"><div class="card"><h3>20M</h3><div class="scroll"><div class="mx" id="b20m"></div></div></div><div class="card"><h3>50M</h3><div class="scroll"><div class="mx" id="b50m"></div></div></div></div>
+    <div class="key"><span style="--st:var(--done)"><i></i>done</span><span style="--st:var(--z20)"><i></i>running (bar: share of its budget)</span><span style="--st:var(--queue)"><i></i>queued in its job</span><span style="--st:var(--bad)"><i></i>stopped by the collapse rule</span></div>
+  </div>
+
+  <div class="sec">
+    <h2>Setup</h2>
+    <div class="notes">
+      <div><p><b>Grid.</b> 8 batch sizes, 32 to 4,096 rollouts per update (16 per prompt, 4 updates per step), × 6 learning rates √2 apart: 20M 4×10⁻⁵ to 2.26×10⁻⁴, 50M one step lower (2.83×10⁻⁵ to 1.6×10⁻⁴). Every cell trains to 2M rollouts; batch 16 runs to 262k for the small-budget corner. GRPO with PPO clip and TIS, a 10-update warmup, constant rate, seed 0.</p>
+      <p><b>Validation.</b> The same budgets for every run, four per doubling from 4,096 to 2M rollouts, evenly spaced in log rollouts, each rounded to the run's step. Weights are kept at every validation.</p></div>
+      <div><p><b>Band and fits.</b> At each budget the band is every cell within 1.5 points of the best; its B, η and B/η² are geometric means, U is budget ÷ B. Fits are least squares in log–log from 16k rollouts, each budget weighted equally, with the 90% interval of the exponent and the RMS error in log₁₀.</p>
+      <p><b>Seed 1.</b> Cells in the band at any finished budget get a second seed, run to twice the last budget that flagged them. <span id="s1"></span></p></div>
+    </div>
+    <details><summary>Per-budget frontier table</summary><div class="scroll"><table id="tab"></table></div></details>
+  </div>
+</div></div>
+
+<script>
+{
+const D = __DATA__;
+const $ = id => document.getElementById(id), S = ["20m", "50m"], NAME = {"20m": "20M", "50m": "50M"}, COL = {"20m": "var(--z20)", "50m": "var(--z50)"};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const kfmt = v => v >= 1e6 ? (v / 1048576).toFixed(v % 1048576 ? 2 : 0).replace(/\.?0+$/, "") + "M" : v >= 1024 ? Math.round(v / 1024) + "k" : String(v);
+const sci = v => { if (!v) return "0"; const e = Math.floor(Math.log10(v)), m = v / 10 ** e; return (Math.abs(m - 1) < .01 ? "" : m.toFixed(m < 10 ? (m % 1 ? 2 : 0) : 0).replace(/\.?0+$/, "") + "×") + "10" + String(e).replace("-", "⁻").replace(/\d/g, d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]); };
+const lrf = v => (v * 1e5).toFixed(v < 1e-4 ? 2 : 1).replace(/\.?0+$/, "") + "e-5";
+const bcol = (i, n) => `color-mix(in oklab, var(--hi) ${Math.round(100 * i / Math.max(1, n - 1))}%, var(--lo))`;
+let X = "t", M = "band";
+const last = s => [...D.sizes[s].rows].reverse().find(r => r.best && r.cov[0] >= .75 * r.cov[1]);  // headline: budgets with >= 75% of runs reported
+const fitOf = (s, y, x) => D.sizes[s].fits[`${M === "best" && y !== "U" ? y + "1" : y}@${x}`];
+
+// header
+{
+  const c = S.flatMap(s => D.sizes[s].cells), done = c.filter(x => x.state === "done").length, run = c.filter(x => x.state === "running").length;
+  const f = S.map(s => fitOf(s, "B", "t")), l20 = last("20m"), l50 = last("50m");
+  const ph = S.map((s, i) => { const fb = f[i], fl = fitOf(s, "lr", "t"); return fb ? `at ${NAME[s]} the near-optimal batch grows as C^${fb.b.toFixed(2)} and its learning rate as C^${fl ? fl.b.toFixed(2) : "?"}` : `${NAME[s]} needs more budgets with every run reported before it can be fit`; });
+  $("lede").textContent = `${f.some(x => x && x.prov) ? "Provisional: " : ""}${ph.join("; ")}, with C the rollout budget. Seed 0 is ${D.progress}% done; the second seed follows.`;
+  $("meta").textContent = `Built ${D.built} · ${D.pods.map(p => `${p.tag} ${p.state} (${p.pool}, ${p.runs} runs)`).join(" · ")}`;
+  const kf = [[D.progress + "%", "of seed-0 GPU-hours"], [done + "/108", "runs done"], [run, "running now"],
+    [l20 ? l20.best[2].toFixed(1) : "–", `20M best at ${l20 ? kfmt(l20.t) : "–"}`], [l50 ? l50.best[2].toFixed(1) : "–", `50M best at ${l50 ? kfmt(l50.t) : "–"}`], [D.seed1.planned, "seed-1 runs launched"]];
+  $("figs").innerHTML = kf.map(([b, s]) => `<div class="kf"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("");
+  $("s1").textContent = `${D.seed1.flagged} cells flagged so far, ${D.seed1.planned} launched, ${D.seed1.complete} finished.`;
+  $("blegend").innerHTML = D.sizes["20m"].prompts.map((p, i, a) => `<span><i style="background:${bcol(i, a.length)}"></i>${16 * p}</span>`).join("") + `<span><i style="background:var(--ink)"></i>best per budget</span>`;
+  S.forEach(s => { const cs = D.sizes[s].cells; $(s === "20m" ? "s20" : "s50").textContent = `${cs.filter(x => x.state === "done").length} done · ${cs.filter(x => x.state === "running").length} running · ${cs.filter(x => x.state === "queued").length} queued`; });
+}
+
+// shared plot frame: log x, linear or log y
+function frame(svg, W, H, xr, yr, ylog, xt, yt, xl, yl) {
+  const m = {l: 46, r: 12, t: 10, b: 30}, lx = Math.log10, xs = v => m.l + (lx(v) - lx(xr[0])) / (lx(xr[1]) - lx(xr[0])) * (W - m.l - m.r);
+  const ys = ylog ? v => H - m.b - (lx(v) - lx(yr[0])) / (lx(yr[1]) - lx(yr[0])) * (H - m.t - m.b) : v => H - m.b - (v - yr[0]) / (yr[1] - yr[0]) * (H - m.t - m.b);
+  let g = "";
+  xt.filter((v, i) => W > 520 || xt.length < 6 || i % 2 === 0).forEach(v => { const x = xs(v); g += `<line x1="${x}" x2="${x}" y1="${m.t}" y2="${H - m.b}" stroke="var(--grid)"/><text x="${x}" y="${H - m.b + 16}" text-anchor="middle">${xl(v)}</text>`; });
+  yt.forEach(v => { const y = ys(v); g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${y + 4}" text-anchor="end">${yl(v)}</text>`; });
+  return {xs, ys, m, g};
+}
+const logTicks = (lo, hi, base) => { const t = []; for (let e = Math.floor(Math.log10(lo)) - 1; e <= Math.ceil(Math.log10(hi)); e++) for (const k of base) { const v = k * 10 ** e; if (v >= lo * .999 && v <= hi * 1.001) t.push(v); } return t; };
+const rollTicks = (lo, hi) => [4096, 16384, 65536, 262144, 1048576, 2097152].filter(v => v >= lo * .99 && v <= hi * 1.01);
+
+function frontier(s) {
+  const el = $("f" + s), Z = D.sizes[s], W = el.clientWidth, H = el.clientHeight, n = Z.prompts.length;
+  const pts = Z.cells.flatMap(c => c.h.filter(q => q[0] > 0 && (X === "t" || q[2] > 0)));
+  if (!pts.length) { el.innerHTML = ""; return; }
+  const xv = q => X === "t" ? q[0] : q[2], xr = [Math.min(...pts.map(xv)), Math.max(...pts.map(xv))];
+  const ylo = Z.base ?? Math.floor(Math.min(...pts.map(q => q[1])) / 10) * 10, yhi = Math.ceil(Math.max(...pts.map(q => q[1])) / 10) * 10;  // bottom = the starting model's score
+  const yt = [ylo, ...Array.from({length: 12}, (_, i) => Math.ceil((ylo + 3) / 10) * 10 + 10 * i).filter(v => v <= yhi)];
+  const f = frame(el, W, H, xr, [ylo, yhi], false, X === "t" ? rollTicks(...xr) : logTicks(...xr, [1, 3]), yt, X === "t" ? kfmt : sci, v => v === ylo ? v.toFixed(1) : v);
+  let g = f.g + `<defs><clipPath id="c${s}"><rect x="${f.m.l}" y="${f.m.t}" width="${W - f.m.l - f.m.r}" height="${H - f.m.t - f.m.b}"/></clipPath></defs>`;
+  g += `<line x1="${f.m.l}" x2="${W - f.m.r}" y1="${f.ys(ylo)}" y2="${f.ys(ylo)}" stroke="var(--ink2)" stroke-dasharray="4 3"/><text x="${W - f.m.r}" y="${f.ys(ylo) - 6}" text-anchor="end">starting model ${ylo.toFixed(1)}%</text>`;
+  g += `<g clip-path="url(#c${s})">`; const hov = [];
+  Z.cells.forEach(c => { const i = Z.prompts.indexOf(c.p), q = c.h.filter(q => q[0] > 0 && xv(q) > 0); if (q.length < 2) return;
+    g += `<polyline fill="none" stroke="${bcol(i, n)}" stroke-width="1.3" stroke-opacity=".75" points="${q.map(p => f.xs(xv(p)).toFixed(1) + "," + f.ys(p[1]).toFixed(1)).join(" ")}"/>`;
+    q.forEach(p => hov.push([f.xs(xv(p)), f.ys(p[1]), c, p])); });
+  const fr = Z.rows.filter(r => r.best).map(r => { const c = Z.cells.find(c => c.B === r.best[0] && c.lr === r.best[1]), p = c.h.find(p => Math.abs(Math.log2(p[0] / r.t)) <= .125); return p ? [f.xs(xv(p)), f.ys(r.best[2]), r] : null; }).filter(Boolean);
+  g += `</g><polyline fill="none" stroke="var(--ink)" stroke-width="2" points="${fr.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ")}"/>`;
+  fr.forEach(([x, y, r]) => g += `<circle cx="${x}" cy="${y}" r="3.6" fill="${r.final ? "var(--ink)" : "var(--panel)"}" stroke="var(--ink)" stroke-width="1.6"/>`);
+  g += `<text x="${f.m.l + 4}" y="${f.m.t + 12}" text-anchor="start">pass@1 (%)</text><text x="${W - f.m.r}" y="${H - f.m.b - 6}" text-anchor="end">${X === "t" ? "rollouts" : "training TFLOPs"}</text>`;
+  el.innerHTML = `<svg>${g}</svg><div class="tip" hidden></div>`;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip");
+  svg.onmousemove = e => { const b = svg.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top; let best = null, d = 400;
+    hov.forEach(h => { const dd = (h[0] - mx) ** 2 + (h[1] - my) ** 2; if (dd < d) { d = dd; best = h; } });
+    if (!best) { tip.hidden = true; return; } const [x, y, c, p] = best; tip.hidden = false;
+    tip.innerHTML = `<b>B ${c.B} · η ${esc(lrf(c.lr))}</b><br>${p[1].toFixed(1)}% at ${kfmt(p[0])} rollouts<br>${sci(p[2])} TFLOPs · ${esc(c.state)}`;
+    tip.style.left = Math.min(x + 12, W - tip.offsetWidth - 4) + "px"; tip.style.top = Math.max(0, y - tip.offsetHeight - 8) + "px"; };
+  svg.onmouseleave = () => tip.hidden = true;
+}
+
+function fitPanel(id, y) {
+  const el = $(id), W = el.clientWidth, H = el.clientHeight, key = M === "best" && y !== "U" ? y + "1" : y;
+  const rows = S.flatMap(s => D.sizes[s].rows.filter(r => r.best && r.final).map(r => [s, r]));  // only budgets every run has reported
+  if (rows.length < 1) { el.innerHTML = `<svg><text x="8" y="20" text-anchor="start">Waiting for a budget every run has reported</text></svg>`; return; }
+  const xv = r => X === "t" ? r.t : r.tf, yv = r => key === "U" && M === "best" ? r.t / r.B1 : r[key];
+  let xr = [Math.min(...rows.map(([, r]) => xv(r))), Math.max(...rows.map(([, r]) => xv(r)))], ys = rows.map(([, r]) => yv(r));
+  if (xr[1] / xr[0] < 4) xr = [xr[0] / 1.5, xr[1] * 1.5];
+  let yr = [Math.min(...ys) / 1.25, Math.max(...ys) * 1.25];
+  const yt = y === "lr" ? [2.83e-5, 4e-5, 5.66e-5, 8e-5, 1.13e-4, 1.6e-4, 2.26e-4].filter(v => v >= yr[0] && v <= yr[1]) : y === "B" ? [16, 32, 64, 128, 256, 512, 1024, 2048, 4096].filter(v => v >= yr[0] && v <= yr[1]) : logTicks(...yr, [1, 3]);
+  const f = frame(el, W, H, xr, yr, true, X === "t" ? rollTicks(...xr) : logTicks(...xr, [1, 10]), yt.filter((v, i) => yt.length < 6 || i % 2 === 0), X === "t" ? kfmt : sci, y === "lr" ? lrf : y === "B" ? kfmt : sci);
+  let g = f.g, ly = 14;
+  S.forEach(s => { const pts = rows.filter(([z]) => z === s).map(([, r]) => r);
+    pts.forEach(r => g += `<circle cx="${f.xs(xv(r)).toFixed(1)}" cy="${f.ys(yv(r)).toFixed(1)}" r="3.2" fill="${COL[s]}" stroke="${COL[s]}" stroke-width="1.5" opacity="${r.t >= D.fit_min ? 1 : .35}"/>`);
+    const ft = D.sizes[s].fits[`${M === "best" && y === "U" ? "U" : key}@${X}`];
+    const fp = pts.filter(r => r.t >= D.fit_min);
+    if (ft && fp.length && !(M === "best" && y === "U")) { const a = Math.min(...fp.map(xv)), b = Math.max(...fp.map(xv)), Y = x => 10 ** (ft.a + ft.b * Math.log10(x));
+      g += `<line x1="${f.xs(a)}" y1="${f.ys(Y(a))}" x2="${f.xs(b)}" y2="${f.ys(Y(b))}" stroke="${COL[s]}" stroke-width="1.6" stroke-dasharray="5 3"/>`;
+      g += `<text x="${f.m.l + 6}" y="${f.m.t + ly}" text-anchor="start" style="fill:${COL[s]}">${NAME[s]} ∝ C^${ft.b.toFixed(2)} ±${ft.ci.toFixed(2)}, rms ${ft.rms.toFixed(2)}</text>`; ly += 15; } });
+  el.innerHTML = `<svg>${g}</svg>`;
+}
+
+function matrix(s, k) {
+  const Z = D.sizes[s], t = D.at[k], lrs = [...Z.lrs].reverse(), row = Z.rows[k];
+  const val = c => { const p = c.h.find(p => p[0] > 0 && Math.abs(Math.log2(p[0] / t)) <= .125); return p ? p[1] : null; };
+  const vs = Z.cells.map(val).filter(v => v != null), lo = Math.min(...vs), hi = Math.max(...vs), best = vs.length ? hi : null;
+  let h = `<div></div>` + Z.prompts.map(p => `<div class="h">${kfmt(16 * p)}</div>`).join("");
+  lrs.forEach(lr => { h += `<div class="r">${esc(lrf(lr))}</div>`; Z.prompts.forEach(p => { const c = Z.cells.find(c => c.p === p && c.lr === lr), v = val(c);
+    if (v == null) { h += `<div class="mc na">·</div>`; return; } const pct = hi > lo ? Math.round(8 + 80 * (v - lo) / (hi - lo)) : 50;
+    h += `<div class="mc${v === best ? " best" : v >= best - D.near ? " near" : ""}" title="B ${16 * p}, η ${lrf(lr)}: ${v.toFixed(1)}%" style="background:color-mix(in oklab, var(--heat) ${pct}%, var(--panel));color:${pct > 55 ? "var(--panel)" : "var(--ink)"}">${v.toFixed(0)}</div>`; }); });
+  const el = $("m" + s); el.innerHTML = h; el.style.gridTemplateColumns = `4.2em repeat(${Z.prompts.length},minmax(2.6em,1fr))`;
+  return row;
+}
+
+function board(s) {
+  const Z = D.sizes[s], lrs = [...Z.lrs].reverse(), st = {done: "var(--done)", running: "var(--z20)", queued: "var(--queue)", collapsed: "var(--bad)"};
+  let h = `<div></div>` + Z.prompts.map(p => `<div class="h">${kfmt(16 * p)}</div>`).join("");
+  lrs.forEach(lr => { h += `<div class="r">${esc(lrf(lr))}</div>`; Z.prompts.forEach(p => { const c = Z.cells.find(c => c.p === p && c.lr === lr), l = c.h.length ? c.h[c.h.length - 1] : null, fr = l ? l[0] / c.budget : 0;
+    h += `<div class="pc" style="--st:${st[c.state]}" title="B ${c.B}, η ${lrf(lr)}: ${c.state}${l ? `, ${kfmt(l[0])} of ${kfmt(c.budget)} rollouts, ${l[1].toFixed(1)}%` : ""}${c.pod ? ", " + c.pod : ""}"><b>${l ? l[1].toFixed(0) : "–"}</b><i style="width:calc(${Math.round(100 * fr)}% - 6px)"></i></div>`; }); });
+  const el = $("b" + s); el.innerHTML = h; el.style.gridTemplateColumns = `4.2em repeat(${Z.prompts.length},minmax(2.6em,1fr))`;
+}
+
+function table() {
+  let h = `<tr><th>budget</th>` + S.map(s => `<th>${NAME[s]} best</th><th>B·η of best</th><th>band B</th><th>band η</th><th>runs in</th>`).join("") + `</tr>`;
+  D.at.forEach((t, k) => { h += `<tr><td>${kfmt(t)}</td>` + S.map(s => { const r = D.sizes[s].rows[k];
+    return r.best ? `<td>${r.best[2].toFixed(1)}</td><td>${r.best[0]} · ${lrf(r.best[1])}</td><td>${Math.round(r.B)}</td><td>${lrf(r.lr)}</td><td>${r.cov[0]}/${r.cov[1]}${r.final ? "" : "*"}</td>` : `<td>–</td><td></td><td></td><td></td><td>${r.cov[0]}/${r.cov[1]}</td>`; }).join("") + `</tr>`; });
+  $("tab").innerHTML = h;
+}
+
+function fitsCap() {
+  const prov = S.some(s => Object.values(D.sizes[s].fits).some(f => f && f.prov));
+  const nf = S.map(s => D.sizes[s].rows.filter(r => r.best && r.final).length);
+  $("fitcap").textContent = `Only budgets that every run has reported are plotted (now ${nf[0]} for 20M and ${nf[1]} for 50M; more appear as the sweep finishes). Faded points are below ${kfmt(D.fit_min)} rollouts and stay out of the fit. Dashed lines are the power-law fits from ${kfmt(D.fit_min)}; the labels give the exponent with its 90% interval and the RMS error in log₁₀. C is ${X === "t" ? "the rollout budget" : "training TFLOPs"}.`;
+  $("boardcap").textContent = `Each cell shows its latest validation score, and the bar under it the share of its budget trained. Runs share GPUs inside four 4-GPU jobs; queued runs start as GPUs free up. ${D.pods.length} jobs active.`;
+}
+
+function draw() { S.forEach(frontier); [["fB", "B"], ["flr", "lr"], ["fU", "U"], ["fr", "r"]].forEach(([id, y]) => fitPanel(id, y)); fitsCap(); }
+const bud = $("bud"), def = Math.max(0, D.sizes["20m"].rows.map(r => !!r.best).lastIndexOf(true));
+bud.value = def;
+const setBud = () => { const k = +bud.value; $("budv").textContent = kfmt(D.at[k]) + " rollouts"; S.forEach(s => matrix(s, k)); };
+bud.oninput = setBud;
+document.querySelectorAll("[data-x]").forEach(b => b.onclick = () => { X = b.dataset.x; document.querySelectorAll("[data-x]").forEach(o => o.setAttribute("aria-pressed", o === b)); draw(); });
+document.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { M = b.dataset.m; document.querySelectorAll("[data-m]").forEach(o => o.setAttribute("aria-pressed", o === b)); draw(); });
+S.forEach(board); table(); setBud(); draw();
+const ro = new ResizeObserver(() => draw()); ["f20m", "fB"].forEach(id => ro.observe($(id)));
+}
+</script>

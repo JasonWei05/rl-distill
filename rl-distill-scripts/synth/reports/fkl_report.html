@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess 20M to big-model distillation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a lab report: the finding first, figures that carry it, every number checkable in a table.
+   IDEA: a calibration sheet: three bigger instruments tuned to read like the small one.
+   PICTURE: validation KL per student and learning rate, then pass@k against the 20M reference.
+   COLOUR and TYPE: white, ink, one warm-yellow slab behind the key figure; Manrope; sizes in the categorical order,
+   learning rates as light-to-dark steps of one hue.
+   LAYOUT: finding and key figures, KL curves, run table, pass@k, start-point table, checkpoints, setup. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#eef0f2);--soft:light-dark(#5b636c,#a3abb4);
+  --rule:light-dark(#e3e6e9,#2a3138);--slab:light-dark(#ffd84a,#5a4a10);--tile:light-dark(#f5f6f7,#181e24);--teacher:var(--ink);
+  --s50:light-dark(#257de0,#338ced);--s100:light-dark(#f47230,#e76624);--s200:light-dark(#00b894,#00a888);
+  --lr0:light-dark(#84b9f3,#1757ac);--lr1:light-dark(#338ced,#2370cd);--lr2:light-dark(#2370cd,#338ced);
+  --lr3:light-dark(#1757ac,#6aabf1);--lr4:light-dark(#0e3d7e,#b6d5f8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.08;margin:0 0 14px;text-wrap:balance;font-weight:700}
+h2{font-size:24px;line-height:1.2;margin:0 0 6px;font-weight:700;text-wrap:balance}
+p{max-width:70ch;margin:0 0 12px}.soft{color:var(--soft)}.note{font-size:14px;color:var(--soft)}
+.key{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:2px;margin:22px 0 0}
+.key div{padding:16px 18px;background:var(--tile)}.key div:first-child{background:var(--slab)}
+.key b{display:block;font-size:clamp(28px,4vw,40px);line-height:1.1;font-variant-numeric:tabular-nums}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;margin-top:14px}
+.fig{position:relative;min-height:280px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.panel h3{font-size:15px;margin:0 0 4px;font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0 0 6px;font-size:13px}
+.legend span{display:inline-flex;align-items:center;gap:7px}.legend svg{flex:none}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}
+.tabs button{font:600 14px Manrope,sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--rule);background:none;color:var(--ink);border-radius:6px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tabs button:focus-visible{outline:2px solid var(--s50);outline-offset:2px}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:8px 10px;font-size:13px;
+  line-height:1.45;white-space:nowrap;box-shadow:0 4px 14px #0002;display:none;z-index:2}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 10px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}th{font-weight:600}
+th:first-child,td:first-child{text-align:left}tr.strong td{font-weight:700}
+.scroll{overflow-x:auto}hr{border:0;border-top:1px solid var(--rule);margin:0}
+.axis text{fill:var(--soft);font-size:12px}.grid line{stroke:var(--rule)}
+ul{max-width:72ch;padding-left:20px}li{margin:4px 0}
+</style>
+</head>
+<body>
+<section class="band">
+  <h1 id="title">Distilling the 20M into bigger chess models</h1>
+  <p id="lede" class="soft"></p>
+  <div class="key" id="key"></div>
+</section>
+<hr>
+<section class="band">
+  <h2>Validation against the teacher, by learning rate</h2>
+  <p class="soft">On the 20M's samples of the 900 validation puzzles: forward KL (teacher to student, nats per sampled token, log scale),
+    the student's NLL of the teacher's tokens, and how often both models' most likely next token agree.</p>
+  <div class="tabs" id="val-tabs"></div>
+  <div class="grid3" id="valcurves"></div>
+</section>
+<hr>
+<section class="band">
+  <h2>Runs</h2>
+  <p class="soft">Bold: the run each size is evaluated with, the lowest validation KL at the latest step all its rates have reached.</p>
+  <div class="scroll"><table id="runs"></table></div>
+</section>
+<hr>
+<section class="band">
+  <h2>pass@k on each band's validation puzzles</h2>
+  <p class="soft">300 RL validation puzzles per band, 128 samples each at temperature 1. Solid: each size's evaluated run at its last step;
+    dashed: the same size before distillation; black: the 20M teacher.</p>
+  <div class="legend" id="legend-k"></div>
+  <p class="note" id="passk-note"></p>
+  <div class="grid3" id="passk"></div>
+</section>
+<hr>
+<section class="band">
+  <h2>Starting points, model by model</h2>
+  <p class="soft">pass@k from 128 samples per puzzle. Entropy and NLL are per sampled token of the model's own responses; tokens are sampled
+    tokens per response.</p>
+  <div class="tabs" id="band-tabs"></div>
+  <div class="scroll"><table id="start"></table></div>
+</section>
+<hr>
+<section class="band">
+  <h2>Checkpoints of the evaluated runs, sampled</h2>
+  <p class="soft">Every 500 steps, 32 samples of each validation puzzle (the last step: 128). Step 0 is the base; the black line is the 20M.</p>
+  <div class="tabs" id="ck-tabs"></div>
+  <div class="grid3" id="ckcurves"></div>
+</section>
+<hr>
+<section class="band">
+  <h2>Setup</h2>
+  <ul id="setup"></ul>
+</section>
+<script>
+{
+const D = __DATA__;
+const BANDS = ["B1", "B2", "B3"], SIZES = ["50m", "100m", "200m"];
+const SIZE_COLOR = {"50m": "var(--s50)", "100m": "var(--s100)", "200m": "var(--s200)"};
+/* One ramp step per peak lr, the same across panels: darker (light theme) for higher. */
+const LRS = [...new Set(D.runs.map(r => r.lr))].sort((a, b) => a - b);
+const lrColor = lr => `var(--lr${LRS.indexOf(lr) + 5 - LRS.length})`;
+const label = s => s.toUpperCase();
+const pct = x => (100 * x).toFixed(1);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const teacher = D.bases["20m"];
+const last = arr => arr[arr.length - 1];
+
+/* Each size's runs by learning rate. Two runs per size: the leader, the lowest current KL (the KL figures), and the
+   evaluated run, of the finished runs evaluated at their last step the lowest final KL (pass@k and checkpoints). */
+const bySize = Object.fromEntries(SIZES.map(s => [s, D.runs.filter(r => r.size === s).sort((a, b) => a.lr - b.lr)]));
+const live = s => bySize[s].filter(r => !r.stopped);
+const klAt = (r, step) => r.val.filter(v => v.step <= step).pop().fkl;
+const runEval = r => r.evals["128"] && r.evals["128"][r.steps];
+const lowestAt = (runs, step) => runs.reduce((a, b) => klAt(b, step(b)) < klAt(a, step(a)) ? b : a);
+const chosen = Object.fromEntries(SIZES.filter(s => live(s).length).map(s => [s, lowestAt(live(s), r => last(r.val).step)]));
+const chosenStep = s => last(chosen[s].val).step;
+const evaluatedRun = Object.fromEntries(SIZES.map(s => [s, live(s).filter(r => r.done && runEval(r))])
+  .filter(([, runs]) => runs.length).map(([s, runs]) => [s, lowestAt(runs, r => r.steps)]));
+const finalEval = s => evaluatedRun[s] && runEval(evaluatedRun[s]);
+
+function lineChart(el, series, o) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), tip = document.createElement("div");
+  tip.className = "tip"; el.replaceChildren(svg, tip);
+  const pts = series.flatMap(s => s.pts);
+  if (!pts.length) { svg.innerHTML = `<text x="8" y="24" fill="currentColor" font-size="13">No results yet</text>`; return; }
+  const fx = o.xlog ? Math.log2 : x => x, fy = o.ylog ? Math.log10 : y => y;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => fy(p[1]));
+  const x0 = fx(Math.min(...xs)), x1 = fx(Math.max(...xs));
+  let y0 = o.y0 ?? Math.min(...ys), y1 = Math.max(...ys);
+  const pad = (y1 - y0) * 0.06 || 0.01; y0 = o.y0 ?? y0 - pad; y1 += pad;
+  const draw = () => {
+    const W = el.clientWidth, H = el.clientHeight, m = {l: 50, r: 12, t: 10, b: 34}, narrow = W < 520;
+    const X = x => m.l + (fx(x) - x0) / (x1 - x0 || 1) * (W - m.l - m.r);
+    const Y = y => H - m.b - (fy(y) - y0) / (y1 - y0) * (H - m.t - m.b);
+    const yt = Array.from({length: 5}, (_, i) => y0 + (y1 - y0) * i / 4).map(v => o.ylog ? 10 ** v : v);
+    const xt = o.xticks.filter((_, i) => !narrow || i % 2 === 0);
+    svg.innerHTML = `<g class="grid">${yt.map(v => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}"/>`).join("")}</g>
+      <g class="axis">${yt.map(v => `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${o.yfmt(v)}</text>`).join("")}
+      ${xt.map(v => `<text x="${X(v)}" y="${H - m.b + 18}" text-anchor="middle">${v}</text>`).join("")}
+      <text x="${W - m.r}" y="${H - 2}" text-anchor="end">${o.xlabel}</text></g>
+      ${series.map(s => `<path d="${s.pts.map((p, i) => `${i ? "L" : "M"}${X(p[0])},${Y(p[1])}`).join("")}" fill="none"
+        stroke="${s.color}" stroke-width="2" stroke-dasharray="${s.dash ? "5 4" : ""}" stroke-linejoin="round"/>`).join("")}
+      ${series.filter(s => s.marks).flatMap(s => s.pts.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4" fill="${s.color}"
+        stroke="var(--bg)" stroke-width="2"/>`)).join("")}
+      <line class="cross" stroke="var(--soft)" stroke-width="1" y1="${m.t}" y2="${H - m.b}" visibility="hidden"/>`;
+    const cross = svg.querySelector(".cross"), all = [...new Set(xs)].sort((a, b) => a - b);
+    svg.onpointermove = e => {
+      const px = e.offsetX, near = all.reduce((a, b) => Math.abs(X(b) - px) < Math.abs(X(a) - px) ? b : a);
+      cross.setAttribute("x1", X(near)); cross.setAttribute("x2", X(near)); cross.setAttribute("visibility", "visible");
+      const rows = series.map(s => [s, s.pts.find(p => p[0] === near)]).filter(r => r[1]);
+      tip.innerHTML = `<b>${o.xname} ${near}</b><br>` + rows.map(([s, p]) => `${esc(s.name)}: ${o.yfmt(p[1])}`).join("<br>");
+      tip.style.display = "block";
+      tip.style.left = Math.min(X(near) + 12, W - tip.offsetWidth - 4) + "px"; tip.style.top = m.t + "px";
+    };
+    svg.onpointerleave = () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); };
+  };
+  new ResizeObserver(draw).observe(el);
+}
+
+const swatch = (color, dash) => `<svg width="26" height="10"><line x1="1" x2="25" y1="5" y2="5" stroke="${color}" stroke-width="2"
+  stroke-dasharray="${dash ? "5 4" : ""}"/></svg>`;
+const legend = items => items.map(([name, color, dash]) => `<span>${swatch(color, dash)}${esc(name)}</span>`).join("");
+const panels = (id, keys, title, render) => {
+  const host = document.getElementById(id);
+  host.innerHTML = keys.map(k => `<div class="panel"><h3>${title(k)}</h3><div class="legend"></div><div class="fig"></div></div>`).join("");
+  host.querySelectorAll(".panel").forEach((p, i) => render(p.querySelector(".fig"), keys[i], p.querySelector(".legend")));
+};
+const tabs = (id, options, onPick) => {
+  const host = document.getElementById(id);
+  host.innerHTML = options.map(([k, name], i) => `<button type="button" data-k="${k}" aria-pressed="${!i}">${name}</button>`).join("");
+  host.onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    host.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+    onPick(b.dataset.k);
+  };
+  onPick(options[0][0]);
+};
+
+/* Headline and key figures. */
+const sizes = SIZES.filter(s => chosen[s]);
+const evaluated = sizes.filter(finalEval);
+const liveRuns = D.runs.filter(r => !r.stopped);
+const allDone = liveRuns.length && liveRuns.every(r => r.done);
+if (sizes.length) {
+  const slowest = Math.min(...liveRuns.map(r => last(r.val).step)), total = Math.max(...D.runs.map(r => r.steps));
+  const kl = s => klAt(chosen[s], chosenStep(s));
+  const lowest = D.runs.map(r => ({...last(r.val), size: r.size, lr_label: r.lr_label})).reduce((a, b) => b.fkl < a.fkl ? b : a);
+  document.getElementById("title").textContent = evaluated.length === sizes.length
+    ? `Distilled students start within ${Math.max(...evaluated.flatMap(s => BANDS.map(b =>
+        Math.abs(100 * (finalEval(s)[b].pass[0] - teacher[b].pass[0]))))).toFixed(1)} points of the 20M on every band`
+    : `Forward KL to the 20M is down to ${lowest.fkl.toFixed(4)} nats per token (${label(lowest.size)}, lr ${lowest.lr_label}, ` +
+      `step ${lowest.step})` + (allDone ? "" : `; the slowest run is at step ${slowest} of ${total}`);
+  document.getElementById("lede").textContent = `Off-policy forward KL over the full 85-word vocabulary, on ${(D.traces.train.B1.rows +
+    D.traces.train.B2.rows + D.traces.train.B3.rows).toLocaleString()} samples of the 20M (B1 to B3 RL puzzles); batch 64, ${total} steps, ` +
+    `three to four peak learning rates per student.`;
+  document.getElementById("key").innerHTML = sizes.map(s => {
+    const r = chosen[s], e = finalEval(s), er = evaluatedRun[s];
+    const gap = e && BANDS.map(b => 100 * (e[b].pass[0] - teacher[b].pass[0])).map(g => (g >= 0 ? "+" : "") + g.toFixed(1)).join(" / ");
+    return `<div><b>${kl(s).toFixed(4)}</b>${label(s)} val KL, lr ${r.lr_label} (step ${chosenStep(s)}${r.done ? ", done" : ""}): the lowest of its rates` +
+      (gap ? `; pass@1 minus 20M on B1 / B2 / B3, lr ${er.lr_label}: ${gap}` : "") + `</div>`;
+  }).join("");
+}
+
+/* Validation curves: a panel per size, a line per learning rate. */
+const VAL = [["fkl", "Forward KL", v => v.toFixed(3), true], ["nll", "NLL of teacher tokens", v => v.toFixed(3), false],
+  ["agree", "Top-token agreement", v => pct(v) + "%", false]];
+tabs("val-tabs", VAL.map(v => [v[0], v[1]]), key => {
+  const [, , fmt, ylog] = VAL.find(v => v[0] === key);
+  panels("valcurves", SIZES.filter(s => bySize[s].length), s => `${label(s)} student`, (el, s, leg) => {
+    const series = bySize[s].map(r => ({name: `lr ${r.lr_label}${r.stopped ? " (stopped)" : ""}`, color: lrColor(r.lr), pts: r.val.filter(v => v.step > 0).map(v => [v.step, v[key]])}));
+    leg.innerHTML = legend(series.map(x => [x.name, x.color]));
+    lineChart(el, series, {xticks: [0, 1000, 2000, 3000, 4000, 5000], xlabel: "step", xname: "step", yfmt: fmt, ylog});
+  });
+});
+
+/* Run table. */
+document.getElementById("runs").innerHTML = `<thead><tr><th>Student</th><th>Peak lr</th><th>Step</th><th>Val KL</th><th>Lowest KL</th>
+  <th>NLL</th><th>Agreement</th><th>Status</th></tr></thead><tbody>${SIZES.flatMap(s => bySize[s].map(r => {
+    const v = last(r.val);
+    return `<tr class="${chosen[s] === r ? "strong" : ""}"><td>${label(s)}</td><td>${r.lr_label}</td><td>${v.step} / ${r.steps}</td>
+      <td>${v.fkl.toFixed(4)}</td><td>${Math.min(...r.val.map(x => x.fkl)).toFixed(4)}</td><td>${v.nll.toFixed(4)}</td>
+      <td>${pct(v.agree)}%</td><td>${r.done ? "done" : r.stopped ? "stopped: dominated" : "training"}</td></tr>`;
+  })).join("")}</tbody>`;
+
+/* pass@k curves. */
+const K = Array.from({length: 64}, (_, i) => i + 1);
+document.getElementById("legend-k").innerHTML = legend([["20M teacher", "var(--teacher)"],
+  ...SIZES.flatMap(s => [[`${label(s)} distilled`, SIZE_COLOR[s]], [`${label(s)} base`, SIZE_COLOR[s], true]])]);
+document.getElementById("passk-note").textContent = evaluated.length === SIZES.length ? "" :
+  `Distilled students appear once their run finishes and is evaluated (${evaluated.length} of ${SIZES.length} so far).`;
+panels("passk", BANDS, b => b, (el, b) => lineChart(el, [
+  ...(teacher ? [{name: "20M teacher", color: "var(--teacher)", pts: K.map(k => [k, teacher[b].pass[k - 1]])}] : []),
+  ...SIZES.flatMap(s => [
+    D.bases[s] && {name: `${label(s)} base`, color: SIZE_COLOR[s], dash: true, pts: K.map(k => [k, D.bases[s][b].pass[k - 1]])},
+    finalEval(s) && {name: `${label(s)} distilled`, color: SIZE_COLOR[s], pts: K.map(k => [k, finalEval(s)[b].pass[k - 1]])}]).filter(Boolean)],
+  {xlog: true, xticks: [1, 2, 4, 8, 16, 32, 64], xlabel: "k", xname: "k", y0: 0, yfmt: v => pct(v) + "%"}));
+
+/* Start-point table. */
+const COLS = [["pass@1", r => pct(r.pass[0])], ["pass@8", r => pct(r.pass[7])], ["pass@64", r => pct(r.pass[63])],
+  ["first move", r => pct(r.first_move)], ["entropy", r => r.entropy.toFixed(3)], ["NLL", r => r.nll.toFixed(3)], ["tokens", r => r.tokens.toFixed(0)]];
+const models = [["20M teacher", teacher, "strong"],
+  ...SIZES.flatMap(s => [[`${label(s)} base`, D.bases[s]], [`${label(s)} distilled, lr ${evaluatedRun[s] && evaluatedRun[s].lr_label}`, finalEval(s)]])].filter(m => m[1]);
+tabs("band-tabs", BANDS.map(b => [b, b]), b => {
+  document.getElementById("start").innerHTML = `<thead><tr><th>Model</th>${COLS.map(c => `<th>${c[0]}</th>`).join("")}</tr></thead>
+    <tbody>${models.map(([name, r, cls]) => `<tr class="${cls || ""}"><td>${name}</td>${COLS.map(c => `<td>${c[1](r[b])}</td>`).join("")}</tr>`).join("")}</tbody>`;
+});
+
+/* Checkpoints of the evaluated runs. */
+const CK = [["p1", "pass@1", r => r.pass[0], v => pct(v) + "%"], ["p32", "pass@32", r => r.pass[31], v => pct(v) + "%"],
+  ["entropy", "Own-sample entropy", r => r.entropy, v => v.toFixed(3)], ["tokens", "Tokens per response", r => r.tokens, v => v.toFixed(0)]];
+const ckPoints = (s, b, get) => {
+  const r = evaluatedRun[s], pts = D.bases[s] ? [[0, get(D.bases[s][b])]] : [];
+  for (const [step, e] of Object.entries((r && r.evals["32"]) || {})) if (+step < r.steps) pts.push([+step, get(e[b])]);
+  if (finalEval(s)) pts.push([r.steps, get(finalEval(s)[b])]);
+  return pts.sort((p, q) => p[0] - q[0]);
+};
+tabs("ck-tabs", CK.map(c => [c[0], c[1]]), key => {
+  const [, , get, fmt] = CK.find(c => c[0] === key);
+  panels("ckcurves", BANDS, b => b, (el, b, leg) => {
+    const series = [
+      ...(teacher ? [{name: "20M teacher", color: "var(--teacher)", dash: true, pts: [[0, get(teacher[b])], [5000, get(teacher[b])]]}] : []),
+      ...sizes.filter(s => evaluatedRun[s]).map(s => ({name: `${label(s)} lr ${evaluatedRun[s].lr_label}`, color: SIZE_COLOR[s], marks: true, pts: ckPoints(s, b, get)}))];
+    leg.innerHTML = legend(series.map(x => [x.name, x.color, x.dash]));
+    lineChart(el, series, {xticks: [0, 1000, 2000, 3000, 4000, 5000], xlabel: "step", xname: "step", yfmt: fmt});
+  });
+});
+
+/* Setup. */
+const tr = D.traces;
+document.getElementById("setup").innerHTML = [
+  `Teacher: the 20M 5B base (pretrained on 5B tokens, SFT step 1875). Students start from the 50M, 100M and 200M 5B bases.`,
+  `Train traces: ${BANDS.map(b => `${tr.train[b].rows.toLocaleString()} ${b}`).join(", ")}: every RL train puzzle of the band sampled ` +
+    `4 times by the 20M, a random 7,467 a fifth time (its score on them: ${BANDS.map(b => `${b} ${pct(tr.train[b].teacher_score)}%`).join(", ")}). ` +
+    `Validation: one sample of each band's 300 RL val puzzles.`,
+  `Loss: forward KL, the sum over the 85 words of p_teacher (log p_teacher - log p_student), at the sampled response tokens only ` +
+    `(not the prompt or the environment's replies), averaged per token; the teacher's distributions are recomputed per batch.`,
+  `Optimisation: batch 64 traces (the SFT batch), 5000 steps (one pass), AdamW (0.9, 0.95), weight decay 0.01 off the norms, clip 1.0, ` +
+    `bf16 compute on fp32 weights; 100 warmup steps, cosine to 1% of the peak. Peak rates: ${SIZES.filter(s => bySize[s].length)
+      .map(s => `${label(s)} ${bySize[s].map(r => r.lr_label).join(", ")}`).join("; ")}.`,
+  `Evaluation: fkl_eval.py, temperature 1, the RL decode settings; pass@k by the unbiased estimator.`,
+  `Code: branch jiahaoz-fkl, rl-distill-scripts/synth/fkl_traces.py, fkl.py, fkl_eval.py, reports/fkl_report.py.`].map(x => `<li>${x}</li>`).join("");
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Same-size distillation ablation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE an experiment readout for colleagues: does the same-size distillation stop short of its teacher because of the recipe?
+   PICTURE per teacher, the student's reverse KL and pass@1 against training step, three recipes on shared axes
+   TYPE / COLOUR the main B3 page's: Overpass, land ground, contour rules */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6edf0);--ink2:light-dark(#4d5d66,#9fb1b9);
+--contour:light-dark(#a8551b,#d39062);--panel:light-dark(#ffffff,#112631);--edge:light-dark(#e2dfcf,#23404d);
+--orig:light-dark(#13242e,#e6edf0);--rkl:light-dark(#e3601b,#f0803f);--long:light-dark(#00957a,#1fbf9c);--fkl:light-dark(#2f6fd6,#5b9bf0);--hot:light-dark(#b0287a,#e05aa8)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(22px,3vw,40px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(30px,4vw,42px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px}
+.lede{font-size:17px;max-width:75ch;margin:0}
+.meta{font-size:13px;color:var(--ink2);margin-top:8px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:10px;margin-top:18px}
+.kf{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
+.kf b{display:block;font-size:24px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.kf span{font-size:13px;color:var(--ink2)}
+.chip{display:inline-flex;align-items:center;gap:7px;font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--edge);border-radius:999px;padding:5px 11px;min-height:36px;cursor:pointer}
+.chip[aria-pressed=false]{opacity:.45}
+.chip:focus-visible{outline:2px solid var(--contour);outline-offset:2px}
+.sec{margin-top:clamp(22px,3.5vw,40px)}
+.sec>h2{font-size:19px;font-weight:800;margin:0 0 4px}
+.cap{font-size:14px;color:var(--ink2);margin:0 0 8px;max-width:95ch}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--ink2);margin:4px 0 10px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:12px 12px 4px}
+.card h3{font-size:14px;font-weight:800;margin:0 0 2px}
+.fig{position:relative;height:230px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+svg text{font:12px Overpass,sans-serif;fill:var(--ink2);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.12);min-width:200px;z-index:3}
+.tip .t{font-weight:800}
+.tip .r{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:6px;align-items:center;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;width:100%;min-width:860px}
+th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--edge);white-space:nowrap}
+th{font-weight:800}
+td.n,th.n{text-align:right}
+th.grp{text-align:center;border-bottom:2px solid var(--edge)}
+.notes{columns:2 26em;column-gap:32px;font-size:15px}
+.notes p{margin:0 0 10px;break-inside:avoid}
+</style></head><body>
+
+<div class="band"><div class="wrap">
+  <h1>Same-size distillation: which recipe gets the student to its teacher?</h1>
+  <p class="lede" id="lede"></p>
+  <p class="meta" id="meta"></p>
+  <div class="figs" id="figs"></div>
+
+  <div class="sec">
+    <h2>KL from the student to its teacher</h2>
+    <p class="cap" id="klCap"></p>
+    <div class="legend" id="klLegend"></div>
+    <div class="grid" id="klGrid"></div>
+  </div>
+
+  <div class="sec">
+    <h2>Student pass@1</h2>
+    <p class="cap">Validation pass@1 (300 B3 puzzles × 32 samples, smoothed over neighbouring validations). The dash-dot line is the teacher's own score: a student that matched its teacher would end on it.</p>
+    <div class="legend" id="pLegend"></div>
+    <div class="grid" id="pGrid"></div>
+  </div>
+
+  <div class="sec">
+    <h2>Every run at steps 500 and 1,000, and now</h2>
+    <p class="cap">KL is the mean over the logged block ending at that step; "gap" is the teacher's pass@1 minus the student's at the latest validation.</p>
+    <div class="scroll"><table id="tbl"></table></div>
+  </div>
+
+  <div class="sec">
+    <h2>Setup</h2>
+    <div class="notes">
+      <p><b>Pairs.</b> Six same-size pairs from the main page's "same size, different start" comparison. Teachers are the original 50M and 100M 5B bases and their B3 RL checkpoints (the base, a mid checkpoint and the strongest). Each student is the forward-KL student of the same size, the base distilled from the 20M, which starts at the 20M's level with no RL. All runs are on-policy distillation at mb 128 (128 rollouts per step, one update per step), lr 1.13e-4 with 10 warmup updates, and validation every 25 steps.</p>
+      <p><b>Original.</b> The sampled-token policy gradient used throughout the main page: each response token gets the advantage clip(log q − log p, ±5), where p is the student and q the teacher, with the PPO-clip/TIS loss. Its logged <code>distill/k1</code> is the token mean of log p − log q at the sampled token. Under the student's own samples, its expectation is the exact reverse KL.</p>
+      <p><b>Exact reverse KL.</b> The loss is the full-vocabulary KL(p‖q) = Σ<sub>v</sub> p(v)(log p(v) − log q(v)), averaged over the response tokens of the student's own rollouts and minimised directly by its gradient (85-word vocabulary, so this is exact). It runs 500 steps with otherwise the same recipe. Logged as <code>distill/rkl</code>.</p>
+      <p><b>Exact reverse KL with lr decay.</b> The exact reverse-KL run with the learning rate decayed after its 10 warmup updates on a cosine, from 1.13e-4 to 10% of it at step 500. Otherwise identical, so the gap to the constant-lr exact reverse-KL run is the effect of the decay alone.</p>
+      <p><b>Exact reverse KL at a higher lr.</b> The exact reverse-KL run with a constant lr of 2× (2.26e-4), 4× (4.52e-4), 8× (9.04e-4) or 15× (1.70e-3) the usual 1.13e-4, the same 10 warmup updates, 500 steps. A run is stopped early if it falls below half its first validation's score.</p>
+      <p><b>Off-policy, then on-policy.</b> 1,000 steps. For the first 200 or 500 steps the 128 rollouts per step are sampled from the teacher, and the loss is the exact full-vocabulary forward KL on its sequences, KL(q‖p) = Σ<sub>v</sub> q(v)(log q(v) − log p(v)) (off-policy distillation, logged as <code>distill/fkl</code>). For the remaining steps the rollouts are sampled from the student, and the loss is the exact reverse KL on them (on-policy, <code>distill/rkl</code>). The lr warms up over 10 updates at the start of each phase, and the Adam state carries over. The same lr and batch size are used as everywhere else.</p>
+      <p><b>2,000 steps.</b> The original run resumed from its step-500 checkpoint (weights, Adam state, sampler) and continued to 2,000 steps. The learning rate is constant after warmup, so this is the same run as one launched for 2,000 steps.</p>
+    </div>
+  </div>
+</div></div>
+
+<script>{
+const D = __DATA__;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+// recipes: [key, name, colour, dash (the schedule: on-policy throughout solid, 200 / 500 off-policy steps first dashed / dotted)]
+const V = [["orig", "k1, 500 steps (original)", "--orig", ""], ["s2000", "k1, continued to 2,000 steps", "--long", ""],
+  ["rkl", "exact reverse KL, on-policy, 500 steps", "--rkl", ""],
+  ["rkl_cos", "exact reverse KL, cosine lr decay to 10%, 500 steps", "--rkl", "7 4"],
+  ["rkl_lr2x", "exact reverse KL, 2× lr, 500 steps", "--hot", ""],
+  ["rkl_lr4x", "exact reverse KL, 4× lr, 500 steps", "--hot", "1.5 3.5"],
+  ["rkl_lr8x", "exact reverse KL, 8× lr, 500 steps", "--hot", "7 4"],
+  ["rkl_lr15x", "exact reverse KL, 15× lr, 500 steps", "--hot", "3 2"],
+  ["off200", "forward KL off-policy 200 steps, then reverse KL on-policy 800", "--fkl", "7 4"],
+  ["off500", "forward KL off-policy 500 steps, then reverse KL on-policy 500", "--fkl", "1.5 3.5"]];
+const shown = new Set(V.map(v => v[0]));
+const sw = (c, dash) => `<svg width="26" height="8" style="vertical-align:middle;overflow:visible" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" stroke="var(${c})" stroke-width="2.5" ${dash ? `stroke-dasharray="${dash}"` : ""}/></svg>`;
+const title = p => `${p.size.toUpperCase()} ${p.tr ? (p.tr >= 1e6 ? (p.tr / 1e6).toFixed(1) + "M" : Math.round(p.tr / 1e3) + "k") + "-rollout RL checkpoint" : "base (no RL)"} → ${p.size.toUpperCase()} student · teacher ${p.teacher.toFixed(1)}`;
+const at = (c, st) => { const q = c.filter(x => x[0] <= st); return q.length && st - q[q.length - 1][0] < 50 ? q[q.length - 1][1] : null; };
+const last = c => c.length ? c[c.length - 1] : null;
+// the continuation is the original run up to step 500: draw it from there
+const series = (p, v, key) => v === "s2000" && p.runs.s2000[key].length ? [...p.runs.orig[key].filter(q => q[0] <= 500), ...p.runs.s2000[key]] : p.runs[v][key];
+
+function chart(fig, p, key) {
+  const svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
+  const logY = key === "kl", lines = V.map(([v]) => shown.has(v) ? series(p, v, key) : []), ys = lines.flat().map(q => q[1]).filter(y => !logY || y > 0);
+  if (key === "pass") ys.push(p.teacher);
+  if (!ys.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">No data yet</text>`; return; }
+  const M = {l: 40, r: 10, t: 8, b: 22}, X = st => M.l + st / 2000 * (W - M.l - M.r);
+  const t = y => logY ? Math.log10(y) : y;
+  let y0 = logY ? Math.floor(Math.log10(Math.min(...ys)) * 4) / 4 : Math.floor((Math.min(...ys) - 1) / 5) * 5;
+  let y1 = logY ? Math.ceil(Math.log10(Math.max(...ys)) * 4) / 4 : Math.ceil((Math.max(...ys) + 1) / 5) * 5;
+  const Y = y => M.t + (1 - (t(y) - y0) / (y1 - y0)) * (H - M.t - M.b);
+  const ticks = logY ? [0.02, 0.03, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2].filter(v => Math.log10(v) >= y0 - 1e-9 && Math.log10(v) <= y1 + 1e-9)
+    : Array.from({length: Math.floor((y1 - y0) / 5) + 1}, (_, i) => y0 + 5 * i);
+  let s = ticks.map(v => `<line x1="${M.l}" x2="${W - M.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--contour)" stroke-opacity=".18"/><text x="${M.l - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join("");
+  s += [0, 500, 1000, 1500, 2000].map(st => `<line x1="${X(st)}" x2="${X(st)}" y1="${M.t}" y2="${H - M.b}" stroke="var(--contour)" stroke-opacity="${st === 500 ? .35 : .08}"/><text x="${X(st)}" y="${H - 6}" text-anchor="middle">${st}</text>`).join("")
+    + `<line x1="${X(200)}" x2="${X(200)}" y1="${M.t}" y2="${H - M.b}" stroke="var(--contour)" stroke-opacity=".2" stroke-dasharray="3 3"/>`;
+  if (key === "pass") s += `<line x1="${M.l}" x2="${W - M.r}" y1="${Y(p.teacher)}" y2="${Y(p.teacher)}" stroke="var(--ink2)" stroke-width="1.4" stroke-dasharray="9 3 2 3"/><text x="${W - M.r}" y="${Y(p.teacher) - 5}" text-anchor="end">teacher ${p.teacher.toFixed(1)}</text>`;
+  V.forEach(([, , c, d], k) => { const q = lines[k].filter(x => !logY || x[1] > 0); if (q.length < 2) return;
+    s += `<path d="${q.map((x, i) => (i ? "L" : "M") + X(x[0]).toFixed(1) + "," + Y(x[1]).toFixed(1)).join("")}" fill="none" stroke="var(${c})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${d ? `stroke-dasharray="${d}"` : ""}/>`; });
+  s += `<line class="xh" y1="${M.t}" y2="${H - M.b}" stroke="var(--ink2)" visibility="hidden"/>`;
+  svg.innerHTML = s;
+  let tip = fig.querySelector(".tip"); if (!tip) { tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; fig.append(tip); }
+  const xh = svg.querySelector(".xh");
+  svg.onpointermove = e => { const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W, st = (px - M.l) / (W - M.l - M.r) * 2000;
+    if (st < 0 || st > 2000) { tip.hidden = true; xh.setAttribute("visibility", "hidden"); return; }
+    xh.setAttribute("x1", px); xh.setAttribute("x2", px); xh.setAttribute("visibility", "visible");
+    const rows = V.map(([v, n, c, d], k) => { const y = lines[k].length ? at(lines[k], st) : null; return y == null ? "" : `<div class="r">${sw(c, d)}<span>${n}</span><span>${logY ? y.toFixed(3) : y.toFixed(1)}</span></div>`; }).join("");
+    tip.innerHTML = `<div class="t">step ${Math.round(st / 25) * 25}${key === "pass" ? ` · teacher ${p.teacher.toFixed(1)}` : ""}</div>` + (rows || `<div>no run here</div>`);
+    tip.hidden = false; const tw = tip.offsetWidth, fx = e.clientX - b.left; tip.style.left = Math.max(0, Math.min(b.width - tw, fx > b.width / 2 ? fx - tw - 14 : fx + 14)) + "px"; tip.style.top = "8px"; };
+  svg.onpointerleave = () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); };
+}
+
+function header() {
+  const med = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : NaN; };
+  const orig = D.pairs.map(p => [at(p.runs.orig.kl, 500), at(p.runs.orig.pass, 500)]);
+  const rkl = D.pairs.map(p => last(p.runs.rkl.kl)), long = D.pairs.map(p => last(p.runs.s2000.pass));
+  const gapO = med(D.pairs.map((p, i) => p.teacher - orig[i][1])), gapL = med(D.pairs.map(p => p.teacher - (last(series(p, "s2000", "pass")) || [0, NaN])[1]));
+  const stepL = med(long.map(q => q && q[0])), stepR = med(rkl.map(q => q && q[0]));
+  const doneR = D.pairs.filter(p => p.runs.rkl.done).length, doneL = D.pairs.filter(p => p.runs.s2000.done).length;
+  $("lede").textContent = `Six same-size pairs: the original 500-step distillation ends a median ${gapO.toFixed(1)} points of pass@1 below its teacher, with the reverse KL still falling. Continued (median step ${stepL}), the gap is ${gapL.toFixed(1)}. The exact reverse-KL loss is at a median step ${stepR}; compare its KL and pass@1 with the original's at the same step below.`;
+  const doneH = D.pairs.reduce((a, p) => a + V.filter(([v]) => v.startsWith("off") && p.runs[v].done).length, 0);
+  $("meta").textContent = `Updated ${D.built} · exact reverse KL ${doneR} / 6 finished · 2,000 steps ${doneL} / 6 · off-policy then on-policy ${doneH} / 12 · lr decay ${D.pairs.filter(p => p.runs.rkl_cos.done).length} / 6 · higher lr ${D.pairs.reduce((a, p) => a + ["rkl_lr2x", "rkl_lr4x", "rkl_lr8x", "rkl_lr15x"].filter(v => p.runs[v].done).length, 0)} / 24`;
+  const kf = [[med(orig.map(x => x[0])).toFixed(3), "median KL, original at 500"], [gapO.toFixed(1), "median gap to teacher at 500"],
+    [med(D.pairs.map(p => (last(series(p, "s2000", "kl")) || [0, NaN])[1])).toFixed(3), `median KL, long run now (step ${stepL})`], [gapL.toFixed(1), "median gap, long run now"]];
+  const same = D.pairs.map(p => { const r = last(p.runs.rkl.kl); return r ? [r[1], at(p.runs.orig.kl, r[0]), (last(p.runs.rkl.pass) || [0, NaN])[1] - at(p.runs.orig.pass, last(p.runs.rkl.pass)[0])] : [NaN, NaN, NaN]; });
+  kf.push([`${med(same.map(x => x[0])).toFixed(3)} vs ${med(same.map(x => x[1])).toFixed(3)}`, `median KL at step ${stepR}: exact reverse KL vs original`],
+    [(med(same.map(x => x[2])) >= 0 ? "+" : "") + med(same.map(x => x[2])).toFixed(1), `median pass@1, exact reverse KL minus original at the same step`]);
+  const cos = D.pairs.filter(p => p.runs.rkl_cos.done).map(p => last(p.runs.rkl_cos.pass)[1] - last(p.runs.rkl.pass)[1]);
+  [2, 4, 8, 15].forEach(m => { const d = D.pairs.filter(p => p.runs[`rkl_lr${m}x`].done).map(p => last(p.runs[`rkl_lr${m}x`].pass)[1] - last(p.runs.rkl.pass)[1]);
+    if (d.length) kf.push([(med(d) >= 0 ? "+" : "") + med(d).toFixed(1), `median pass@1 at step 500, ${m}× lr minus 1× (${d.length} of 6)`]); });
+  if (cos.length) kf.push([(med(cos) >= 0 ? "+" : "") + med(cos).toFixed(1), `median pass@1 at step 500, lr decay minus constant lr (${cos.length} of 6)`]);
+  V.filter(([v]) => v.startsWith("off") || v === "s2000").forEach(([v, n]) => { const x = D.pairs.map(p => at(series(p, v, "pass"), 1000)).filter(y => y != null);
+    if (x.length) kf.push([med(x).toFixed(1), `${n}: median pass@1 at step 1,000 (${x.length} of 6)`]); });
+  $("figs").innerHTML = kf.map(([b, s]) => `<div class="kf"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("");
+  $("klCap").textContent = `Token mean over the student's own rollouts during training, averaged over blocks of ${D.block} steps, log scale. The original and the 2,000-step run log the sampled-token estimate (log p − log q at the sampled token, whose expectation is the exact KL); the exact reverse-KL run logs the exact value. The off-policy-then-on-policy runs log the exact forward KL on the teacher's samples in their off-policy phase (not the same quantity as the others' reverse KL), then the exact reverse KL after the switch (the faint lines at 200 and 500): compare them there.`;
+}
+
+function table() {
+  const f = (v, d) => v == null || !Number.isFinite(v) ? "–" : v.toFixed(d);
+  $("tbl").innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher</th><th>Recipe</th><th class="n">KL @500</th><th class="n">pass@1 @500</th><th class="n">KL @1000</th><th class="n">pass@1 @1000</th><th class="n">Latest step</th><th class="n">pass@1</th><th class="n">Gap</th></tr></thead><tbody>` +
+    D.pairs.map(p => V.filter(([v]) => series(p, v, "pass").length).map(([v, n, c, d], i) => { const kl = series(p, v, "kl"), ps = series(p, v, "pass"), l = last(ps);
+      return `<tr><td>${i ? "" : esc(title(p).split(" · ")[0])}</td><td class="n">${i ? "" : p.teacher.toFixed(1)}</td><td>${sw(c, d)} ${esc(n)}</td>
+      <td class="n">${f(at(kl, 500), 3)}</td><td class="n">${f(at(ps, 500), 1)}</td><td class="n">${f(at(kl, 1000), 3)}</td><td class="n">${f(at(ps, 1000), 1)}</td>
+      <td class="n">${l[0]}</td><td class="n">${f(l[1], 1)}</td><td class="n">${f(p.teacher - l[1], 1)}</td></tr>`; }).join("")).join("") + "</tbody>";
+}
+
+function render() {
+  [["kl", "klGrid", "klLegend"], ["pass", "pGrid", "pLegend"]].forEach(([key, grid, legend]) => {
+    $(legend).innerHTML = V.map(([v, n, c, d]) => `<button type="button" class="chip" data-v="${v}" aria-pressed="${shown.has(v)}">${sw(c, d)}${esc(n)}</button>`).join("")
+      + (key === "pass" ? `<span>${sw("--ink2", "9 3 2 3")}teacher</span>` : "");
+    $(legend).onclick = e => { const b = e.target.closest("button"); if (!b) return; shown.has(b.dataset.v) ? shown.delete(b.dataset.v) : shown.add(b.dataset.v); render(); };
+    $(grid).innerHTML = D.pairs.map((p, i) => `<div class="card"><h3>${esc(title(p))}</h3><div class="fig" id="${key}${i}"><svg role="img" aria-label="${esc(title(p))}: ${key === "kl" ? "reverse KL" : "pass@1"} by step"></svg></div></div>`).join("");
+  });
+  draw();
+}
+const draw = () => D.pairs.forEach((p, i) => { chart($("kl" + i), p, "kl"); chart($("pass" + i), p, "pass"); });
+
+header(); table(); render();
+const ro = new ResizeObserver(draw); ro.observe($("klGrid"));
+}</script>
+</body></html>

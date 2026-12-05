@@ -1,0 +1,110 @@
+"""A band's RL vs on-policy distillation page: each size's RL frontier against training TFLOPs (the band's 5B ladder;
+ladder_report.py) and the band's distillation runs (fastrl --teacher into a smaller size's 5B base), placed at the
+teacher's RL TFLOPs + the distillation's (total) or at the distillation's alone. Scores are validation pass@1 smoothed
+over three validations, as on the ladder page.
+
+b1 (plans/opd_plan.py): teachers are opd_plan's TEACHERS and EARLY_TEACHERS for the 50m and 100m and the list --teachers
+for the 200m ([[run | "BASE", rollouts, RL TFLOPs, smoothed pass@1]]); runs go to 250 steps unless --continued (the
+500-step continuation's ledger: {"continue": [run names], "fresh": [run names]}) lists them, and opd_plan's four EXT
+runs to 2,000; the 20m RL counts its two ladder rates only. b2 / b3 / b4 (500 steps): --teachers is the wave picker's
+table, {size: [[run | "BASE", rollouts, RL TFLOPs, smoothed pass@1, final]]}.
+
+    python reports/opd_report.py b3 --teachers teachers.json --cache CACHE --html opd_b3.html [--no-sync]
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+
+from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, OPD_LR, TEACHERS, opd_name
+from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
+
+B1_RATES = {"20m": {"8e-05", "0.000113"}}  # the 20m-5B grid has five rates: its RL frontier counts the ladder's two
+STUDENTS = {"50m": 1, "100m": 2, "200m": 3}  # students per teacher size (every smaller size), each at mb 32 and 128
+RATING = {"b2": "1200–1600", "b3": "1600–2000", "b4": "2000–2400"}
+# a teacher in a distillation run's name: its RL cell and rollouts, or the base
+CELL = r"(?:(?P<cell>b(?P<p>\d+)x4_lr(?P<lr>[0-9.e-]+))_r(?P<r>\d+)|base)"
+
+
+def rl_prefix(band, size):
+    """What the band's 5B ladder run names of a size start with."""
+    return f"{size}_5B_noinj" if band == "b1" else f"{size}_5B_{band.upper()}"
+
+
+def rl_frontiers(band, rls):
+    """size -> frontier, size_grid, size_from (curves.frontier, a run counting once it has taken 16 updates)."""
+    out = {}
+    for size in SIZES:
+        rates = B1_RATES.get(size) if band == "b1" else None
+        out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, rl_prefix(band, size), rates, from_step=4)
+    return out
+
+
+def teacher_point(band, rls, t, cell, rollouts):
+    """(TFLOPs, smoothed score) of an RL checkpoint the picker no longer lists: it was picked from a bin called final
+    before every run had started, and a later-starting run then beat it."""
+    p, lr = re.match(r"b(\d+)x4_lr([0-9.e-]+)$", cell).groups()
+    b = best(rls, f"{rl_prefix(band, t)}_b{p}x4_n16_lr{lr}_lv")
+    step, tf = rollouts // (4 * int(p) * 16), dict(map(tuple, b.get("tflops", [])))
+    return round(tf[step], 1), round(dict(smoothed(b["history"]))[step], 1)
+
+
+def teacher_table(teachers, tag=""):
+    """(size + tag, cell, rollouts) -> (RL TFLOPs, smoothed score) of the picker's table {size: picks}."""
+    return {(t + tag, teacher_cell(run), 0 if run == "BASE" else r): (tf, sc) for t, ps in teachers.items() for run, r, tf, sc, *_ in ps}
+
+
+def opd_runs(opd, name, point, more):
+    """Every run dir of `opd` with validations that the pattern `name` matches (its groups: t and s, the teacher's and the
+    student's size; mb; CELL's): its teacher's point(match, cell, rollouts) = (RL TFLOPs, score), its smoothed curve
+    [[step, distillation TFLOPs, pass@1]], and the fields more(match)."""
+    runs = []
+    for d in sorted(os.listdir(opd)) if os.path.isdir(opd) else []:
+        m = name.match(d)
+        if not m or not os.path.exists(os.path.join(opd, d, "best.json")):
+            continue
+        cell, r = m["cell"] or "base", int(m["r"] or 0)
+        ttf, tsc = point(m, cell, r)
+        runs.append({"name": d, "teacher": m["t"], "student": m["s"], "mb": int(m["mb"]), "lr": OPD_LR[m["s"]],
+                     "tB": int(m["p"]) * 16 if m["p"] else 0, "tlr": float(m["lr"]) if m["lr"] else 0, "tr": r, "ttf": ttf, "tscore": tsc,
+                     **distilled(opd, d), **more(m)})
+    return runs
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("band", choices=["b1", "b2", "b3", "b4"])
+    ap.add_argument("--teachers", help="the picked teachers (b1: the 200m's list; a band: every size's)")
+    ap.add_argument("--continued", help="b1: the 500-step continuation's run ledger")
+    ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/")
+    ap.add_argument("--html", required=True)
+    ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
+    a = ap.parse_args(argv)
+    data, picked = f"chess_rlb_{a.band}full", json.load(open(a.teachers)) if a.teachers else None
+    opd = mirror(a.cache, data, "opd", ["*"], sync=not a.no_sync)
+    rls = mirror(a.cache, data, "rls", ["*_5B_noinj*" if a.band == "b1" else f"*_5B_{a.band.upper()}_*"], sync=not a.no_sync)
+    if a.band == "b1":
+        teachers = {**{t: TEACHERS[t] + EARLY_TEACHERS[t] for t in TEACHERS}, "200m": picked or []}
+        cont = json.load(open(a.continued)) if a.continued else {"continue": [], "fresh": []}
+        steps = {**{r: 500 for k in ("continue", "fresh") for r in cont[k]},
+                 **{opd_name(t, run, r, "20m", 128): EXT_STEPS for t, run, r in EXT}}
+        target = lambda run: steps.get(run, 250)
+    else:
+        teachers, target = picked or {}, lambda run: 500
+    name = re.compile(("opd_" if a.band == "b1" else f"opd_{a.band}_") + rf"(?P<t>\d+m)5B_{CELL}_to_(?P<s>\d+m)5B_mb(?P<mb>\d+)$")
+    teach = teacher_table(teachers)
+    point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(a.band, rls, m["t"], cell, r)
+    page = {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "rl": rl_frontiers(a.band, rls),
+            "runs": opd_runs(opd, name, point, lambda m: {"target": target(m.string)}),
+            "planned": sum(len(ps) * STUDENTS[t] * 2 for t, ps in teachers.items())}
+    write_page("opd_report.html", a.html, page, "b1" if a.band == "b1" else "band", BAND=a.band.upper(), BANDL=a.band,
+               RATING=RATING.get(a.band, ""))
+    print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,529 @@
+<title>Chess RL Batch × LR Scaling</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* layout: one column; the budget heatmap (batch x lr at equal compute) first, then every run against training FLOPs with the
+   frontier, then curves against rollouts, then the run table */
+:root {
+  --bg: #f5f4ef; --surface: #fcfcfb; --fg: #0b0b0b; --fg2: #52514e; --fg3: #77766f; --rule: #e2e0d8; --grid: #ebe9e2;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --chip: #ecebe4; --good: #1baf7a;
+  --heat-lo: #dbe9fb; --heat-hi: #5598e7; --warn: #d03b3b; --g1: #8a8982; --g2: #b9b7ad;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --chip: #262523; --good: #199e70;
+  --heat-lo: #14294a; --heat-hi: #256abf; --warn: #e66767; --g1: #8f8e85; --g2: #5f5e58; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121211; --surface: #1a1a19; --fg: #f0efec; --fg2: #c3c2b7; --fg3: #98978d; --rule: #31302d; --grid: #262523;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --chip: #262523; --good: #199e70;
+  --heat-lo: #14294a; --heat-hi: #256abf; --warn: #e66767; --g1: #8f8e85; --g2: #5f5e58; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.55 "IBM Plex Sans", system-ui, sans-serif;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 56px; }
+main { max-width: 1180px; margin: 0 auto; display: grid; gap: 28px; }
+h1, h2 { font-family: "Space Grotesk", system-ui, sans-serif; text-wrap: balance; margin: 0; letter-spacing: -.01em; }
+h1 { font-size: 1.9rem; line-height: 1.15; } h2 { font-size: 1.2rem; }
+header { display: grid; gap: 10px; } p { margin: 0; max-width: 76ch; color: var(--fg2); }
+.eyebrow { font: 500 .74rem/1 "IBM Plex Mono", monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--fg3); }
+.status { font-size: .9rem; color: var(--fg2); } .status b { color: var(--fg); font-weight: 600; }
+section { display: grid; gap: 12px; min-width: 0; } .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .86rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th { font-weight: 500; color: var(--fg3); font-size: .72rem; letter-spacing: .05em; text-transform: uppercase; }
+tr:last-child td { border-bottom: 0; } td.l, th.l { text-align: left; }
+.dim { color: var(--fg3); } .up { color: var(--good); font-weight: 600; } .sub { color: var(--fg3); font-size: .78rem; }
+.bad { color: var(--warn); }
+.sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .86rem; color: var(--fg2); }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; background: var(--surface); flex-wrap: wrap; }
+.seg button { font: inherit; font-size: .84rem; border: 0; padding: 5px 12px; background: transparent; color: var(--fg2); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--chip); color: var(--fg); font-weight: 500; }
+.seg button:disabled { color: var(--fg3); opacity: .5; cursor: default; }
+.seg button:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
+/* heatmap: a table whose cells carry the sequential fill; 2px surface gaps between cells */
+.heat { border-collapse: separate; border-spacing: 2px; padding: 8px; }
+.heat th, .heat td { border-bottom: 0; }
+.heat td.c { text-align: center; min-width: 84px; padding: 12px 8px; border-radius: 4px; font-size: .98rem; font-weight: 500; color: var(--fg); position: relative; }
+.heat td.c .sub { display: block; font-weight: 400; color: var(--fg2); }
+.heat td.none { background: transparent; color: var(--fg3); font-weight: 400; }
+.heat td.best { outline: 2px solid var(--fg); outline-offset: -2px; font-weight: 600; }
+.heat td.near { outline: 2px dashed var(--fg3); outline-offset: -2px; }
+.heat td.rescored::after { content: "\2022"; margin-left: 3px; color: var(--fg2); font-size: 10px; vertical-align: super; }
+.heat th.r { text-align: right; text-transform: none; letter-spacing: 0; font-size: .86rem; color: var(--fg2); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .82rem; color: var(--fg3); align-items: center; }
+.key i { display: inline-block; width: 22px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+.ramp { display: inline-block; width: 90px; height: 10px; border-radius: 3px; vertical-align: -1px; margin: 0 6px;
+  background: linear-gradient(90deg, var(--heat-lo), var(--heat-hi)); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+figure { margin: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 10px 6px; position: relative; min-width: 0; }
+figcaption { display: flex; justify-content: space-between; gap: 8px; padding: 0 4px 4px; font-size: .9rem; }
+figcaption b { font-family: "Space Grotesk", system-ui, sans-serif; font-weight: 600; } figcaption span { color: var(--fg3); font-size: .78rem; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ax { fill: var(--fg3); font: 10px "IBM Plex Sans", system-ui, sans-serif; } .gl { stroke: var(--grid); }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.rule { stroke: var(--fg3); stroke-width: 1; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 6px 9px; font-size: .78rem; line-height: 1.45; box-shadow: 0 4px 14px rgb(0 0 0 / .12); white-space: nowrap; z-index: 2; }
+.tip .t { color: var(--fg3); margin-bottom: 2px; }
+.empty { fill: var(--fg3); font: 12px "IBM Plex Sans", system-ui, sans-serif; }
+/* all-runs chart: thin run lines (color = lr), frontier markers (size = batch size) on a step line */
+.run { fill: none; stroke-width: 1.25; opacity: .5; stroke-linejoin: round; stroke-linecap: round; }
+.run.on { stroke-width: 2.5; opacity: 1; }
+.front { fill: none; stroke: var(--fg); stroke-width: 1.5; stroke-linejoin: round; }
+.base { stroke: var(--fg3); stroke-dasharray: 3 3; }
+.lab { fill: var(--fg2); font: 500 10px "IBM Plex Sans", system-ui, sans-serif; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.legend svg { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 6px; overflow: visible; }
+.legend .shape { fill: var(--fg3); }
+.findings { margin: 4px 0 0; padding-left: 1.2em; max-width: 82ch; color: var(--fg2); display: grid; gap: 4px; font-size: .92rem; }
+.size { display: grid; gap: 28px; border-top: 1px solid var(--rule); padding-top: 28px; }
+.size h2.model { font-size: 1.6rem; }
+footer { font-size: .82rem; color: var(--fg3); } code { font: .8rem "IBM Plex Mono", monospace; color: var(--fg2); }
+</style>
+<script type="application/json" id="data">__DATA__</script>
+<main>
+  <header>
+    <div class="eyebrow">pre2post-chess · rating band B1 · synth fastrl</div>
+    <h1>RL batch size × learning rate at equal compute</h1>
+    <div id="intro" style="display:grid;gap:10px"></div>
+    <div class="status" id="updated"></div>
+    <ul class="findings" id="findings" hidden></ul>
+  </header>
+
+  <div id="sizes" style="display:grid;gap:64px"></div>
+</main>
+<script>
+const ALL = JSON.parse(document.getElementById("data").textContent);
+document.getElementById("intro").innerHTML = ALL.intro;
+document.getElementById("updated").innerHTML = `updated ${ALL.updated}${ALL.note ? " · " + ALL.note : ""}`;
+if (ALL.findings.length) { const f = document.getElementById("findings"); f.hidden = false; ALL.findings.forEach(x => { const li = document.createElement("li"); li.innerHTML = x; f.append(li); }); }
+// one block per model size; every element id carries the size (heat-20m, heat-100m, ...)
+const block = k => `<div class="size">
+  <header><div class="eyebrow">model size</div><h2 class="model" id="model-${k}"></h2><div id="grid-${k}" style="display:grid;gap:10px"></div>
+    <div class="status" id="status-${k}"></div></header>
+  <section>
+    <div class="head"><h2>Validation pass@1 at a compute budget</h2>
+      <div class="seg" id="budget-${k}" role="group" aria-label="Rollout budget"></div></div>
+    <div class="scroll"><table class="heat" id="heat-${k}"></table></div>
+    <div class="key" id="key-${k}"></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>All runs against training compute</h2><span class="sub">validation pass@1 % · log scale</span></div>
+    <p>Every validation of every run, placed at the training FLOPs the run had spent by then: sampling for every rollout,
+      and the update only for rollouts in mixed groups. A rollout whose group is all right or all wrong has zero advantage and
+      no gradient, so its update is not counted. The black step line is the
+      frontier: the best score any run in the grid has reached at or below that compute. Marked points are the validations on it
+      (larger markers are larger batches), and the table lists which batch size and learning rate holds each stretch.</p>
+    <div class="legend" id="plegend-${k}"></div>
+    <figure id="pareto-${k}"></figure>
+    <div class="scroll"><table id="ftable-${k}"></table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Scaling laws</h2><span class="sub">every fit from 16,384 rollouts, each doubling weighted equally · scores smoothed over 3 validations</span></div>
+    <p>Where the good learning rates sit and how the best score grows with compute. Doubling the batch and multiplying the
+      learning rate by √2 leaves the score about the same, so the good settings lie on a diagonal; B*/lr*² (B in rollouts per
+      update) says where that diagonal is at each budget. The best score is the best cell's at each budget (equal rollouts),
+      placed at the rollouts and at the training FLOPs that cell had spent. It gets two fits: a log-linear line (the local
+      growth per decade; it cannot hold forever, as it passes 100%) and, since pass@1 plateaus at what the model can solve,
+      ScaleRL's sigmoid, S = S₀ + (A − S₀) / (1 + (X<sub>mid</sub>/X)<sup>b</sup>), with S₀ the score before RL and A the
+      asymptote it approaches. Every fit here and below starts at 16k rollouts (before that the 10-update warmup still
+      shows) and weighs each doubling of rollouts equally, so the many validations at large budgets do not outweigh the
+      few at small ones. The score fits leave out the earlier
+      budgets (hollow points). Curves continue, dashed, a decade past the data. In the ridge chart the faint dots are the runs
+      at each budget, at their own B/lr², darker the more weight they have in that budget's fit (exp(−(best − score)/4));
+      the solid dot is the fitted peak. A hollow dot is a budget whose runs do not bracket the peak (no run lies at least a
+      factor 2 in B/lr² beyond it on both sides, e.g. past 1M where only the large batches go on): left out of the ridge fit.</p>
+    <p>Why the faint dots form a grid: validations happen at fixed budgets (every 32,768 rollouts; every 262,144 past 2M for the 8M continuations), so they stand in columns;
+      and with batch sizes a factor 2 apart and learning rates a factor √2 apart, a run's B/lr² can only be a power of 2 times
+      a constant (doubling the batch doubles it, a √2 step in learning rate halves it), so they sit in rows. Runs on the same
+      diagonal share a row and lie on top of each other: batch 128 at 5.66e-5, 256 at 8e-5 and 512 at 1.13e-4 all have
+      B/lr² = 4 × 10<sup>10</sup>, so a row with several good runs looks darker than one good run alone. The solid dots are not
+      runs: each is the peak of a parabola in log(B/lr²) fitted through all the runs at that budget, so it falls between the
+      rows, and the line is the power law fitted through those peaks.</p>
+    <div class="legend" id="lawlegend-${k}"></div>
+    <div class="charts" id="laws-${k}"></div>
+    <div class="scroll"><table id="lawtable-${k}"></table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Batch size and learning rate against compute</h2><span class="sub">DeepSeek LLM, section 3.1 · near-optimal: within 1.5 points of the budget's best · one seed</span></div>
+    <p>DeepSeek LLM's recipe (arXiv 2401.02954, figure 3): at each compute budget, take every setting whose score is close to
+      the best (they used generalization error within 0.25% of the minimum; here smoothed pass@1 within 1.5 points, about two
+      noise standard errors), and fit power laws B<sub>opt</sub> = a · C<sup>β</sup> and lr<sub>opt</sub> = a · C<sup>α</sup>
+      through all of those (budget, setting) pairs. Faint dots are the near-optimal settings, the solid dot the best cell, the
+      line the fit. C is training FLOPs (table also against rollouts). Two caveats: the near-optimal band runs along the
+      diagonal, so B and lr each scatter widely and the fits read where the band's middle sits; and where the best settings
+      touch the grid's edge (largest batch, highest or lowest lr) the fit is pulled toward the edge.</p>
+    <div class="charts" id="dslaws-${k}"></div>
+    <div class="scroll"><table id="dstable-${k}"></table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Best setting at each budget</h2><span class="sub">near-optimal: within 1.5 points of the best cell; validation noise is about 0.7 points</span></div>
+    <div class="scroll"><table id="opt-${k}"></table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Curves against rollouts</h2>
+      <div class="seg" id="metric-${k}" role="group" aria-label="Metric"></div></div>
+    <div class="legend" id="legend-${k}"></div>
+    <div class="charts" id="charts-${k}"></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Runs</h2><span class="sub">best validation pass@1 % at its rollout count · latest · state</span></div>
+    <div class="scroll"><table id="table-${k}"></table></div>
+  </section>
+  <footer id="foot-${k}"></footer>
+</div>`;
+function render(D) {
+  const k = D.model.toLowerCase(), $ = id => document.getElementById(`${id}-${k}`);
+  // a learning rate keeps one color everywhere: the grid's five rates take the palette, the first grid's other rates gray
+  const CORE = D.core || D.lrs, PALETTE = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)"], GRAYS = ["var(--g2)", "var(--g1)"];
+  const OTHER = D.lrs.filter(l => !CORE.includes(l));
+  const COLORS = D.lrs.map(l => CORE.includes(l) ? PALETTE[CORE.indexOf(l)] : GRAYS[OTHER.indexOf(l) % GRAYS.length]);
+  const lrName = (l, i) => `lr ${l}${D.notes && D.notes[l] ? ` (${D.notes[l]})` : ""}`;
+  const METRICS = [["val", "Val pass@1 %"], ["score", "Train score %"], ["mixed", "Groups mixed %"], ["all_zero", "Groups all 0 %"],
+    ["all_one", "Groups all 1 %"], ["length", "Response tokens"], ["entropy", "Entropy"]];
+  const NEAR = 1.5;
+  let metric = "val";
+  const fmt = (v, d = 1) => v == null ? "–" : v.toFixed(d);
+  const roll = r => r >= 1e6 ? (r / 1e6).toFixed(r % 1048576 ? 2 : 2).replace(/0$/, "") + "M" : Math.round(r / 1e3) + "k";
+  const flops = t => t == null ? "–" : (t * 1e12).toExponential(1).replace("e+", "e");
+  const el = (t, a = {}, h = "") => { const e = document.createElement(t); Object.assign(e, a); if (h) e.innerHTML = h; return e; };
+  const runs = D.batches.flatMap(b => b.runs.filter(Boolean));
+  const at = (r, budget) => r.val.find(v => v[0] === budget);
+
+  // status
+  const count = s => runs.filter(r => r.status === s).length;
+  $("status").innerHTML = `<b>${count("done")} of ${runs.length} done, ${count("running")} running` +
+    (count("collapsed") ? `, ${count("collapsed")} collapsed` : "") + (count("queued") + count("starting") ? `, ${count("queued") + count("starting")} waiting` : "") + `</b>`;
+  $("grid").innerHTML = D.grid;
+  $("model").textContent = `${D.model} model`;
+  $("foot").innerHTML = `Runs <code>runs/chess_rlb_b1full/rls/${D.prefix || D.model.toLowerCase() + "_1B_noinj"}_b&lt;P&gt;x4_n16_lr&lt;lr&gt;</code> · W&amp;B synth-chess-rls · plans <code>synth/plans/rl_scale_plan.py</code> · ` +
+    `compute is training FLOPs: sampling for every rollout plus the update for rollouts of mixed groups, validation left out, the prompt counted for every rollout. ` +
+    (D.estimated ? `These runs did compute the zero-advantage updates; their share is estimated from each step's mixed groups and taken out.` : ``);
+
+  // budgets: every validation budget on the log grid (a power of 2, or 1.5 times one) from 8k on
+  const onGrid = n => { const m = n / 2 ** Math.floor(Math.log2(n)); return m === 1 || m === 1.5; };
+  const BUDGETS = [...new Set(D.batches.flatMap(x => x.runs.filter(Boolean).flatMap(r => r.val.map(v => v[0]))))]
+    .filter(n => n >= 8192 && onGrid(n)).sort((a, b) => a - b);
+  const reached = b => runs.filter(r => at(r, b)).length;
+  const started = runs.filter(r => r.val.length).length;  // open on the largest budget most started runs have reached
+  let budget = [...BUDGETS].reverse().find(b => reached(b) >= 0.6 * started && reached(b)) || BUDGETS.find(reached) || BUDGETS[0];
+
+  function cellsAt(b) {  // every (batch, lr) with a score at this budget
+    return D.batches.flatMap(x => x.runs.map((r, i) => r && at(r, b) ? { x, r, i, v: at(r, b) } : null).filter(Boolean));
+  }
+  function heat() {
+    const cells = cellsAt(budget), vals = cells.map(c => c.v[1]);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const t = $("heat");
+    t.innerHTML = `<thead><tr><th class="l">Rollouts per update<br><span class="sub">prompts × 16</span></th>${D.lrs.map(l => `<th style="text-align:center">lr ${l}</th>`).join("")}</tr></thead>`;
+    const tb = el("tbody");
+    for (const x of [...D.batches].reverse()) {
+      const tr = el("tr");
+      tr.append(el("th", { className: "r l" }, `${x.rollouts.toLocaleString()} <span class="sub">${x.prompts} × 16</span>`));
+      x.runs.forEach((r, i) => {
+        const td = el("td", { className: "c" });
+        const v = r && at(r, budget);
+        if (!r) { td.className = "c none"; td.textContent = ""; td.title = "not in the grid"; }
+        else if (!v) {
+          td.className = "c none";
+          const last = r.val[r.val.length - 1];
+          td.innerHTML = r.status === "collapsed" ? `<span class="bad">collapsed</span><span class="sub">at ${roll(last[0])}: ${fmt(last[1])}</span>` :
+            r.val.length ? `–<span class="sub">at ${roll(last[0])}: ${fmt(last[1])}</span>` : `–<span class="sub">${r.status}</span>`;
+        } else {
+          const f = hi > lo ? (v[1] - lo) / (hi - lo) : 1;
+          td.style.background = `color-mix(in oklab, var(--heat-hi) ${(100 * f).toFixed(0)}%, var(--heat-lo))`;
+          td.textContent = fmt(v[1]);
+          if (v[1] === hi) td.classList.add("best"); else if (hi - v[1] <= NEAR) td.classList.add("near");
+          td.title = `${x.rollouts} rollouts per update, lr ${r.lr}: ${fmt(v[1])}% at ${v[0].toLocaleString()} rollouts (${flops(v[2])} FLOPs, step ${v[0] / x.per_step})` + (v[4] ? ` · re-scored with ${v[4]} samples per puzzle` : "") + (v[5] != null ? ` · mean of 2 seeds (they differ by ${fmt(v[5])})` : "");
+          if (v[4]) td.classList.add("rescored");
+        }
+        tr.append(td);
+      });
+      tb.append(tr);
+    }
+    t.append(tb);
+    const fl = cells.map(c => c.v[2]).sort((a, b) => a - b), med = fl[Math.floor(fl.length / 2)];
+    $("key").innerHTML = cells.length ?
+      `<span>${fmt(lo)}<span class="ramp"></span>${fmt(hi)} pass@1 % at ${budget.toLocaleString()} rollouts (about ${flops(med)} training FLOPs); step 0 is ${fmt(runs.find(r => r.val.length)?.val[0][1])}</span>` +
+      `<span><i style="outline:2px solid var(--fg);outline-offset:-2px"></i>best</span><span><i style="outline:2px dashed var(--fg3);outline-offset:-2px"></i>within ${NEAR} points of the best</span>` +
+      `<span>${cells.length} of ${runs.length} runs have reached this budget</span>` +
+      (cells.some(c => c.v[4]) ? `<span>• re-scored on the same 300 puzzles with ${cells.find(c => c.v[4]).v[4]} samples each (validation used ${D.model.startsWith("20M") ? 16 : 32})</span>` : "") : `<span>No run has reached ${budget.toLocaleString()} rollouts yet.</span>`;
+  }
+  const bseg = $("budget");
+  BUDGETS.forEach(b => {
+    const btn = el("button", { type: "button", textContent: roll(b), id: "budget-" + b, disabled: !reached(b) });
+    btn.setAttribute("aria-pressed", b === budget);
+    btn.onclick = () => { budget = b; [...bseg.children].forEach(c => c.setAttribute("aria-pressed", c === btn)); heat(); };
+    bseg.append(btn);
+  });
+  heat();
+
+  // all runs against training FLOPs, and the frontier: the validations no other validation beats at equal or less compute
+  const radius = bi => 4 + 4 * bi / Math.max(1, D.batches.length - 1);  // frontier markers grow with the batch size
+  const ALL = D.batches.flatMap((x, bi) => x.runs.map((r, li) => r && { x, r, bi, li, pts: r.val.filter(v => v[0] > 0 && v[2] > 0) }))
+    .filter(c => c && c.pts.length);
+  const FRONT = (() => {
+    const out = []; let top = -Infinity;
+    for (const p of ALL.flatMap(c => c.pts.map(v => ({ c, v }))).sort((a, b) => a.v[2] - b.v[2] || b.v[1] - a.v[1])) if (p.v[1] > top) { top = p.v[1]; out.push(p); }
+    return out;
+  })();
+  const name = c => `${c.x.rollouts.toLocaleString()} × ${c.r.lr}`;
+  $("plegend").innerHTML =
+    D.lrs.map((l, i) => `<span><span class="sw" style="background:${COLORS[i]}"></span>${lrName(l)}</span>`).join("") +
+    `<span><span class="sw" style="background:var(--fg)"></span>frontier</span><span>marker size, rollouts per update: ` +
+    [0, D.batches.length >> 1, D.batches.length - 1].map(i => `<svg viewBox="0 0 16 16" style="width:16px;height:16px;margin:0 3px 0 8px;vertical-align:-3px"><circle class="shape" cx="8" cy="8" r="${radius(i)}"/></svg>${D.batches[i].rollouts.toLocaleString()}`).join("") + `</span>`;
+  function pareto() {
+    const fig = $("pareto"); fig.innerHTML = "";
+    const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"); fig.append(svg);
+    const W = Math.max(300, (fig.clientWidth || 900) - 20), H = Math.round(Math.max(260, Math.min(440, W * .48))), L = 34, R = 14, T = 12, B = 38;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Validation pass@1 against training FLOPs for every run, with the frontier of best scores");
+    if (!ALL.length) { svg.innerHTML = `<text class="empty" x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text>`; return; }
+    const every = ALL.flatMap(c => c.pts), sft = runs.find(r => r.val.length).val[0][1];
+    const x0 = Math.log(Math.min(...every.map(v => v[2]))), x1 = Math.log(Math.max(...every.map(v => v[2])));
+    // the y axis starts at the score before RL (user); runs that fall below it are clipped at the axis
+    const ymin = Math.floor(sft), ymax = 5 * Math.ceil((Math.max(...every.map(v => v[1])) + .5) / 5);
+    const X = t => L + (Math.log(t) - x0) / (x1 - x0 || 1) * (W - L - R), Y = y => T + (1 - (y - ymin) / (ymax - ymin)) * (H - T - B);
+    let s = "";
+    s += `<defs><clipPath id="plot-${k}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath></defs>`;
+    for (let y = 5 * Math.ceil(ymin / 5); y <= ymax; y += 5) s += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text class="ax" x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${y}</text>`;
+    for (let k = Math.floor(x0 / Math.LN10); k <= Math.ceil(x1 / Math.LN10); k++) for (const m of [1, 2, 5]) {
+      const t = m * 10 ** k; if (Math.log(t) < x0 - 1e-9 || Math.log(t) > x1 + 1e-9) continue;
+      s += `<line class="gl" x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${X(t)}" y="${H - B + 13}" text-anchor="middle">${m}e${k + 12}</text>`;
+    }
+    s += `<text class="ax" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">training FLOPs</text>`;
+    s += `<line class="base" x1="${L}" x2="${W - R}" y1="${Y(sft)}" y2="${Y(sft)}"/><text class="lab" x="${W - R}" y="${Y(sft) - 4}" text-anchor="end">before RL ${fmt(sft)}</text>`;
+    ALL.forEach((c, i) => { s += `<path class="run" clip-path="url(#plot-${k})" data-i="${i}" stroke="${COLORS[c.li]}" d="${c.pts.map((v, j) => (j ? "L" : "M") + X(v[2]).toFixed(1) + "," + Y(v[1]).toFixed(1)).join("")}"/>`; });
+    s += `<path class="front" d="${FRONT.map((p, j) => (j ? `H${X(p.v[2]).toFixed(1)}V` : `M${X(p.v[2]).toFixed(1)},`) + Y(p.v[1]).toFixed(1)).join("")}H${W - R}"/>`;
+    FRONT.forEach(p => { s += `<circle cx="${X(p.v[2]).toFixed(1)}" cy="${Y(p.v[1]).toFixed(1)}" r="${radius(p.c.bi)}" fill="${COLORS[p.c.li]}" stroke="var(--surface)" stroke-width="2"/>`; });
+    let lastX = -Infinity;  // name a stretch of the frontier where its setting changes, when there is room
+    FRONT.forEach((p, j) => {
+      if (j && FRONT[j - 1].c === p.c) return;
+      const px = X(p.v[2]); if (px - lastX < 78 || px < L + 76) return; lastX = px;
+      s += `<text class="lab" x="${px - 6}" y="${Y(p.v[1]) - radius(p.c.bi) - 5}" text-anchor="end">${name(p.c)}</text>`;
+    });
+    s += `<circle class="hit" r="10" fill="none" stroke="var(--fg)" stroke-width="1.5" visibility="hidden"/>`;
+    svg.innerHTML = s;
+    const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
+    const hit = svg.querySelector(".hit"), paths = [...svg.querySelectorAll(".run")];
+    const clear = () => { tip.hidden = true; hit.setAttribute("visibility", "hidden"); paths.forEach(q => q.classList.remove("on")); };
+    svg.addEventListener("pointermove", e => {
+      const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W, py = (e.clientY - b.top) / b.height * H;
+      let best = null, d = Infinity;
+      ALL.forEach((c, i) => c.pts.forEach(v => { const q = (X(v[2]) - px) ** 2 + (Y(v[1]) - py) ** 2; if (q < d) { d = q; best = { c, i, v }; } }));
+      if (!best || d > 40 ** 2) return clear();
+      paths.forEach((q, i) => q.classList.toggle("on", i === best.i));
+      hit.setAttribute("cx", X(best.v[2])); hit.setAttribute("cy", Y(best.v[1])); hit.setAttribute("visibility", "visible");
+      tip.innerHTML = `<div class="t"><span class="sw" style="background:${COLORS[best.c.li]}"></span>${best.c.x.rollouts.toLocaleString()} rollouts per update · lr ${best.c.r.lr}</div>` +
+        `<div>${fmt(best.v[1])}% at ${flops(best.v[2])} FLOPs${best.v[3] ? ` <span class="sub">(${flops(best.v[3])} with zero-advantage updates)</span>` : ""}</div><div class="sub">${best.v[0].toLocaleString()} rollouts · step ${best.v[0] / best.c.x.per_step}` +
+        `${FRONT.some(p => p.v === best.v) ? " · on the frontier" : ""}</div>`;
+      tip.hidden = false;
+      const fx = X(best.v[2]) / W * b.width, fy = Y(best.v[1]) / H * b.height;
+      tip.style.left = (svg.offsetLeft || 0) + (fx > b.width / 2 ? fx - tip.offsetWidth - 12 : fx + 12) + "px";
+      tip.style.top = (svg.offsetTop || 0) + Math.max(0, fy - 56) + "px";
+    });
+    svg.addEventListener("pointerleave", clear);
+  }
+  pareto();
+  if (typeof ResizeObserver !== "undefined") {
+    let w = $("pareto").clientWidth;
+    new ResizeObserver(() => { const n = $("pareto").clientWidth; if (n !== w) { w = n; pareto(); } }).observe($("pareto"));
+  }
+  // the frontier as stretches held by one run
+  const ft = $("ftable");
+  ft.innerHTML = `<thead><tr><th class="l">Training FLOPs</th><th class="l">Rollouts</th><th>Rollouts / update</th><th>lr</th><th class="l">Pass@1 % over the stretch</th><th>Frontier points</th></tr></thead>`;
+  const fb = el("tbody"), span = (a, b, f) => a === b ? f(a) : `${f(a)} – ${f(b)}`;
+  FRONT.reduce((g, p) => { if (g.length && g[g.length - 1][0].c === p.c) g[g.length - 1].push(p); else g.push([p]); return g; }, []).forEach(g => {
+    const a = g[0], z = g[g.length - 1];
+    fb.append(el("tr", {}, `<td class="l">${span(a.v[2], z.v[2], flops)}</td><td class="l">${span(a.v[0], z.v[0], roll)}</td><td>${a.c.x.rollouts.toLocaleString()}</td><td>${a.c.r.lr}</td>` +
+      `<td class="l">${span(a.v[1], z.v[1], v => fmt(v)).replace("–", "→")}</td><td>${g.length}</td>`));
+  });
+  ft.append(fb);
+
+  // scaling laws: the ridge position, and the best score against rollouts and FLOPs with its two fits
+  const L = D.laws;
+  if (!L) { $("laws").innerHTML = `<p class="sub">Not enough budgets yet: the fits need four budgets that at least half the runs have reached.</p>`; }
+  else {
+    const sup = v => v.toFixed(2).replace("-", "−"), sci = v => { const e = Math.floor(Math.log10(v)); return `${(v / 10 ** e).toFixed(2)}×10<sup>${e}</sup>`; };
+    const AX = { rollouts: { name: "rollouts", sym: "N", unit: 1, x: p => p.rollouts, fmt: roll },
+                 tflops: { name: "training FLOPs", sym: "C", unit: 1e12, x: p => p.tflops * 1e12, fmt: v => v.toExponential(0).replace("e+", "e") } };
+    // fits are in the data's units (TFLOPs); evaluate at FLOPs by converting back
+    const ev = (f, axis, x, log) => { const t = Math.log10(x / AX[axis].unit); const y = f.intercept + f.slope * t; return log ? 10 ** y : y; };
+    const law = (f, axis) => { const a = 10 ** (f.intercept - f.slope * Math.log10(AX[axis].unit)); return `${sci(a)} · ${AX[axis].sym}<sup>${sup(f.slope)}</sup>`; };
+    const loglin = (f, axis) => { const a = f.intercept - f.slope * Math.log10(AX[axis].unit); return `${a.toFixed(1)} + ${f.slope.toFixed(1)} · log<sub>10</sub> ${AX[axis].sym}`; };
+    $("lawlegend").innerHTML = `<span><svg viewBox="0 0 12 12" style="width:12px;height:12px;margin-right:6px;vertical-align:-1px"><circle cx="6" cy="6" r="4" fill="var(--fg2)"/></svg>best cell at a budget</span>` +
+      `<span><span class="sw" style="background:var(--s2)"></span>log-linear</span>` +
+      `<span><span class="sw" style="background:var(--s4)"></span>sigmoid (ScaleRL)</span>` +
+      `<span><span class="sw" style="background:var(--s3)"></span>ridge fit</span>`;
+    function lawChart(title, sub, axis, yOf, logY, curves, ylab, extend = 0, from = 0, cloud = false) {
+      const W = 320, H = 210, Lm = 44, R = 12, T = 8, B = 30, P = L.points;
+      const xs = P.map(AX[axis].x), ys = P.map(yOf);
+      const fig = el("figure"); fig.append(el("figcaption", {}, `<b>${title}</b><span>${sub}</span>`));
+      const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${title} against ${AX[axis].name}`);
+      fig.append(svg);
+      const xmax = Math.max(...xs), lx0 = Math.log10(Math.min(...xs)) - 0.05, lx1 = Math.log10(xmax) + 0.05 + extend;
+      const ty = v => logY ? Math.log10(v) : v;
+      const cv = curves.flatMap(c => [0, .25, .5, .75, 1].map(t => c.f(10 ** (lx0 + (lx1 - lx0) * t)))).filter(Number.isFinite);
+      const dots = cloud === true ? p => p.cells : cloud || (() => []);  // [value, weight] per budget
+      const cy = P.flatMap(p => dots(p).filter(c => c[1] >= 0.2).map(c => c[0]));  // the visible part of the cloud sets the range
+      let y0 = Math.min(...ys.map(ty), ...cv.map(ty), ...cy.map(ty)), y1 = Math.max(...ys.map(ty), ...cv.map(ty), ...cy.map(ty)); const pad = (y1 - y0) * 0.1 || 1; y0 -= pad; y1 += pad;
+      const X = x => Lm + (Math.log10(x) - lx0) / (lx1 - lx0) * (W - Lm - R), Y = v => T + (1 - (ty(v) - y0) / (y1 - y0)) * (H - T - B);
+      let s = "";
+      for (let i = 0; i <= 4; i++) { const t = y0 + (y1 - y0) * i / 4, v = logY ? 10 ** t : t;
+        s += `<line class="gl" x1="${Lm}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${Lm - 5}" y="${Y(v) + 3}" text-anchor="end">${logY ? v.toExponential(0).replace("e+", "e") : v.toFixed(0)}</text>`; }
+      for (let e = Math.floor(lx0); e <= Math.ceil(lx1); e++) for (const m of [1, 2, 5]) { const x = m * 10 ** e;
+        if (Math.log10(x) < lx0 || Math.log10(x) > lx1) continue;
+        s += `<line class="gl" x1="${X(x)}" x2="${X(x)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${X(x)}" y="${H - B + 12}" text-anchor="middle">${AX[axis].fmt(x)}</text>`; }
+      s += `<text class="ax" x="${(Lm + W - R) / 2}" y="${H - 4}" text-anchor="middle">${AX[axis].name} (log)</text>`;
+      P.forEach((p, i) => dots(p).forEach(([v, wt]) => { if (ty(v) < y0 || ty(v) > y1) return;
+        s += `<circle cx="${X(xs[i]).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.4" fill="var(--fg2)" fill-opacity="${(0.04 + 0.6 * wt).toFixed(2)}"/>`; }));
+      for (const c of curves) { let d = "", e = "";  // solid over the data, dashed past it
+        for (let i = 0; i <= 80; i++) { const x = 10 ** (lx0 + (lx1 - lx0) * i / 80), v = c.f(x), pt = X(x).toFixed(1) + "," + Y(v).toFixed(1);
+          if (x <= xmax) d += (d ? "L" : "M") + pt; else e += (e ? "L" : "M" + (d.split(/[ML]/).pop() || pt) + "L") + pt; }
+        s += `<path class="line" stroke="${c.color}" d="${d}"/>` + (e ? `<path class="line" stroke="${c.color}" stroke-dasharray="4 3" d="${e}"/>` : ""); }
+      P.forEach((p, i) => { const out = p.rollouts < from || (cloud === true && p.bracketed === false);
+        s += `<circle cx="${X(xs[i]).toFixed(1)}" cy="${Y(ys[i]).toFixed(1)}" r="3.5" fill="${out ? "var(--surface)" : "var(--fg2)"}" stroke="${out ? "var(--fg3)" : "var(--surface)"}" stroke-width="1.5"/>`; });
+      svg.innerHTML = s;
+      const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
+      svg.addEventListener("pointermove", e => {
+        const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W;
+        let j = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[j]) - px)) j = i; });
+        const p = P[j];
+        tip.innerHTML = `<div class="t">${p.rollouts.toLocaleString()} rollouts · ${flops(p.tflops)} FLOPs</div><div>${ylab}: ${logY ? ys[j].toPrecision(3) : fmt(ys[j])}</div>` +
+          `<div class="sub">best cell ${p.cell[0].toLocaleString()} rollouts per update × lr ${p.cell[1]}, pass@1 ${fmt(p.score)}${p.rollouts < from ? " · left out of the fits" : ""}</div>` +
+          curves.map(c => `<div><span class="sw" style="background:${c.color}"></span>${c.label}: ${logY ? c.f(xs[j]).toPrecision(3) : fmt(c.f(xs[j]))}</div>`).join("");
+        tip.hidden = false; const fx = X(xs[j]) / W * b.width; tip.style.left = (fx > b.width / 2 ? fx - tip.offsetWidth - 12 : fx + 14) + "px"; tip.style.top = "36px";
+      });
+      svg.addEventListener("pointerleave", () => { tip.hidden = true; });
+      return fig;
+    }
+    const sig = (g, axis, x) => g.s0 + (g.top - g.s0) / (1 + 10 ** (g.b * (g.mid - Math.log10(x / AX[axis].unit))));
+    const perf = axis => lawChart(`Best pass@1 vs ${AX[axis].name}`, "two fits", axis, p => p.score, false, [
+      { f: x => ev(L[axis].loglin, axis, x, false), color: "var(--s2)", label: "log-linear" },
+      ...(L[axis].sigmoid ? [{ f: x => sig(L[axis].sigmoid, axis, x), color: "var(--s4)", label: "sigmoid" }] : [])], "best pass@1 %", 1, L.fit_from);
+    const c = $("laws"); c.innerHTML = "";
+    c.append(lawChart("Ridge position B*/lr*²", "log–log", "rollouts", p => p.ridge, true,
+      [{ f: x => ev(L.rollouts.ridge, "rollouts", x, true), color: "var(--s3)", label: "fit" }], "B*/lr*²", 0, 0, true), perf("rollouts"), perf("tflops"));
+    // DeepSeek LLM's laws: every near-optimal setting at each budget (faint), the best cell (solid), the power law through the faint dots
+    const ds = $("dslaws"); ds.innerHTML = "";
+    ds.append(lawChart("Batch size B<sub>opt</sub>", "rollouts per update, log–log", "tflops", p => p.cell[0], true,
+      [{ f: x => ev(L.tflops.batch, "tflops", x, true), color: "var(--s1)", label: "fit" }], "best cell's batch", 0, 0, p => p.near.map(([B]) => [B, 0.6])),
+      lawChart("Learning rate lr<sub>opt</sub>", "log–log", "tflops", p => Number(p.cell[1]), true,
+      [{ f: x => ev(L.tflops.lr, "tflops", x, true), color: "var(--s5)", label: "fit" }], "best cell's lr", 0, 0, p => p.near.map(([, lr]) => [lr, 0.6])));
+    const dsRows = [["Batch size", "B<sub>opt</sub>", "batch"], ["Learning rate", "lr<sub>opt</sub>", "lr"]];
+    const nNear = L.points.reduce((a, p) => a + p.near.length, 0);
+    $("dstable").innerHTML = `<thead><tr><th class="l">Law</th><th class="l">Against training FLOPs C</th><th>rms scatter</th><th class="l">Against rollouts N</th><th>rms scatter</th></tr></thead>` +
+      `<tbody>${dsRows.map(([name, y, key]) => `<tr><td class="l">${name}</td><td class="l">${y} = ${law(L.tflops[key], "tflops")}</td><td>${(10 ** L.tflops[key].scatter).toFixed(2)}×</td>` +
+        `<td class="l">${y} = ${law(L.rollouts[key], "rollouts")}</td><td>${(10 ** L.rollouts[key].scatter).toFixed(2)}×</td></tr>`).join("")}` +
+      `<tr><td class="l sub">DeepSeek LLM (pretraining)</td><td class="l sub">B<sub>opt</sub> = 0.292 · C<sup>0.327</sup> tokens, lr<sub>opt</sub> = 0.312 · C<sup>−0.125</sup></td><td></td><td class="l sub">${nNear} near-optimal settings over ${L.points.length} budgets</td><td></td></tr></tbody>`;
+    const rows = [["Ridge position", "B*/lr*²", "ridge", law, f => `${(10 ** f.scatter).toFixed(2)}× (${f.scatter.toFixed(2)} decades)`],
+                  ["Log-linear", "pass@1*", "loglin", loglin, f => `${f.scatter.toFixed(2)} points`],
+                  ["Sigmoid (ScaleRL)", "pass@1*", "sigmoid", (g, axis) => g ? `${fmt(g.s0)} + (A − ${fmt(g.s0)}) / (1 + (${AX[axis].sym}<sub>mid</sub>/${AX[axis].sym})<sup>${g.b.toFixed(2)}</sup>), ` +
+                    `A = ${fmt(g.top)} ± ${Number.isFinite(g.top_se) ? fmt(g.top_se) : "?"}, ${AX[axis].sym}<sub>mid</sub> = ${AX[axis].fmt(10 ** g.mid * AX[axis].unit)}` : "did not converge",
+                    g => g ? `${g.scatter.toFixed(2)} points` : "–"]];
+    $("lawtable").innerHTML = `<thead><tr><th class="l">Law</th><th class="l">Against rollouts N</th><th>rms scatter</th><th class="l">Against training FLOPs C</th><th>rms scatter</th></tr></thead>` +
+      `<tbody>${rows.map(([name, y, key, form, sc]) => `<tr><td class="l">${name}</td><td class="l">${y} = ${form(L.rollouts[key], "rollouts")}</td><td>${sc(L.rollouts[key])}</td>` +
+        `<td class="l">${y} = ${form(L.tflops[key], "tflops")}</td><td>${sc(L.tflops[key])}</td></tr>`).join("")}</tbody>`;
+  }
+
+  // best setting per budget
+  const ot = $("opt");
+  ot.innerHTML = `<thead><tr><th class="l">Rollouts</th><th>Training FLOPs</th><th>Runs there</th><th>Best rollouts / update</th><th>Best lr</th><th>Pass@1 %</th><th class="l">Also within ${NEAR} points (rollouts / update, lr)</th></tr></thead>`;
+  const ob = el("tbody");
+  const gridMax = Math.max(...D.batches.map(x => x.budget));
+  BUDGETS.forEach(b => {
+    // past the grid's budget only the continued cells (D.ext_n) run there: a budget once all of them have reached it, as the fits
+    const cells = cellsAt(b); if (!cells.length || b > gridMax && cells.length < D.ext_n) return;
+    const best = cells.reduce((a, c) => c.v[1] > a.v[1] ? c : a);
+    const near = cells.filter(c => c !== best && best.v[1] - c.v[1] <= NEAR).sort((a, c) => c.v[1] - a.v[1]);
+    const fl = cells.map(c => c.v[2]).sort((a, c) => a - c);
+    ob.append(el("tr", {}, `<td class="l">${b.toLocaleString()}</td><td>${flops(fl[Math.floor(fl.length / 2)])}</td><td>${cells.length} / ${runs.length}</td>` +
+      `<td>${best.x.rollouts.toLocaleString()}</td><td>${best.r.lr}</td><td class="up">${fmt(best.v[1])}</td>` +
+      `<td class="l sub">${near.map(c => `${c.x.rollouts.toLocaleString()}, ${c.r.lr} (${fmt(c.v[1])})`).join(" · ") || "none"}</td>`));
+  });
+  ot.append(ob);
+
+  // curves
+  const seg = $("metric");
+  METRICS.forEach(([k, label]) => {
+    const b = el("button", { type: "button", textContent: label, id: "metric-" + k });
+    b.setAttribute("aria-pressed", k === metric);
+    b.onclick = () => { metric = k; [...seg.children].forEach(c => c.setAttribute("aria-pressed", c === b)); draw(); };
+    seg.append(b);
+  });
+  $("legend").innerHTML = D.lrs.map((l, i) => `<span><span class="sw" style="background:${COLORS[i]}"></span>${lrName(l)}</span>`).join("");
+  function series(r) { return !r ? [] : metric === "val" ? r.val : (r.train[metric] || []); }
+  function smooth(pts) {  // training curves are noisy per step: a trailing mean over a tenth of the points
+    if (metric === "val" || pts.length < 12) return pts;
+    const w = Math.max(5, Math.round(pts.length / 25));
+    return pts.map((p, i) => { const s = pts.slice(Math.max(0, i - w + 1), i + 1); return [p[0], s.reduce((a, q) => a + q[1], 0) / s.length]; });
+  }
+  function chart(x) {
+    const W = 320, H = 200, L = 38, R = 12, T = 8, B = 24;
+    const lines = x.runs.map(r => smooth(series(r)));
+    const pts = lines.flat();
+    const fig = el("figure");
+    fig.append(el("figcaption", {}, `<b>${x.rollouts.toLocaleString()} rollouts per update</b><span>${x.prompts} prompts × 16 · ${x.budget / x.per_step} steps${(x.ext || []).length ? ` (lr ${x.ext.join(", ")}: ${D.ext_budget / x.per_step}, to ${roll(D.ext_budget)})` : ""}</span>`));
+    const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `${METRICS.find(m => m[0] === metric)[1]} against rollouts, ${x.rollouts} rollouts per update, one line per learning rate`);
+    fig.append(svg);
+    if (!pts.length) { svg.innerHTML = `<text class="empty" x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text>`; return fig; }
+    // the axis to the batch's budget, its continued rates' (x.ext) or the furthest point (the second-seed runs' longer budget)
+    const xmax = Math.max((x.ext || []).length ? D.ext_budget : x.budget, ...pts.map(q => q[0]));
+    let ymin = Math.min(...pts.map(q => q[1])), ymax = Math.max(...pts.map(q => q[1]));
+    const pad = (ymax - ymin) * 0.08 || Math.abs(ymax) * 0.1 || 1; ymin -= pad; ymax += pad;
+    if (metric !== "entropy" && ymin < 0) ymin = 0;
+    const X = v => L + (v / xmax) * (W - L - R), Y = y => T + (1 - (y - ymin) / (ymax - ymin)) * (H - T - B);
+    let s = "";
+    for (let i = 0; i <= 4; i++) { const y = ymin + (ymax - ymin) * i / 4; s += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text class="ax" x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${metric === "entropy" ? y.toFixed(2) : y.toFixed(y > 100 ? 0 : 1)}</text>`; }
+    for (let i = 0; i <= 4; i++) { const v = xmax * i / 4; s += `<text class="ax" x="${X(v)}" y="${H - 6}" text-anchor="middle">${i ? roll(v) : "0"}</text>`; }
+    const path = ln => ln.map((q, j) => (j ? "L" : "M") + X(q[0]).toFixed(1) + "," + Y(q[1]).toFixed(1)).join("");
+    lines.forEach((ln, i) => { if (ln.length) s += `<path class="line" stroke="${COLORS[i]}" d="${path(ln)}"/>`; });
+    s += `<line class="rule" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
+    svg.innerHTML = s;
+    const tip = el("div", { className: "tip" }); tip.hidden = true; fig.append(tip);
+    const cross = svg.querySelector(".rule");
+    svg.addEventListener("pointermove", e => {
+      const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W;
+      const v = Math.max(0, Math.min(xmax, (px - L) / (W - L - R) * xmax));
+      const near = lines.map(ln => ln.length ? ln.reduce((a, q) => Math.abs(q[0] - v) < Math.abs(a[0] - v) ? q : a) : null);
+      const ref = near.filter(Boolean).reduce((a, q) => !a || Math.abs(q[0] - v) < Math.abs(a[0] - v) ? q : a, null); if (!ref) return;
+      cross.setAttribute("x1", X(ref[0])); cross.setAttribute("x2", X(ref[0])); cross.setAttribute("visibility", "visible");
+      tip.innerHTML = `<div class="t">${ref[0].toLocaleString()} rollouts · step ${Math.round(ref[0] / x.per_step)}</div>` +
+        near.map((q, i) => q ? `<div><span class="sw" style="background:${COLORS[i]}"></span>lr ${D.lrs[i]}: ${metric === "entropy" ? q[1].toFixed(3) : q[1].toFixed(1)}${Math.abs(q[0] - ref[0]) > x.per_step * 2 ? ` <span class="sub">at ${roll(q[0])}</span>` : ""}</div>` : "").join("");
+      tip.hidden = false;
+      const fx = (X(ref[0]) / W) * b.width; tip.style.left = (fx > b.width / 2 ? fx - tip.offsetWidth - 4 : fx + 14) + "px"; tip.style.top = "36px";
+    });
+    svg.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); });
+    return fig;
+  }
+  function draw() { const c = $("charts"); c.innerHTML = ""; D.batches.forEach(x => c.append(chart(x))); }
+  draw();
+
+  // runs table
+  const t = $("table");
+  t.innerHTML = `<thead><tr><th class="l">Rollouts / update</th><th>Steps</th><th>SFT (step 0)</th>${D.lrs.map(l => `<th>lr ${l}</th>`).join("")}<th>s / step</th></tr></thead>`;
+  const tb = el("tbody");
+  for (const x of D.batches) {
+    const live = x.runs.filter(Boolean), v0 = live.map(r => r.val[0]?.[1]).find(v => v != null);
+    const top = Math.max(...live.map(r => r.best?.[1] ?? -1));
+    tb.append(el("tr", {}, `<td class="l">${x.rollouts.toLocaleString()} <span class="sub">${x.prompts} × 16</span></td><td>${x.budget / x.per_step}${(x.ext || []).length ? ` <span class="sub">· ${D.ext_budget / x.per_step} at lr ${x.ext.join(", ")}</span>` : ""}</td><td>${fmt(v0)}</td>` + x.runs.map(r => {
+      if (!r) return `<td class="dim">not run</td>`;
+      if (!r.best) return `<td class="dim">${r.status}</td>`;
+      const last = r.val[r.val.length - 1];
+      const st = (r.status === "collapsed" ? ` <span class="bad">collapsed</span>` : r.status === "done" ? ` <span class="sub">done</span>` : "") +
+        (r.redo ? ` <span class="sub">· warmup rerun ${r.redo.at ? roll(r.redo.at) : r.redo.status} of ${roll(r.redo.to)}</span>` : "");
+      return `<td><span class="${r.best[1] === top && r.best[0] > 0 ? "up" : ""}">${fmt(r.best[1])}</span> <span class="sub">@${roll(r.best[0])}</span> · ${fmt(last[1])} <span class="sub">@${roll(last[0])}</span>${st}</td>`;
+    }).join("") + `<td>${fmt(live.map(r => r.step_s).find(v => v != null), 0)}</td>`));
+  }
+  t.append(tb);
+}
+for (const D of ALL.sizes) { document.getElementById("sizes").insertAdjacentHTML("beforeend", block(D.model.toLowerCase())); render(D); }
+</script>

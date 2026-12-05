@@ -1,0 +1,578 @@
+%% if b1
+<title>Chess RL vs distillation</title>
+%% if matched
+<title>Chess B3 start-matched RL vs distillation</title>
+%% if band
+<title>Chess RL vs distillation __BAND__</title>
+%% end
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+%% if b1
+/* VOICE work: an experiment readout for colleagues, the companion of the 5B ladder page
+%% if matched
+/* VOICE work: an experiment readout for colleagues: figs/opd_b2's RL-vs-distillation page for the forward-KL (start-matched) students on B3
+%% if band
+/* VOICE work: an experiment readout for colleagues, the companion of the __BAND__ ladder page
+%% end
+   IDEA the same survey sheet: one route per model size climbing with compute; distilled students branch off their teacher's route
+   PICTURE best pass@1 against training TFLOPs: each size's own RL (solid) and each distillation pair's frontier (dashed / dotted)
+   COLOUR land #fbfbf2 ground, ink #13242e, contour brown rules, the 5B page's size hues
+   TYPE Overpass 800 + Overpass
+   LAYOUT title, finding and key figures; the main chart full width with its controls; gap and multiplier charts side by side; run table */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6edf0);--ink2:light-dark(#4d5d66,#9fb1b9);
+--contour:light-dark(#a8551b,#d39062);--panel:light-dark(#ffffff,#112631);--edge:light-dark(#e2dfcf,#23404d);
+--z20:light-dark(#257de0,#338ced);--z50:light-dark(#f47230,#e76624);--z100:light-dark(#00b894,#00a888);--z200:light-dark(#f2a600,#d28e05)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(22px,3vw,40px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.top{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(18px,4vw,48px);align-items:end}
+h1{font-weight:800;font-size:clamp(32px,4.2vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px}
+.lede{font-size:17px;max-width:66ch;margin:0}
+.meta{font-size:13px;color:var(--ink2);margin-top:8px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:10px}
+.kf{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
+.kf b{display:block;font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.kf span{font-size:13px;color:var(--ink2)}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:14px 14px 8px}
+.card h2,.sec h2{font-size:17px;font-weight:800;margin:0 0 4px}
+.cap{font-size:14px;color:var(--ink2);margin:0 0 8px;max-width:95ch}
+.sec{margin-top:clamp(22px,3.5vw,40px)}
+.fig{position:relative;height:440px}
+.fig.sm{height:300px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+svg text{font:12px Overpass,sans-serif;fill:var(--ink2);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:6px 0 8px}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--edge);border-radius:8px;overflow:hidden;background:var(--panel)}
+.seg button{font:600 13px Overpass,sans-serif;color:var(--ink);background:none;border:0;padding:7px 11px;min-height:36px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.chip{display:inline-flex;align-items:center;gap:7px;font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--edge);border-radius:999px;padding:5px 11px;min-height:34px;cursor:pointer}
+.chip[aria-pressed=false]{opacity:.45}
+.chip:focus-visible,.seg button:focus-visible{outline:2px solid var(--contour);outline-offset:2px}
+.sw{display:inline-block;width:22px;height:0;border-top:2.5px solid var(--c);vertical-align:4px}
+.sw.d{border-top-style:dashed}.sw.o{border-top-style:dotted;border-top-width:3px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink2);margin:2px 0 6px;align-items:center}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.12);min-width:210px;z-index:3}
+.tip .t{font-weight:800}
+.tip .r{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:6px;align-items:center;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;width:100%;min-width:900px}
+th,td{padding:6px 7px;text-align:left;border-bottom:1px solid var(--edge);white-space:nowrap}
+th{font-weight:800}
+td.n,th.n{text-align:right}
+td.pos{color:light-dark(#0a7d1d,#33c25a);font-weight:700}
+td.neg{color:light-dark(#c2342f,#eb6263)}
+%% if matched
+.abl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px}
+.abl h3{font-size:14px;font-weight:800;margin:0 0 2px}
+.abl .fig{height:220px}
+%% end
+.notes{columns:2 26em;column-gap:32px;font-size:15px}
+.notes p{margin:0 0 10px;break-inside:avoid}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.fig{height:360px}}
+</style>
+
+<div class="band"><div class="wrap">
+  <div class="top">
+    <div>
+%% if b1
+      <h1>Chess RL vs distillation</h1>
+%% if matched
+      <h1>Chess B3 · start-matched RL vs distillation</h1>
+%% if band
+      <h1>Chess RL vs distillation · __BAND__</h1>
+%% end
+      <p class="lede" id="lede"></p>
+      <div class="meta" id="meta"></div>
+    </div>
+    <div class="figs" id="figs"></div>
+%% if matched
+  </div>
+
+  <div class="sec card">
+    <h2>RL ladders: start-matched students against the original bases</h2>
+    <p class="cap" id="lCap"></p>
+    <div class="legend" id="lLegend"></div>
+    <div class="fig" id="lFig"><svg></svg></div>
+%% end
+  </div>
+
+  <div class="sec card">
+    <h2 id="mTitle">Best pass@1 against training compute</h2>
+    <p class="cap" id="mCap"></p>
+    <div class="ctl">
+      <div class="seg" id="accSeg"></div>
+      <div class="seg" id="mbSeg"></div>
+      <span id="pairChips" style="display:flex;flex-wrap:wrap;gap:6px"></span>
+      <button type="button" class="chip" id="fitTog" aria-pressed="true">Show fitted curves</button>
+      <button type="button" class="chip" id="ptsTog" aria-pressed="true">Show points and lines</button>
+      <button type="button" class="chip" id="runsTog" aria-pressed="false">Show each run</button>
+    </div>
+    <div class="legend" id="mLegend"></div>
+    <div class="fig" id="mFig"><svg></svg></div>
+%% if matched
+  </div>
+
+  <div class="sec card">
+    <h2>Same size, different start: the original base's RL distilled into its start-matched student</h2>
+    <p class="cap" id="sCap"></p>
+    <div class="ctl">
+      <div class="seg" id="sAccSeg"></div>
+      <div class="seg" id="sMbSeg"></div>
+    </div>
+    <div class="legend" id="sLegend"></div>
+    <div class="fig" id="sFig"><svg></svg></div>
+    <div class="scroll" style="margin-top:10px"><table id="sTbl"></table></div>
+  </div>
+
+  <div class="sec card">
+    <h2>Is the distillation under-trained? Exact reverse KL and 4× the steps</h2>
+    <p class="cap">Six of the same-size pairs at mb 128: the student's pass@1 (smoothed) at each validation step for the original run (sampled-token k1 policy gradient, 500 steps), the same run with the exact full-vocabulary reverse KL as its loss, and the original continued to 2,000 steps. The dotted line is the teacher's score.</p>
+    <div class="legend" id="aLegend"></div>
+    <div class="abl" id="aFigs"></div>
+%% end
+  </div>
+
+  <div class="sec two">
+    <div class="card">
+      <h2>Distilled student minus the student's own RL</h2>
+      <p class="cap" id="gCap"></p>
+      <div class="fig sm" id="gFig"><svg></svg></div>
+    </div>
+    <div class="card">
+      <h2>What the distillation is worth in RL compute</h2>
+      <p class="cap" id="xCap"></p>
+      <div class="fig sm" id="xFig"><svg></svg></div>
+    </div>
+  </div>
+  <div class="legend" id="gLegend" style="margin-top:8px"></div>
+
+  <div class="sec two">
+    <div class="card">
+%% if b1
+      <h2 id="cTitle">Continuing every run from 250 to 500 steps</h2>
+%% if band matched
+      <h2 id="cTitle">From step 250 to step 500</h2>
+%% end
+      <p class="cap" id="cCap"></p>
+      <div class="scroll"><table id="cTbl" style="min-width:0"></table></div>
+    </div>
+    <div class="card">
+      <h2>mb 128 against mb 32</h2>
+      <p class="cap" id="bCap"></p>
+      <div class="scroll"><table id="bTbl" style="min-width:0"></table></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>Every distillation run</h2>
+    <div class="scroll"><table id="tbl"></table></div>
+  </div>
+
+  <div class="sec">
+    <h2>Setup</h2>
+    <div class="notes">
+%% if b1
+      <p><b>RL.</b> The 5B ladder: 20M, 50M, 100M and 200M pretrained on 5B chess tokens and SFT'd, then GRPO with PPO clip and TIS, two rates × eight batch sizes per size (20M: 8e-5 and 1.13e-4 of its grid). A size's line is its frontier: the best smoothed validation pass@1 among its runs using at most that much training compute.</p>
+      <p><b>Distillation.</b> On-policy distillation (PG-k1, the math recipe): the student samples one response per prompt and each token's advantage is clip(log π<sub>teacher</sub> − log π<sub>student</sub>, ±5), no reward. 250 steps of one update each (every run being continued to 500 since 2026-12-01), mb 32 or 128 prompts, the student's RL rate × 2 (20M 1.6e-4, 50M 1.13e-4), 10-update warmup; the student starts from its 5B base. Teachers: the best 100M and 50M checkpoint in every 2× bin of their RL compute, plus each teacher's first saved checkpoint (4,096 rollouts) and its 5B base with no RL at all (0 RL TFLOPs). The four cheapest teachers' 20M mb-128 runs are being continued to 2,000 steps. The 200M teaches the 20M, 50M and 100M (100M student at 1.13e-4) from 11 checkpoints picked the same way, launched once the 200M RL finishes.</p>
+      <p><b>Compute.</b> Training TFLOPs as fastrl counts them (sampling, update and, for distillation, the teacher's forward). Total puts a distilled student at its teacher's RL TFLOPs plus the distillation's; distillation-only treats the teacher as already paid for. Pretraining and SFT are left out of both. Validation is 300 puzzles × 32 samples, every 25 steps for distillation.</p>
+      <p><b>Caveats.</b> Most runs stopped at 250 steps (8k rollouts at mb 32, 32k at mb 128) while still improving; all are being continued to 500, and the page updates as they finish. Each RL frontier point is the best of 16 settings; each distillation point is one setting.</p>
+%% if matched
+      <p><b>Start-matched students.</b> The 50M, 100M and 200M 5B bases (pretrained on 5B chess tokens, SFT'd) distilled into the 20M 5B base: off-policy forward KL over the full 85-word vocabulary on 320,000 samples of the 20M on B1–B3 RL puzzles, batch 64, 5,000 steps (50M and 100M lr 2e-3, 200M 1e-3). Validation KL to the 20M 0.019–0.020; B3 pass@1 9.8 / 9.7 / 10.4 against the 20M's 10.2 (the original bases: 25.4 / 32.5 / 38.5).</p>
+      <p><b>RL.</b> The B3 ladder exactly as on the original bases (chess_rlb_b3full, rating 1600–2000, 24,800 training puzzles): GRPO, 16 rollouts per prompt, four updates per step, two rates per size (50M and 100M 5.66e-5 / 8e-5, 200M 4e-5 / 5.66e-5) × eight batch sizes (32–4,096 rollouts per update) to 4M / 2M / 1M rollouts, small batches stopping at 2<sup>18</sup> rollouts per prompt per update; 10-update warmup then a constant rate. The 20M's line is its existing 5B ladder (the teacher of the forward-KL step, so already start-matched). A size's line is its frontier: the best smoothed validation pass@1 among its runs using at most that much training compute.</p>
+      <p><b>Distillation.</b> The band recipe: on-policy distillation (PG-k1), one sample per prompt, each token's advantage clip(log π<sub>teacher</sub> − log π<sub>student</sub>, ±5), no reward; 500 steps of one update each, mb 32 or 128 prompts, 2× the student's RL rate (20M 1.6e-4, 50M and 100M 1.13e-4), 10-update warmup. Teachers: the RL'd forward-KL students (each size's starting model, its first saved checkpoint at 4,096 rollouts, and the best checkpoint in every 2× bin of its RL compute, launched as each bin is final). Students: the 20M 5B base and the 50M / 100M forward-KL students, so every model starts at the 20M's level.</p>
+      <p><b>Same-size distillation.</b> To separate the teacher's head start from the size of the model doing the RL: the original 50M and 100M 5B bases' B3 RL ladders as teachers (the base, the first checkpoint at 4,096 rollouts and the best checkpoint in every 2× bin of RL compute, 12 per size, the picks of the original-base distillation), each distilled into the forward-KL student of the same size with the recipe above (mb 32 and 128, 500 steps, lr 1.13e-4). The student's own RL is its start-matched ladder.</p>
+      <p><b>Compute.</b> Training TFLOPs as fastrl counts them (sampling, update and, for distillation, the teacher's forward). Total puts a distilled student at its teacher's RL TFLOPs plus the distillation's; distillation-only treats the teacher as already paid for. Pretraining, SFT and the forward-KL step are left out. Validation is B3's 300 puzzles × 32 samples, every 25 steps for distillation.</p>
+%% if band
+      <p><b>RL.</b> The __BAND__ ladder: 20M, 50M, 100M and 200M pretrained on 5B chess tokens and SFT'd, then GRPO on __BAND__ puzzles (rating __RATING__; chess_rlb___BANDL__full, 24,800 training puzzles), two rates × eight batch sizes per size to the standard budgets (8M, 4M, 2M, 1M rollouts). A size's line is its frontier: the best smoothed validation pass@1 among its runs using at most that much training compute.</p>
+      <p><b>Distillation.</b> B1's recipe on __BAND__ puzzles: on-policy distillation (PG-k1), one sample per prompt, each token's advantage clip(log π<sub>teacher</sub> − log π<sub>student</sub>, ±5), no reward; 500 steps of one update each, mb 32 or 128 prompts, the student's RL rate × 2 (20M 1.6e-4, 50M and 100M 1.13e-4), 10-update warmup; students start from their 5B bases. Teachers per size: its 5B base with no RL, its first saved checkpoint (4,096 rollouts), and the best __BAND__ checkpoint in every 2× bin of its RL compute, added in waves as each bin becomes final (every RL run of that size past it).</p>
+      <p><b>Compute.</b> Training TFLOPs as fastrl counts them (sampling, update and, for distillation, the teacher's forward). Total puts a distilled student at its teacher's RL TFLOPs plus the distillation's; distillation-only treats the teacher as already paid for. Pretraining and SFT are left out of both. Validation is __BAND__'s 300 puzzles × 32 samples, every 25 steps for distillation.</p>
+      <p><b>Caveats.</b> Teachers and RL frontiers fill in as the __BAND__ ladder finishes; the latest bins open last. Each RL frontier point is the best of 16 settings; each distillation point is one setting.</p>
+%% end
+    </div>
+  </div>
+</div></div>
+
+<script>
+{
+const D = __DATA__;
+const SIZES = [{k:"20m",n:"20M",c:"--z20"},{k:"50m",n:"50M",c:"--z50"},{k:"100m",n:"100M",c:"--z100"},{k:"200m",n:"200M",c:"--z200"}];
+const PAIRS = [{t:"100m",s:"20m",n:"100M → 20M",dash:"d"},{t:"50m",s:"20m",n:"50M → 20M",dash:"o"},{t:"100m",s:"50m",n:"100M → 50M",dash:"d"},
+  {t:"200m",s:"20m",n:"200M → 20M",dash:"dd"},{t:"200m",s:"50m",n:"200M → 50M",dash:"dd"},{t:"200m",s:"100m",n:"200M → 100M",dash:"dd"}];
+const col = s => SIZES.find(z => z.k === s).c;
+const st = {acc:"total", mb:"both", pairs:new Set(PAIRS.map(p => p.t + p.s)), runs:false, pts:true, fit:true};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const fmtT = v => v >= 1e6 ? (v/1e6).toFixed(v >= 1e7 ? 0 : 1) + "e6" : v >= 1e3 ? (v/1e3).toFixed(v >= 1e4 ? 0 : 1) + "e3" : v.toFixed(0);
+const sgn = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1);
+const xOf = (r, p) => st.acc === "total" ? r.ttf + p[1] : p[1];
+%% if matched
+const SAME = [{t:"50m",s:"50m",n:"50M original → 50M start-matched"},{t:"100m",s:"100m",n:"100M original → 100M start-matched"}];
+const runsOf = (pr, runs = D.runs) => runs.filter(r => r.teacher === pr.t && r.student === pr.s && (st.mb === "both" || r.mb === +st.mb));
+%% if b1 band
+const runsOf = pr => D.runs.filter(r => r.teacher === pr.t && r.student === pr.s && (st.mb === "both" || r.mb === +st.mb));
+%% end
+const rlAt = (size, T) => { let v = NaN; for (const p of D.rl[size]) { if (p[0] <= T) v = p[1]; else break; } return v; };
+const rlCost = (size, v) => { const f = D.rl[size]; for (let i = 0; i < f.length; i++) if (f[i][1] >= v) {
+  if (i === 0) return f[0][0]; const [x0, y0] = f[i - 1], [x1, y1] = f[i]; const a = (v - y0) / (y1 - y0 || 1); return 10 ** (Math.log10(x0) + a * (Math.log10(x1) - Math.log10(x0))); } return Infinity; };
+const final = r => r.curve[r.curve.length - 1];
+const NORL = 1e3;  // where the side charts place a teacher with no RL (its base)
+function fitPow(pts) {
+  // the error power law with a floor: 100 - S = E + 10^(a + b log10 C), weighted least squares in score space with each
+  // doubling of C weighted equally. E is scanned from 0 to just under the smallest error seen; for each E, (a, b) is the
+  // weighted log-log fit of (100 - S - E); the E with the smallest weighted squared score error wins (E = 0: no floor).
+  const P = pts.filter(p => p[0] > 0 && p[1] < 99.9); if (P.length < 3) return null;
+  const oct = P.map(p => Math.floor(Math.log2(p[0]))), cnt = {}; oct.forEach(o => cnt[o] = (cnt[o] || 0) + 1);
+  const w = P.map((p, i) => 1 / cnt[oct[i]]), u = P.map(p => Math.log10(p[0]));
+  const emax = Math.min(...P.map(p => 100 - p[1])) * 0.98;
+  let best = null;
+  for (let i = 0; i <= 80; i++) {
+    const E = emax * i / 80;
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    P.forEach((p, j) => { const y = Math.log10(100 - p[1] - E); sw += w[j]; sx += w[j] * u[j]; sy += w[j] * y; sxx += w[j] * u[j] * u[j]; sxy += w[j] * u[j] * y; });
+    const b = (sw * sxy - sx * sy) / (sw * sxx - sx * sx), a = (sy - b * sx) / sw;
+    if (!(b < 0)) continue;
+    const sse = P.reduce((t, p, j) => t + w[j] * (p[1] - (100 - E - 10 ** (a + b * u[j]))) ** 2, 0);
+    if (!best || sse < best.sse) best = {a, b, E, sse};
+  }
+  if (!best) return null;
+  const {a, b, E} = best;
+  return {a, b, E, ceil: 100 - E, x0: Math.min(...P.map(p => p[0])), x1: Math.max(...P.map(p => p[0])), f: x => 100 - E - 10 ** (a + b * Math.log10(x))};
+}
+const gridBest = pts => {  // at each quarter-doubling of x holding a point, the best point at or below it (never dips)
+  const out = {}; pts.forEach(p => { const k = Math.ceil(Math.log2(p[0]) * 4); if (!out[k] || p[1] > out[k][1]) out[k] = [2 ** (k / 4), p[1], p[2]]; });
+  let best = null; return Object.values(out).sort((a, b) => a[0] - b[0]).map(q => (best = !best || q[1] > best[1] ? q : [q[0], best[1], best[2]]));
+};
+
+%% if matched
+function distFrontier(pr, runs = D.runs) {
+%% if b1 band
+function distFrontier(pr) {
+%% end
+  const pts = [];
+%% if matched
+  runsOf(pr, runs).forEach(r => r.curve.forEach(p => { const x = xOf(r, p); if (x > 0 && p[0] > 0) pts.push([x, p[2], r]); }));
+%% if b1 band
+  runsOf(pr).forEach(r => r.curve.forEach(p => { const x = xOf(r, p); if (x > 0 && p[0] > 0) pts.push([x, p[2], r]); }));
+%% end
+  pts.sort((a, b) => a[0] - b[0]);
+  const f = []; let best = -1; pts.forEach(p => { if (p[1] > best) { best = p[1]; f.push(p); } });
+  return f;
+}
+
+function header() {
+  const done = D.runs.filter(r => r.done).length;
+  const rows = D.runs.filter(r => r.curve.length > 1).map(r => { const f = final(r); return {r, gapT: f[2] - rlAt(r.student, r.ttf + f[1]), gapO: f[2] - rlAt(r.student, f[1]), mult: rlCost(r.student, f[2]) / f[1]}; });
+  const winT = rows.filter(x => x.gapT >= 0).length, winO = rows.filter(x => x.gapO >= 0).length;
+  const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
+  const close = rows.filter(x => x.gapT > -1).length;
+%% if matched
+  const lad = Object.values(D.ladder), ldone = lad.reduce((a, x) => a + x[0], 0), lstart = lad.reduce((a, x) => a + x[1], 0), ltot = lad.reduce((a, x) => a + x[2], 0);
+  $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs. Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and its 500 steps are worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× their compute in the student's own RL.` : `The forward-KL students' B3 RL ladder: ${lstart} of ${ltot} runs have validated, ${ldone} finished. Distillation waves start as teacher checkpoints become final.`;
+%% if b1 band
+  $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs (within a point in ${close}, all from the cheapest teachers). Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and its 250 steps are worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× their compute in the student's own RL.` : "Distillation runs are starting; no validations yet.";
+%% end
+  $("meta").textContent = `Updated ${D.built} · ${done} of ${D.planned} distillation runs finished`;
+%% if matched
+  const kf = [[ldone + " / " + ltot, "RL runs done"], [done + " / " + D.planned, "distillation runs done"], [winT + " / " + rows.length, "beat own RL, total FLOPs"], [winO + " / " + rows.length, "beat own RL, distillation FLOPs"], [rows.length ? med(rows.map(x => x.gapT)).toFixed(1) : "–", "median gap, total (points)"]];
+%% if b1 band
+  const kf = [[done + " / " + D.planned, "distillation runs done"], [winT + " / " + rows.length, "beat own RL, total FLOPs"], [winO + " / " + rows.length, "beat own RL, distillation FLOPs"], [rows.length ? med(rows.map(x => x.gapT)).toFixed(1) : "–", "median gap, total (points)"]];
+%% end
+  $("figs").innerHTML = kf.map(([b, s]) => `<div class="kf"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("");
+}
+
+function controls() {
+%% if matched
+  ["accSeg", "sAccSeg"].forEach(id => { $(id).innerHTML = [["total", "Total FLOPs (teacher RL + distillation)"], ["opd", "Distillation FLOPs only"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
+    $(id).onclick = e => { const b = e.target.closest("button"); if (b) { st.acc = b.dataset.k; render(); } }; });
+  ["mbSeg", "sMbSeg"].forEach(id => { $(id).innerHTML = [["both", "mb 32 + 128"], ["32", "mb 32"], ["128", "mb 128"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
+    $(id).onclick = e => { const b = e.target.closest("button"); if (b) { st.mb = b.dataset.k; render(); } }; });
+%% if b1 band
+  $("accSeg").innerHTML = [["total", "Total FLOPs (teacher RL + distillation)"], ["opd", "Distillation FLOPs only"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
+  $("mbSeg").innerHTML = [["both", "mb 32 + 128"], ["32", "mb 32"], ["128", "mb 128"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
+%% end
+  $("pairChips").innerHTML = PAIRS.map(p => `<button type="button" class="chip" data-p="${p.t + p.s}" aria-pressed="${st.pairs.has(p.t + p.s)}">${sw(col(p.s), p.dash)}${p.n}</button>`).join("");
+  $("runsTog").setAttribute("aria-pressed", st.runs); $("ptsTog").setAttribute("aria-pressed", st.pts);
+  $("ptsTog").onclick = () => { st.pts = !st.pts; render(); };
+  $("fitTog").setAttribute("aria-pressed", st.fit); $("fitTog").onclick = () => { st.fit = !st.fit; render(); };
+%% if b1 band
+  $("accSeg").onclick = e => { const b = e.target.closest("button"); if (b) { st.acc = b.dataset.k; render(); } };
+  $("mbSeg").onclick = e => { const b = e.target.closest("button"); if (b) { st.mb = b.dataset.k; render(); } };
+%% end
+  $("pairChips").onclick = e => { const b = e.target.closest("button"); if (!b) return; const k = b.dataset.p; st.pairs.has(k) ? st.pairs.delete(k) : st.pairs.add(k); render(); };
+  $("runsTog").onclick = () => { st.runs = !st.runs; render(); };
+}
+
+function axes(W, H, M, lx0, lx1, y0, y1, logY, yfmt, xfmt) {
+  const X = lx => M.l + (lx - lx0) / (lx1 - lx0) * (W - M.l - M.r);
+  const Y = v => { const t = logY ? Math.log10(v) : v; return M.t + (1 - (t - y0) / (y1 - y0)) * (H - M.t - M.b); };
+  let s = ""; const yt = [];
+  if (logY) { for (let e = Math.floor(y0); e <= Math.ceil(y1); e++) for (const m of [1, 2, 5]) { const v = m * 10 ** e; if (Math.log10(v) >= y0 - 1e-9 && Math.log10(v) <= y1 + 1e-9) yt.push(v); } }
+  else { const step = (y1 - y0) > 40 ? 10 : 5; for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) yt.push(v); }
+  yt.forEach(v => s += `<line x1="${M.l}" x2="${W - M.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--contour)" stroke-opacity=".18"/><text x="${M.l - 6}" y="${Y(v) + 4}" text-anchor="end">${yfmt(v)}</text>`);
+  for (let e = Math.ceil(lx0); e <= Math.floor(lx1); e++) { if (W < 420 && e % 2) continue; s += `<line x1="${X(e)}" x2="${X(e)}" y1="${M.t}" y2="${H - M.b}" stroke="var(--contour)" stroke-opacity=".08"/><text x="${X(e)}" y="${H - 6}" text-anchor="middle">${xfmt(10 ** e)}</text>`; }
+  return {X, Y, s};
+}
+const tipOn = (fig, svg, W, render) => { let tip = fig.querySelector(".tip"); if (!tip) { tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; fig.append(tip); }
+  svg.onpointermove = e => { const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W, html = render(px); if (!html) { tip.hidden = true; return; }
+    tip.innerHTML = html; tip.hidden = false; const tw = tip.offsetWidth, fx = e.clientX - b.left; tip.style.left = Math.max(0, Math.min(b.width - tw, fx > b.width / 2 ? fx - tw - 14 : fx + 14)) + "px"; tip.style.top = "10px"; };
+  svg.onpointerleave = () => { tip.hidden = true; }; };
+const dasharray = d => d === "d" ? 'stroke-dasharray="7 4"' : d === "o" ? 'stroke-dasharray="1.5 3.5" stroke-linecap="round"' : d === "dd" ? 'stroke-dasharray="11 3 2 3"' : "";
+const sw = (c, dash) => `<svg width="26" height="8" style="vertical-align:middle;overflow:visible" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" stroke="var(${c})" stroke-width="2.5" ${dasharray(dash)}/></svg>`;
+
+function mainChart() {
+  const fig = $("mFig"), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
+  const pairs = PAIRS.filter(p => st.pairs.has(p.t + p.s));
+  const dpts = Object.fromEntries(pairs.map(p => [p.t + p.s, gridBest(distFrontier(p))]));
+  const rpts = Object.fromEntries(SIZES.map(z => [z.k, D.rl[z.k + "_grid"] || []]));
+  const fits = {};
+  if (st.fit) { SIZES.forEach(z => fits[z.k] = fitPow(rpts[z.k].filter(p => p[0] >= (D.rl[z.k + "_from"] || 0)))); pairs.forEach(p => fits[p.t + p.s] = fitPow(dpts[p.t + p.s])); }
+  const xs = [], ys = [];
+  SIZES.forEach(z => rpts[z.k].forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  pairs.forEach(p => dpts[p.t + p.s].forEach(q => { xs.push(q[0]); ys.push(q[1]); }));
+  if (st.runs) pairs.forEach(p => runsOf(p).forEach(r => r.curve.forEach(q => { const x = xOf(r, q); if (x > 0) { xs.push(x); ys.push(q[2]); } })));
+  if (!xs.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle">No data yet</text>`; return; }
+  const lx0 = Math.floor(Math.log10(Math.min(...xs)) * 2) / 2, lx1 = Math.log10(Math.max(...xs)) + 0.05;
+  const y0 = Math.floor((Math.min(...ys) - 2) / 5) * 5, y1 = Math.min(100, Math.ceil((Math.max(...ys) + 2) / 5) * 5);
+  const M = {l: 36, r: 92, t: 12, b: 24}, A = axes(W, H, M, lx0, lx1, y0, y1, false, v => v, fmtT);
+  const curve = f => { let d = ""; for (let i = 0; i <= 120; i++) { const lx = Math.log10(f.x0) + (Math.log10(f.x1) - Math.log10(f.x0)) * i / 120; d += (i ? "L" : "M") + A.X(lx).toFixed(1) + "," + A.Y(f.f(10 ** lx)).toFixed(1); } return d; };
+  let s = A.s + `<defs><clipPath id="mclip"><rect x="${M.l}" y="${M.t}" width="${W - M.l - M.r}" height="${H - M.t - M.b}"/></clipPath></defs><g clip-path="url(#mclip)">`;
+  if (st.runs) pairs.forEach(p => runsOf(p).forEach(r => { const c = r.curve.filter(q => xOf(r, q) > 0).map(q => [xOf(r, q), q[2]]); if (c.length < 2) return;
+    s += `<path d="${c.map((q, i) => (i ? "L" : "M") + A.X(Math.log10(q[0])).toFixed(1) + "," + A.Y(q[1]).toFixed(1)).join("")}" fill="none" stroke="var(${col(p.s)})" stroke-opacity=".25" stroke-width="1.1"/>`; }));
+  const joined = pts => pts.map((p, i) => (i ? "L" : "M") + A.X(Math.log10(p[0])).toFixed(1) + "," + A.Y(p[1]).toFixed(1)).join("");
+  if (st.pts) {  // the dots joined in order of compute, thin and under the fitted curves
+    SIZES.forEach(z => { if (rpts[z.k].length > 1) s += `<path d="${joined(rpts[z.k])}" fill="none" stroke="var(${z.c})" stroke-width="1.2" stroke-opacity=".6"/>`; });
+    pairs.forEach(p => { const q = dpts[p.t + p.s]; if (q.length > 1) s += `<path d="${joined(q)}" fill="none" stroke="var(${col(p.s)})" stroke-width="1.2" stroke-opacity=".6" ${dasharray(p.dash)}/>`; });
+  }
+  SIZES.forEach(z => { const f = fits[z.k]; if (f) s += `<path d="${curve(f)}" fill="none" stroke="var(${z.c})" stroke-width="2.6"/>`;
+    if (st.pts) rpts[z.k].forEach(p => s += `<circle cx="${A.X(Math.log10(p[0])).toFixed(1)}" cy="${A.Y(p[1]).toFixed(1)}" r="2.6" fill="var(${z.c})" fill-opacity=".7"/>`); });
+  pairs.forEach(p => { const f = fits[p.t + p.s]; if (f) s += `<path d="${curve(f)}" fill="none" stroke="var(${col(p.s)})" stroke-width="2.6" ${dasharray(p.dash)}/>`;
+    if (st.pts) dpts[p.t + p.s].forEach(q => s += `<circle cx="${A.X(Math.log10(q[0])).toFixed(1)}" cy="${A.Y(q[1]).toFixed(1)}" r="3" fill="var(--panel)" stroke="var(${col(p.s)})" stroke-width="1.5"/>`); });
+  s += "</g>";
+  const endpt = (f, pts) => f ? [f.x1, f.f(f.x1)] : (pts.length ? pts[pts.length - 1] : null);
+  SIZES.forEach(z => { const e = endpt(fits[z.k], rpts[z.k]); if (!e) return; s += `<text x="${A.X(Math.log10(e[0])) + 6}" y="${A.Y(e[1]) + 4}" style="fill:var(--ink)">${z.n} RL ${e[1].toFixed(1)}</text>`; });
+  pairs.forEach(p => { const e = endpt(fits[p.t + p.s], dpts[p.t + p.s]); if (!e) return; s += `<text x="${Math.min(W - M.r + 4, A.X(Math.log10(e[0])) + 6)}" y="${A.Y(e[1]) + 4}">${p.n} ${e[1].toFixed(1)}</text>`; });
+  s += `<line id="mx" y1="${M.t}" y2="${H - M.b}" stroke="var(--ink2)" visibility="hidden"/>`;
+  svg.innerHTML = s;
+  const xh = svg.querySelector("#mx");
+  tipOn(fig, svg, W, px => { const lx = lx0 + (px - M.l) / (W - M.l - M.r) * (lx1 - lx0); if (lx < lx0 || lx > lx1) return ""; const T = 10 ** lx;
+    xh.setAttribute("x1", A.X(lx)); xh.setAttribute("x2", A.X(lx)); xh.setAttribute("visibility", "visible");
+    const inr = f => f && T >= f.x0 / 1.05 && T <= f.x1 * 1.05;
+    const near = pts => { const q = pts.filter(p => Math.abs(Math.log10(p[0]) - lx) < 0.1); return q.length ? q.sort((a, b) => Math.abs(Math.log10(a[0]) - lx) - Math.abs(Math.log10(b[0]) - lx))[0] : null; };
+    const val = (f, pts) => inr(f) ? f.f(T).toFixed(1) + ` (fit, ceiling ${f.ceil.toFixed(0)})` : (() => { const q = near(pts); return q ? q[1].toFixed(1) : null; })();
+    const rows = SIZES.map(z => { const v = val(fits[z.k], rpts[z.k]); return v ? `<div class="r">${sw(z.c, "")}<span>${z.n} RL</span><span>${v}</span></div>` : ""; }).join("") +
+      pairs.map(p => { const v = val(fits[p.t + p.s], dpts[p.t + p.s]); return v ? `<div class="r">${sw(col(p.s), p.dash)}<span>distilled ${p.n}</span><span>${v}</span></div>` : ""; }).join("");
+    return rows ? `<div class="t">${fmtT(T)} TFLOPs</div>${rows}` : ""; });
+}
+
+function sideCharts() {
+  const series = [];
+  PAIRS.filter(p => st.pairs.has(p.t + p.s)).forEach(p => [32, 128].forEach(mb => { if (st.mb !== "both" && +st.mb !== mb) return;
+    const rs = D.runs.filter(r => r.teacher === p.t && r.student === p.s && r.mb === mb && r.curve.length > 1).sort((a, b) => a.ttf - b.ttf);
+    if (rs.length) series.push({p, mb, pts: rs.map(r => { const f = final(r); const tot = r.ttf + f[1];
+      return {r, x: r.ttf > 0 ? r.ttf : NORL, gap: f[2] - rlAt(r.student, st.acc === "total" ? tot : f[1]), mult: rlCost(r.student, f[2]) / (st.acc === "total" ? tot : f[1])}; })}); }));
+  $("gLegend").innerHTML = PAIRS.map(p => `<span>${sw(col(p.s), p.dash)}${p.n}</span>`).join("") + `<span>● mb 128 &nbsp;○ mb 32 · x: the teacher's RL TFLOPs</span>`;
+  $("gCap").textContent = st.acc === "total" ? "At each teacher checkpoint: the distilled student's latest score minus the student's own RL frontier at the same total compute (teacher RL + distillation). Above zero, distillation wins." :
+    "At each teacher checkpoint: the distilled student's latest score minus the student's own RL frontier at the distillation's compute alone. Above zero, distillation wins.";
+  $("xCap").textContent = st.acc === "total" ? "The student's own RL compute needed to reach the distilled score, divided by the total compute (teacher RL + distillation). Above 1×, distillation is the cheaper route." :
+    "The student's own RL compute needed to reach the distilled score, divided by the distillation's compute alone. Above 1×, distillation is the cheaper route.";
+  const draw = (id, key, logY) => {
+    const fig = $(id), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
+    const all = series.flatMap(se => se.pts).filter(q => Number.isFinite(q[key]) && (!logY || q[key] > 0));
+    if (!all.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle">No finished runs yet</text>`; return; }
+    const lx0 = Math.log10(Math.min(...all.map(q => q.x))) - 0.15, lx1 = Math.log10(Math.max(...all.map(q => q.x))) + 0.15;
+    const vs = all.map(q => logY ? Math.log10(q[key]) : q[key]);
+    let y0 = Math.min(...vs, logY ? -0.3 : -2), y1 = Math.max(...vs, logY ? 0.3 : 2); const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad;
+    const M = {l: 42, r: 10, t: 10, b: 24}, A = axes(W, H, M, lx0, lx1, y0, y1, logY, v => logY ? (v >= 1 ? v.toFixed(0) : v.toFixed(1)) + "×" : sgn(v).replace("+0.0", "0").replace("−0.0", "0"), v => v === NORL ? "no RL" : fmtT(v));
+    let s = A.s + `<line x1="${M.l}" x2="${W - M.r}" y1="${A.Y(logY ? 1 : 0)}" y2="${A.Y(logY ? 1 : 0)}" stroke="var(--ink)" stroke-width="1.2"/>`;
+    series.forEach(se => { const q = se.pts.filter(x => Number.isFinite(x[key]) && (!logY || x[key] > 0)); if (!q.length) return;
+      s += `<path d="${q.map((x, i) => (i ? "L" : "M") + A.X(Math.log10(x.x)).toFixed(1) + "," + A.Y(x[key]).toFixed(1)).join("")}" fill="none" stroke="var(${col(se.p.s)})" stroke-width="1.8" ${dasharray(se.p.dash)}/>`;
+      q.forEach(x => s += `<circle cx="${A.X(Math.log10(x.x)).toFixed(1)}" cy="${A.Y(x[key]).toFixed(1)}" r="3.4" fill="${se.mb === 128 ? `var(${col(se.p.s)})` : "var(--panel)"}" stroke="var(${col(se.p.s)})" stroke-width="1.5"/>`); });
+    svg.innerHTML = s;
+    tipOn(fig, svg, W, px => { const lx = lx0 + (px - M.l) / (W - M.l - M.r) * (lx1 - lx0);
+      const near = series.map(se => { const q = se.pts.filter(x => Number.isFinite(x[key])).sort((a, b) => Math.abs(Math.log10(a.x) - lx) - Math.abs(Math.log10(b.x) - lx))[0]; return q && Math.abs(Math.log10(q.x) - lx) < 0.12 ? [se, q] : null; }).filter(Boolean);
+      return near.length ? `<div class="t">teacher at ${fmtT(near[0][1].x)} TFLOPs</div>` + near.map(([se, q]) => `<div class="r">${sw(col(se.p.s), se.p.dash)}<span>${se.p.n} mb ${se.mb} (${final(q.r)[2].toFixed(1)})</span><span>${logY ? (Number.isFinite(q[key]) ? q[key].toFixed(2) + "×" : "beyond RL") : sgn(q[key])}</span></div>`).join("") : ""; });
+  };
+  draw("gFig", "gap", false); draw("xFig", "mult", true);
+}
+
+%% if matched
+const pairName = r => r.orig ? `${r.teacher.toUpperCase()} original → ${r.student.toUpperCase()} start-matched` : `${r.teacher.toUpperCase()} → ${r.student.toUpperCase()}`;
+function table(runs = D.runs, id = "tbl") {
+  const rs = [...runs].sort((a, b) => a.teacher.localeCompare(b.teacher) || a.student.localeCompare(b.student) || a.mb - b.mb || a.ttf - b.ttf);
+  $(id).innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
+%% if b1 band
+function table() {
+  const rs = [...D.runs].sort((a, b) => a.teacher.localeCompare(b.teacher) || a.student.localeCompare(b.student) || a.mb - b.mb || a.ttf - b.ttf);
+  $("tbl").innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
+%% end
+    rs.map(r => { if (r.curve.length < 2) return ""; const f = final(r), tot = r.ttf + f[1], a = rlAt(r.student, tot), b = rlAt(r.student, f[1]), c = rlCost(r.student, f[2]);
+      const g1 = f[2] - a, g2 = f[2] - b, m = c / f[1];
+%% if matched
+      return `<tr><td>${pairName(r)}</td><td class="n">${r.tr ? `${r.tB}@${r.tlr}, ${(r.tr / 2**20).toFixed(r.tr < 2**20 ? 3 : 2)}M` : "base (no RL)"}</td><td class="n">${fmtT(r.ttf)}</td><td class="n">${r.tscore.toFixed(1)}</td><td class="n">${r.mb}</td><td class="n">${r.lr}</td><td class="n">${f[0]}${r.target > 250 ? " / " + r.target : ""}</td><td class="n"><b>${f[2].toFixed(1)}</b></td><td class="n">${r.s250 != null ? r.s250.toFixed(1) : "–"}</td><td class="n ${f[0] > 250 && r.s250 != null ? (f[2] - r.s250 >= 0 ? "pos" : "neg") : ""}">${f[0] > 250 && r.s250 != null ? sgn(f[2] - r.s250) : "–"}</td><td class="n">${fmtT(f[1])}</td>` +
+%% if b1 band
+      return `<tr><td>${r.teacher.toUpperCase()} → ${r.student.toUpperCase()}</td><td class="n">${r.tr ? `${r.tB}@${r.tlr}, ${(r.tr / 2**20).toFixed(r.tr < 2**20 ? 3 : 2)}M` : "base (no RL)"}</td><td class="n">${fmtT(r.ttf)}</td><td class="n">${r.tscore.toFixed(1)}</td><td class="n">${r.mb}</td><td class="n">${r.lr}</td><td class="n">${f[0]}${r.target > 250 ? " / " + r.target : ""}</td><td class="n"><b>${f[2].toFixed(1)}</b></td><td class="n">${r.s250 != null ? r.s250.toFixed(1) : "–"}</td><td class="n ${f[0] > 250 && r.s250 != null ? (f[2] - r.s250 >= 0 ? "pos" : "neg") : ""}">${f[0] > 250 && r.s250 != null ? sgn(f[2] - r.s250) : "–"}</td><td class="n">${fmtT(f[1])}</td>` +
+%% end
+        `<td class="n">${Number.isFinite(a) ? a.toFixed(1) : "–"}</td><td class="n ${g1 >= 0 ? "pos" : "neg"}">${Number.isFinite(g1) ? sgn(g1) : "–"}</td><td class="n">${Number.isFinite(b) ? b.toFixed(1) : "–"}</td><td class="n ${g2 >= 0 ? "pos" : "neg"}">${Number.isFinite(g2) ? sgn(g2) : "–"}</td>` +
+        `<td class="n">${Number.isFinite(m) ? m.toFixed(1) + "× distill / " + (c / tot).toFixed(2) + "× total" : "beyond RL"}</td><td>${r.done ? "done" : "training"}</td></tr>`; }).join("") + "</tbody>";
+}
+
+const med = a => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const atStep = (r, s) => { const p = r.curve.find(q => q[0] === s); return p ? p[2] : null; };
+const fmtM = v => Number.isFinite(v) ? sgn(v) : "–";
+function continuation() {
+  const rs = D.runs.filter(r => r.target === 500), at500 = rs.filter(r => final(r)[0] >= 500), past = rs.filter(r => final(r)[0] > 250 && r.s250 != null);
+%% if b1
+  $("cCap").textContent = `${at500.length} of ${rs.length} runs have reached step 500 and ${past.length} are past 250 (the 200M teacher's last 22 runs go straight to 500). Smoothed validation pass@1; the gain is from the score at step 250 to the latest validation, and the last 50 steps are 450 → 500 (a plateau is near 0).`;
+%% if band matched
+  $("cCap").textContent = `${at500.length} of ${rs.length} runs have reached step 500 and ${past.length} are past 250. Smoothed validation pass@1; the gain is from the score at step 250 to the latest validation, and the last 50 steps are 450 → 500 (a plateau is near 0).`;
+%% end
+  $("cTbl").innerHTML = `<thead><tr><th>Student</th><th class="n">Runs at 500</th><th class="n">Gain 250 → latest</th><th class="n">Gain 250 → 500</th><th class="n">Last 50 steps</th></tr></thead><tbody>` +
+    ["20m", "50m", "100m"].map(s => { const p = past.filter(r => r.student === s), d = at500.filter(r => r.student === s);
+      const a = d.map(r => atStep(r, 500) - r.s250), l = d.map(r => atStep(r, 450) != null ? atStep(r, 500) - atStep(r, 450) : NaN).filter(Number.isFinite);
+      return `<tr><td>${s.toUpperCase()}</td><td class="n">${d.length} / ${rs.filter(r => r.student === s).length}</td><td class="n">${fmtM(med(p.map(r => final(r)[2] - r.s250)))}</td><td class="n">${fmtM(med(a))}</td><td class="n">${fmtM(med(l))}</td></tr>`; }).join("") + "</tbody>";
+}
+function mbCompare() {
+  const key = r => [r.teacher, r.tB, r.tlr, r.tr, r.student].join("|"), by = {};
+  D.runs.forEach(r => { (by[key(r)] = by[key(r)] || {})[r.mb] = r; });
+  const rows = ["20m", "50m", "100m"].map(s => { const ps = Object.values(by).filter(p => p[32] && p[128] && p[32].student === s);
+    const eq = ps.map(p => (atStep(p[128], 250) ?? NaN) - (atStep(p[32], 250) ?? NaN)).filter(Number.isFinite);
+    const ec = ps.map(p => { const a = atStep(p[128], 50), b = atStep(p[128], 75), c = atStep(p[32], 250); return a != null && b != null && c != null ? (a + b) / 2 - c : NaN; }).filter(Number.isFinite);
+    const e5 = ps.map(p => (atStep(p[128], 500) ?? NaN) - (atStep(p[32], 500) ?? NaN)).filter(Number.isFinite);
+    return `<tr><td>${s.toUpperCase()}</td><td class="n">${ps.length}</td><td class="n">${fmtM(med(eq))}</td><td class="n">${fmtM(med(e5))}${e5.length ? ` (${e5.length})` : ""}</td><td class="n">${fmtM(med(ec))}</td></tr>`; });
+  $("bCap").textContent = "Median score difference, mb 128 minus mb 32, over the teacher checkpoints that have both. Same steps: mb 128 uses 4× the rollouts and distillation compute. Same distillation compute: mb 128 near step 62 (between its step-50 and step-75 validations) against mb 32 at 250. Counting total compute the difference is negligible, since the teacher's RL dominates.";
+  $("bTbl").innerHTML = `<thead><tr><th>Student</th><th class="n">Pairs</th><th class="n">Step 250</th><th class="n">Step 500</th><th class="n">Same distill compute</th></tr></thead><tbody>` + rows.join("") + "</tbody>";
+}
+
+%% if matched
+
+const LSIZES = SIZES.filter(z => z.k !== "20m");
+function ladderChart() {
+  const fig = $("lFig"), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
+  const series = [{k: "20m", n: "20M (5B base)", c: "--z20", pts: D.rl["20m_grid"] || [], orig: false},
+    ...LSIZES.flatMap(z => [{k: z.k, n: z.n + " start-matched", c: z.c, pts: D.rl[z.k + "_grid"] || [], orig: false},
+                            {k: z.k, n: z.n + " original base", c: z.c, pts: (D.orig[z.k + "_grid"] || []), orig: true}])];
+  const all = series.flatMap(x => x.pts);
+  if (!all.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle">No validations yet</text>`; return; }
+  const lx0 = Math.floor(Math.log10(Math.min(...all.map(p => p[0]))) * 2) / 2, lx1 = Math.log10(Math.max(...all.map(p => p[0]))) + 0.05;
+  const y0 = Math.floor((Math.min(...all.map(p => p[1])) - 2) / 5) * 5, y1 = Math.min(100, Math.ceil((Math.max(...all.map(p => p[1])) + 2) / 5) * 5);
+  const M = {l: 36, r: 150, t: 12, b: 24}, A = axes(W, H, M, lx0, lx1, y0, y1, false, v => v, fmtT);
+  const path = pts => pts.map((p, i) => (i ? "L" : "M") + A.X(Math.log10(p[0])).toFixed(1) + "," + A.Y(p[1]).toFixed(1)).join("");
+  let s = A.s;
+  series.forEach(x => { if (x.pts.length > 1) s += `<path d="${path(x.pts)}" fill="none" stroke="var(${x.c})" stroke-width="${x.orig ? 1.4 : 2.4}" ${x.orig ? 'stroke-dasharray="5 4" stroke-opacity=".55"' : ""}/>`;
+    if (!x.orig) x.pts.forEach(p => s += `<circle cx="${A.X(Math.log10(p[0])).toFixed(1)}" cy="${A.Y(p[1]).toFixed(1)}" r="2.6" fill="var(${x.c})"/>`);
+    const e = x.pts[x.pts.length - 1]; if (e) s += `<text x="${A.X(Math.log10(e[0])) + 6}" y="${A.Y(e[1]) + 4}" ${x.orig ? "" : 'style="fill:var(--ink)"'}>${x.n} ${e[1].toFixed(1)}</text>`; });
+  s += `<line id="lx" y1="${M.t}" y2="${H - M.b}" stroke="var(--ink2)" visibility="hidden"/>`;
+  svg.innerHTML = s;
+  const xh = svg.querySelector("#lx");
+  tipOn(fig, svg, W, px => { const lx = lx0 + (px - M.l) / (W - M.l - M.r) * (lx1 - lx0); if (lx < lx0 || lx > lx1) return ""; const T = 10 ** lx;
+    xh.setAttribute("x1", A.X(lx)); xh.setAttribute("x2", A.X(lx)); xh.setAttribute("visibility", "visible");
+    const at = pts => { let v = null; for (const p of pts) { if (p[0] <= T * 1.0001) v = p[1]; else break; } return v; };
+    const rows = series.map(x => { const v = at(x.pts); return v == null ? "" : `<div class="r">${sw(x.c, x.orig ? "d" : "")}<span>${x.n}</span><span>${v.toFixed(1)}</span></div>`; }).join("");
+    return rows ? `<div class="t">${fmtT(T)} TFLOPs</div>${rows}` : ""; });
+}
+function sameChart() {
+  // per size: the teacher's RL (the original base, thin dashed), the student's own RL (the start-matched student, solid) and
+  // the distillation frontier (dashed, hollow dots), with fitted curves for the last two as in the main chart
+  const rows = D.same.filter(r => r.curve.length > 1).map(r => { const f = final(r); return f[2] - rlAt(r.student, st.acc === "total" ? r.ttf + f[1] : f[1]); });
+  $("sCap").textContent = `The teacher is the original 50M / 100M 5B base's B3 RL (dotted), the student the same size's forward-KL student, which starts at the 20M's level and has had no RL; student and teacher have the same size, so a distillation win here cannot come from RL on a bigger model being more sample-efficient. ` +
+    `Solid: the student's own RL frontier; dashed with hollow dots: the distillation frontier over every teacher checkpoint, x as chosen (${st.acc === "total" ? "teacher RL + distillation" : "distillation alone"}). ` +
+    `${D.same.filter(r => r.done).length} of ${D.samePlanned} runs finished` + (rows.length ? `; ${rows.filter(g => g >= 0).length} of ${rows.length} with validations are at or above the student's own RL at the same compute.` : ".");
+  $("sLegend").innerHTML = SAME.map(p => `<span>${sw(col(p.s), "o")}${p.s.toUpperCase()} original base RL</span><span>${sw(col(p.s), "")}${p.s.toUpperCase()} start-matched RL</span><span>${sw(col(p.s), "d")}distilled ${p.n}</span>`).join("");
+  const fig = $("sFig"), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
+  const series = SAME.flatMap(p => { const c = col(p.s), rl = D.rl[p.s + "_grid"] || [], dist = gridBest(distFrontier(p, D.same));
+    return [{n: `${p.s.toUpperCase()} original base RL (teacher)`, c, pts: D.orig[p.s + "_grid"] || [], kind: "teacher"},
+            {n: `${p.s.toUpperCase()} start-matched RL (student's own)`, c, pts: rl, kind: "rl", fit: st.fit ? fitPow(rl.filter(q => q[0] >= (D.rl[p.s + "_from"] || 0))) : null},
+            {n: `distilled ${p.n}`, c, pts: dist, kind: "dist", fit: st.fit ? fitPow(dist) : null}]; });
+  const all = series.flatMap(x => x.pts);
+  if (!series.some(x => x.kind === "dist" && x.pts.length)) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle">No same-size distillation validations yet</text>`; return; }
+  const lx0 = Math.floor(Math.log10(Math.min(...all.map(p => p[0]))) * 2) / 2, lx1 = Math.log10(Math.max(...all.map(p => p[0]))) + 0.05;
+  const y0 = Math.floor((Math.min(...all.map(p => p[1])) - 2) / 5) * 5, y1 = Math.min(100, Math.ceil((Math.max(...all.map(p => p[1])) + 2) / 5) * 5);
+  const M = {l: 36, r: 150, t: 12, b: 24}, A = axes(W, H, M, lx0, lx1, y0, y1, false, v => v, fmtT);
+  const path = pts => pts.map((p, i) => (i ? "L" : "M") + A.X(Math.log10(p[0])).toFixed(1) + "," + A.Y(p[1]).toFixed(1)).join("");
+  const curve = f => { let d = ""; for (let i = 0; i <= 120; i++) { const lx = Math.log10(f.x0) + (Math.log10(f.x1) - Math.log10(f.x0)) * i / 120; d += (i ? "L" : "M") + A.X(lx).toFixed(1) + "," + A.Y(f.f(10 ** lx)).toFixed(1); } return d; };
+  let s = A.s + `<defs><clipPath id="sclip"><rect x="${M.l}" y="${M.t}" width="${W - M.l - M.r}" height="${H - M.t - M.b}"/></clipPath></defs><g clip-path="url(#sclip)">`;
+  series.forEach(x => {
+    const dash = x.kind === "dist" ? dasharray("d") : "";
+    if (x.kind === "teacher") { if (x.pts.length > 1) s += `<path d="${path(x.pts)}" fill="none" stroke="var(${x.c})" stroke-width="1.4" stroke-dasharray="2 4" stroke-linecap="round" stroke-opacity=".6"/>`; return; }
+    if (st.pts && x.pts.length > 1) s += `<path d="${path(x.pts)}" fill="none" stroke="var(${x.c})" stroke-width="1.2" stroke-opacity=".6" ${dash}/>`;
+    if (x.fit) s += `<path d="${curve(x.fit)}" fill="none" stroke="var(${x.c})" stroke-width="2.6" ${dash}/>`;
+    else if (!st.pts && x.pts.length > 1) s += `<path d="${path(x.pts)}" fill="none" stroke="var(${x.c})" stroke-width="2.2" ${dash}/>`;
+    if (st.pts) x.pts.forEach(p => s += x.kind === "dist" ? `<circle cx="${A.X(Math.log10(p[0])).toFixed(1)}" cy="${A.Y(p[1]).toFixed(1)}" r="3" fill="var(--panel)" stroke="var(${x.c})" stroke-width="1.5"/>`
+                                                          : `<circle cx="${A.X(Math.log10(p[0])).toFixed(1)}" cy="${A.Y(p[1]).toFixed(1)}" r="2.6" fill="var(${x.c})" fill-opacity=".7"/>`); });
+  s += "</g>";
+  series.forEach(x => { const e = x.pts[x.pts.length - 1]; if (e) s += `<text x="${Math.min(W - M.r + 4, A.X(Math.log10(e[0])) + 6)}" y="${A.Y(e[1]) + 4}" ${x.kind === "teacher" ? "" : 'style="fill:var(--ink)"'}>${x.kind === "teacher" ? x.n.split(" RL")[0] : x.kind === "rl" ? x.n.split(" (")[0] : "distilled " + x.n.split(" ")[1]} ${e[1].toFixed(1)}</text>`; });
+  s += `<line id="sx" y1="${M.t}" y2="${H - M.b}" stroke="var(--ink2)" visibility="hidden"/>`;
+  svg.innerHTML = s;
+  const xh = svg.querySelector("#sx");
+  tipOn(fig, svg, W, px => { const lx = lx0 + (px - M.l) / (W - M.l - M.r) * (lx1 - lx0); if (lx < lx0 || lx > lx1) return ""; const T = 10 ** lx;
+    xh.setAttribute("x1", A.X(lx)); xh.setAttribute("x2", A.X(lx)); xh.setAttribute("visibility", "visible");
+    const at = pts => { let v = null; for (const p of pts) { if (p[0] <= T * 1.0001) v = p[1]; else break; } return v; };
+    const rows = series.map(x => { const v = at(x.pts); return v == null ? "" : `<div class="r">${sw(x.c, x.kind === "dist" ? "d" : x.kind === "teacher" ? "o" : "")}<span>${x.n}</span><span>${v.toFixed(1)}</span></div>`; }).join("");
+    return rows ? `<div class="t">${fmtT(T)} TFLOPs</div>${rows}` : ""; });
+}
+const VARIANTS = [["", "original (k1, 500 steps)", "--ink", ""], ["rkl", "exact reverse KL", "--z50", "d"], ["s2000", "continued to 2,000 steps", "--z100", ""]];
+function ablChart() {
+  $("aLegend").innerHTML = VARIANTS.map(([, n, c, d]) => `<span>${sw(c, d)}${n}</span>`).join("") + `<span>${sw("--ink2", "o")}teacher</span>`;
+  const base = name => name.replace(/_(rkl|s2000)$/, "");
+  const pairs = [...new Set([...D.abl].sort((x, y) => parseInt(x.teacher) - parseInt(y.teacher) || x.tr - y.tr).map(r => base(r.name)))];
+  if (!pairs.length) { $("aFigs").innerHTML = `<p class="cap">No validations yet.</p>`; return; }
+  $("aFigs").innerHTML = pairs.map((n, i) => `<div><h3 id="aT${i}"></h3><div class="fig" id="aF${i}"><svg></svg></div></div>`).join("");
+  pairs.forEach((n, i) => {
+    const runs = VARIANTS.map(([v]) => [...D.same, ...D.abl].find(r => r.name === (v ? `${n}_${v}` : n)));
+    const any = runs.find(Boolean);
+    $(`aT${i}`).textContent = `${any.teacher.toUpperCase()} ${any.tr ? fmtT(any.tr) + " rollouts" : "base"} (${any.tscore.toFixed(1)}) → ${any.student.toUpperCase()} start-matched`;
+    const fig = $(`aF${i}`), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
+    const ys = [any.tscore, ...runs.flatMap(r => r ? r.curve.map(q => q[2]) : [])];
+    const y0 = Math.floor((Math.min(...ys) - 1) / 5) * 5, y1 = Math.ceil((Math.max(...ys) + 1) / 5) * 5;
+    const M = {l: 30, r: 10, t: 8, b: 22}, X = st => M.l + st / 2000 * (W - M.l - M.r);
+    const A = axes(W, H, M, 9, 8, y0, y1, false, v => v, fmtT);  // lx0 > lx1: y grid only, the step axis is drawn below
+    let s = A.s;
+    [0, 500, 1000, 1500, 2000].forEach(st => s += `<text x="${X(st)}" y="${H - 6}" text-anchor="middle">${st}</text>`);
+    s += `<line x1="${M.l}" x2="${W - M.r}" y1="${A.Y(any.tscore)}" y2="${A.Y(any.tscore)}" stroke="var(--ink2)" stroke-width="1.5" ${dasharray("o")}/>`;
+    runs.forEach((r, k) => { if (!r || r.curve.length < 2) return; const [, , c, d] = VARIANTS[k];
+      s += `<path d="${r.curve.map((q, j) => (j ? "L" : "M") + X(q[0]).toFixed(1) + "," + A.Y(q[2]).toFixed(1)).join("")}" fill="none" stroke="var(${c})" stroke-width="2" ${dasharray(d)}/>`; });
+    svg.innerHTML = s;
+    tipOn(fig, svg, W, px => { const stp = (px - M.l) / (W - M.l - M.r) * 2000; if (stp < 0 || stp > 2000) return "";
+      const rows = runs.map((r, k) => { if (!r) return ""; const q = r.curve.filter(q => Math.abs(q[0] - stp) <= 25)[0]; const [, n, c, d] = VARIANTS[k];
+        return q ? `<div class="r">${sw(c, d)}<span>${n}</span><span>${q[2].toFixed(1)}</span></div>` : ""; }).join("");
+      return rows ? `<div class="t">step ${Math.round(stp / 25) * 25} · teacher ${any.tscore.toFixed(1)}</div>${rows}` : ""; });
+  });
+}
+
+%% end
+function render() {
+%% if matched
+  $("lCap").textContent = "Best smoothed validation pass@1 using at most that much training compute, at each quarter-doubling of TFLOPs. Solid: the start-matched students (forward-KL distilled into the 20M first) and the 20M; dashed: the original 5B bases on the same B3 ladder. The gap between a size's two lines is what its head start was worth; the gap between a start-matched size and the 20M is what its size is worth from the same starting point.";
+  $("lLegend").innerHTML = `<span>${sw("--z20", "")}20M</span>` + LSIZES.map(z => `<span>${sw(z.c, "")}${z.n} start-matched</span><span>${sw(z.c, "d")}${z.n} original base</span>`).join("");
+  ladderChart();
+%% end
+  controls();
+  $("mCap").textContent = (st.acc === "total" ? "x: training TFLOPs, with each distilled student placed at its teacher's RL TFLOPs plus the distillation's. " : "x: training TFLOPs, with each distilled student placed at the distillation's TFLOPs alone (the teacher treated as already paid for). ") +
+%% if matched
+    "Dots, joined by thin lines: each size's own RL frontier (filled: at each quarter-doubling of compute, the best smoothed pass@1 using at most that compute) and each teacher → student pair's distillation frontier (hollow); thick lines: the error power law with a floor, 100 − S = E + k·C^−α (ceiling 100 − E), fitted to them (RL from 16k rollouts on) (solid: RL, dashed / dotted: distillation). ‘Show each run’ adds every distillation run's curve. Hover for the fitted values.";
+%% if b1 band
+    "Dots, joined by thin lines: each size's own RL frontier (filled: at each quarter-doubling of compute, the best smoothed pass@1 using at most that compute) and each teacher → student pair's distillation frontier (hollow); thick lines: the error power law with a floor, 100 − S = E + k·C^−α (ceiling 100 − E), fitted to them (RL from 16k rollouts on, as the 5B page) (solid: RL, dashed / dotted: distillation). ‘Show each run’ adds every distillation run's curve. Hover for the fitted values.";
+%% end
+  $("mLegend").innerHTML = SIZES.map(z => `<span>${sw(z.c, "")}${z.n} RL</span>`).join("") + PAIRS.map(p => `<span>${sw(col(p.s), p.dash)}distilled ${p.n}</span>`).join("");
+%% if matched
+  header(); mainChart(); sameChart(); sideCharts(); continuation(); mbCompare(); table(); table(D.same, "sTbl"); ablChart();
+%% if b1 band
+  header(); mainChart(); sideCharts(); continuation(); mbCompare(); table();
+%% end
+}
+render();
+%% if matched
+const ro = new ResizeObserver(() => { ladderChart(); mainChart(); sameChart(); sideCharts(); ablChart(); }); ro.observe($("mFig")); ro.observe($("lFig")); ro.observe($("sFig"));
+%% if b1 band
+const ro = new ResizeObserver(() => { mainChart(); sideCharts(); }); ro.observe($("mFig"));
+%% end
+}
+</script>
