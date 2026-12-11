@@ -1,5 +1,6 @@
 """corpus.py and pretrain.py: the corpus arrays, games packed into rows, the batch order, the Qwen3 init and loss
-against HF, the update's invariance to the chunk, the lr schedule, training with a resume, and the export. A last test
+against HF, the update's invariance to the chunk, the lr schedules, training with a resume, the chess_iso recipe (a
+budget in positions, a warmup in steps, the peak lr until a linear fall), and the export. A last test
 (devbox only) scores a released pre2post-chess checkpoint on the real corpus's validation games."""
 
 import argparse
@@ -21,7 +22,7 @@ from conftest import gpus
 from corpus import Corpus, build, games, packed
 from data import load_config
 from model import Qwen2, hf_config, init_weights, load_model
-from supervised import cosine_lr
+from supervised import cosine_lr, wsd_lr
 from tasks import Chess
 
 SYNTH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -55,8 +56,20 @@ def toy(source, tmp_path_factory):
     return out
 
 
-def trainer(data, out, steps=40, size="3XS", chunk=None, lr=3e-3, state_minutes=None):
-    return pretrain.Pretrain(argparse.Namespace(data=data, size=size, tokens=steps * 1900, lr=lr, seed=0, chunk=chunk,
+@pytest.fixture(scope="module")
+def toy_iso(source, tmp_path_factory):
+    """The toy corpus under the chess_iso recipe: a step's games hold 1,900 tokens, in 32 rows of 64 = 2,048 positions,
+    which a budget counts; 5 warmup steps, the last 10% of the steps fall to 10% of the peak lr."""
+    cfg = load_config(os.path.join(SYNTH, "configs", "chess_iso.yaml"))
+    cfg["corpus"].update(files=10, part_files=4)
+    cfg["pretrain"].update(context=64, batch=32, step_tokens=1900, warmup_steps=5, saves=2, log_every=5)
+    out = str(tmp_path_factory.mktemp("corpus_iso"))
+    build(cfg, out, lambda i: source[i], workers=2)
+    return out
+
+
+def trainer(data, out, steps=40, size="3XS", chunk=None, lr=3e-3, state_minutes=None, step_tokens=1900):
+    return pretrain.Pretrain(argparse.Namespace(data=data, size=size, tokens=steps * step_tokens, lr=lr, seed=0, chunk=chunk,
                                                 state_minutes=state_minutes, out=str(out), wandb_project="x", wandb_id="x"))
 
 
@@ -178,6 +191,40 @@ def test_schedule():
     assert [lr(k) for k in range(5)] == [1e-3 * (k + 1) / 5 for k in range(5)] and lr(5) == 1e-3
     assert abs(lr(52) - (1e-4 + 9e-4 * 0.5 * (1 + np.cos(np.pi * 47 / 95)))) < 1e-12
     assert all(lr(k) > lr(k + 1) for k in range(5, 100)) and lr(100) == lr(300) == 1e-4
+
+
+def test_wsd_schedule():
+    """Linear warmup to the peak over `warmup` steps, the peak through step decay_from, then a linear fall that reaches
+    min_lr at decay_steps."""
+    lr = lambda step: wsd_lr(step, 1e-3, 5, 90, 100, 1e-4)
+    assert [lr(k) for k in range(5)] == [1e-3 * (k + 1) / 5 for k in range(5)]
+    assert all(lr(k) == 1e-3 for k in range(5, 90))  # updates 6 ... 90 at the peak
+    assert all(abs(lr(89 + j) - 1e-3 * (1 - 0.9 * j / 10)) < 1e-15 for j in range(1, 11))  # update 90 + j of the 10 that fall
+    assert abs(lr(99) - 1e-4) < 1e-15 and abs(lr(300) - 1e-4) < 1e-15
+    assert wsd_lr(7, 1e-3, 5, 100, 100, 1e-4) == 1e-3  # no step falls
+
+
+@gpus(1)
+def test_iso_recipe(toy, toy_iso, tmp_path):
+    """The chess_iso recipe on the toy corpus: a budget of 40 x 2,048 positions is 40 steps (43 if it counted the 1,900
+    tokens of a step's games), a step's games being those of the other recipe's step; the records count the positions;
+    5 warmup steps, the peak through step 36, min_lr at the last. A budget whose warmup would run into the fall is
+    refused."""
+    t = trainer(toy_iso, tmp_path / "a", step_tokens=2048)
+    assert t.s["max_steps"] == 40 and (t.s["warmup"], t.s["decay_from"], t.s["decay_steps"]) == (5, 36, 40)
+    assert pretrain.Games(Corpus(toy_iso), 1).index(7) == pretrain.Games(Corpus(toy), 1).index(7)
+    lrs = []
+    step = t.train_step
+    t.train_step = lambda batch: lrs.append(t.lr()) or step(batch)
+    t.run()
+    want = [3e-3 * k / 5 for k in range(1, 6)] + [3e-3] * 31 + [3e-3 * (1 - 0.9 * j / 4) for j in range(1, 5)]
+    assert len(lrs) == 40 and max(abs(a - b) for a, b in zip(lrs, want)) < 1e-15 and abs(lrs[-1] - 3e-4) < 1e-15
+    vals = [json.loads(line) for line in open(tmp_path / "a" / "val.jsonl")]
+    assert [(v["step"], v["tokens"]) for v in vals] == [(k, k * 2048) for k in (0, 10, 20, 30, 40)]
+    assert vals[-1]["val_loss"] < 0.8 * vals[0]["val_loss"]
+    assert json.load(open(tmp_path / "a" / "DONE")) == {"step": 40, "reason": "max_steps"}
+    with pytest.raises(AssertionError, match="warmup runs into"):
+        trainer(toy_iso, tmp_path / "b", steps=4, step_tokens=2048)
 
 
 @gpus(1)

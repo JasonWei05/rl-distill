@@ -36,7 +36,7 @@ def copy(a):
         torch.cuda.synchronize()
         warm, steps, t1 = warm + (t0 is None), steps + (t0 is not None), time.time()
     shutil.rmtree(out)
-    print(json.dumps({"warm": warm, "tokens_per_s": steps * t.step_tokens / (t1 - t0) if steps else 0.0,
+    print(json.dumps({"warm": warm, "tokens_per_s": steps * t.count / (t1 - t0) if steps else 0.0,
                       "memory_gb": torch.cuda.max_memory_allocated() / 2 ** 30}))
 
 

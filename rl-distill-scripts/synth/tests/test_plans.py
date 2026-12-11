@@ -340,6 +340,32 @@ def test_chess_rl_plan(monkeypatch):
     assert (len(C.jobs("chess-rl1")), len(C.jobs("chess-rl2"))) == (18, 8)
 
 
+def test_pt_iso_plan(tmp_path, monkeypatch):
+    """The lr tuning of the chess_iso recipe: per size five rates sqrt-2 apart around 8e-3 (20m), 4e-3 (50m), 1.13e-2
+    (10m) and 1.6e-2 (5m); every size at 1B tokens and at 1B x its forward FLOPs over the 5m's; 35 runs on 10 one-GPU
+    pods, the five longest alone, the others in pods of about equal time, shortest first."""
+    from plans import pt_iso_plan as T
+    assert T.LRS == {"5m": [8e-3, 1.13e-2, 1.6e-2, 2.26e-2, 3.2e-2], "10m": [5.66e-3, 8e-3, 1.13e-2, 1.6e-2, 2.26e-2],
+                     "20m": [4e-3, 5.66e-3, 8e-3, 1.13e-2, 1.6e-2], "50m": [2e-3, 2.83e-3, 4e-3, 5.66e-3, 8e-3]}
+    assert T.budgets() == {"5m": [1e9], "10m": [1e9, 1.96e9], "20m": [1e9, 3.23e9], "50m": [1e9, 8.73e9]}
+    plans, pods = T.plans(), T.pods()
+    jobs = [j for p in plans.values() for j in p["jobs"]]
+    assert list(plans) == [f"pt-iso-{i}" for i in range(10)] and all(p["data"] == ["chess_iso"] for p in plans.values())
+    assert len(jobs) == len({j["run"] for j in jobs}) == 35 and all((j["share"], j["gpus"], j["done"]) == (1.0, 1, "DONE") for j in jobs)
+    cmd = plans["pt-iso-0"]["jobs"][0]["cmds"][0]
+    assert cmd[:9] == ["pretrain.py", "--data", "data/chess_iso", "--size", "50m", "--tokens", "8.73e+09", "--lr", "0.002"]
+    assert value(cmd, "--out") == "runs/chess_iso/pretrain/50m_8.73B_lr0.002_s0" and value(cmd, "--wandb-project") == "synth-chess_iso"
+    assert value(cmd, "--state-minutes") == "10" and value(cmd, "--wandb-id") == "chess_iso-50m_8.73B_lr0.002_s0"
+    assert [p for p in pods if len(p) == 1] == [[("50m", 8.73e9, lr)] for lr in T.LRS["50m"]]
+    rest = [p for p in pods if len(p) > 1]
+    times = [sum(T.hours(*r[:2]) for r in p) for p in rest]
+    assert len(rest) == 5 and max(times) < 1.1 * min(times) < 1.1 * T.hours("50m", 8.73e9)
+    assert all([T.hours(*r[:2]) for r in p] == sorted(T.hours(*r[:2]) for r in p) for p in rest)
+    script("plans/pt_iso_plan.py", [str(tmp_path)], monkeypatch)
+    assert sorted(os.listdir(tmp_path)) == [f"pt-iso-{i}.json" for i in range(10)]
+    assert json.load(open(tmp_path / "pt-iso-7.json")) == plans["pt-iso-7"]
+
+
 def script(path, argv, monkeypatch, env=()):
     for k, v in env:
         monkeypatch.setenv(k, v)
@@ -373,7 +399,8 @@ def test_scripts_write_their_plans(tmp_path, monkeypatch, capsys):
         ["chess_cot410_noinj", "sft"], ["chess_cot410_noinj", "sft_eval"]]
 
 
-@pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py"])
+@pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py",
+                                  "plans/pt_iso_plan.py"])
 @pytest.mark.parametrize("argv", [[], ["--help"], ["-h", "node"]])
 def test_plan_scripts_print_usage(path, argv, tmp_path, monkeypatch):
     """Without an out dir, or with an option for one, a plan script prints its docstring and writes nothing (--help made a

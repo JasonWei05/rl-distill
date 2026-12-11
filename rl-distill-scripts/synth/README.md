@@ -74,9 +74,9 @@ Folders:
 
 | Path | What |
 |---|---|
-| `configs/` | One yaml per environment: `maze25`, `maze33`, `maze49`, `sudoku9`, `sudoku9hard`; `chess` (their 85 SFT trace shards and recipe), `chess_big`, `chess_big_bos` (all 180 shards), `chess_cot410_inj`, `chess_cot410_noinj` (our 410m's traces; `noinj` is the SFT data of the `cot410noinj_*` RL bases), `chess_pretrain` (corpus and pretraining recipe). |
+| `configs/` | One yaml per environment: `maze25`, `maze33`, `maze49`, `sudoku9`, `sudoku9hard`; `chess` (their 85 SFT trace shards and recipe), `chess_big`, `chess_big_bos` (all 180 shards), `chess_cot410_inj`, `chess_cot410_noinj` (our 410m's traces; `noinj` is the SFT data of the `cot410noinj_*` RL bases), `chess_pretrain` (corpus and pretraining recipe), `chess_iso` (the same corpus, the iso-compute recipe: 2^19 token positions a step, 500 warmup steps, the peak lr, a linear fall over the last 10% of the steps). |
 | `chess_hf/` | pre2post-chess's released tokenizer files (MIT), copied into exported chess models. Vendored: never edit. |
-| `plans/` | Chess plan builders: `rl_scale_plan.py` (every batch size x learning rate family, the ladders and the sweep; its docstring lists them), `opd_plan.py` (B1 distillation), `sft_plan_cot410.py` (cot410 SFT and its evaluation), `rl_band_plan.py` and `chess_rl_plan.py` (two finished early grids). |
+| `plans/` | Chess plan builders: `rl_scale_plan.py` (every batch size x learning rate family, the ladders and the sweep; its docstring lists them), `opd_plan.py` (B1 distillation), `sft_plan_cot410.py` (cot410 SFT and its evaluation), `pt_iso_plan.py` (the lr tuning of the `chess_iso` recipe), `rl_band_plan.py` and `chess_rl_plan.py` (two finished early grids). |
 | `drivers/` | Devbox-side launch drivers (section Drivers): `pack_ladder.py`, `split_pods.py`, `opd_waves.py`, `ev_sweep.py`, `racer.py`, `pick_teachers.py`, `fkl_local.py`, helpers `pods.py`, `paths.py`. With `--launch` they submit and cancel real jobs. |
 | `ledgers/` | Copies of the launch ledgers of the chess experiments since 2026-11-30 (JSON), one sub-folder per experiment; `ledgers/README.md` describes each file and what each launch ran. |
 | `reports/` | Result pages, each a script and an `.html` template: `rls_report` (B1 grids and fits), `ladder_report`, `opd_report`, `matched_report` (on `opd_report.html`), `ablation_report`, `ev_sweep_report`, `fkl_report`, `chess_pretrain_report`, `rlb_report`; `cot410_results.py` (a table); `curves.py` (what the pages share). |
@@ -292,7 +292,7 @@ CODE_REF=<commit sha> TAG=demo-sft-maze33 GPUS=4 PLAN=$P/demo-sft-maze33.json ba
   commands. `plan.py` and `plans/chess_rl_plan.py` (`--pod chess-rl1|chess-rl2 --out FILE`) list S3 and leave out the
   jobs whose done marker exists. The other families of `plans/rl_scale_plan.py` (the 5B ladder, the band ladders, the
   sweep) are functions: the drivers call them, or call them from Python. `rl_scale_plan.py`, `opd_plan.py`,
-  `rl_band_plan.py` and `sft_plan_cot410.py` print their docstring and exit non-zero without an output dir.
+  `rl_band_plan.py`, `sft_plan_cot410.py` and `pt_iso_plan.py` print their docstring and exit non-zero without an output dir.
 - **`launch_synth_st.sh`** uploads the plan as `<S3>/plans/<TAG>.json` and starts a supervisor (tmux session
   `rl-<TAG>`, state in the main checkout's `.scale_train_supervisors/<TAG>-<UTC date>/`) that relaunches the pod after
   preemption or failure until `<S3>/pods/<TAG>.COMPLETE` exists. Env: `CODE_REF`, `TAG`, `GPUS`, `PLAN` (required),

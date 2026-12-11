@@ -9,12 +9,16 @@ model size, token budget, peak lr and init seed per run.
   its budget and however many parts the corpus has. A game over the context loses its end.
 - Loss: the mean cross entropy of every token after its game's <bos> (a <bos> or <pad> is never a target), with the
   ordinary causal attention over the row.
-- Steps: --tokens // step_tokens. The lr rises linearly to --lr over pretrain.warmup of the steps, then follows a cosine
-  to pretrain.min_lr x --lr at the last step. AdamW (0.9, 0.95), weight decay pretrain.weight_decay (not on the norms),
-  grad-norm clip 1.0. fp32 master weights, bf16 compute (the forward is compiled), --chunk rows per forward (gradient
-  accumulation: the same update for any chunk). On several visible GPUs, data parallel: one process per GPU, each
-  taking its share of every batch's rows (supervised.py), the same updates. CUDA_VISIBLE_DEVICES names the GPUs (pack.py
-  sets a job's; required, so that a run by hand does not take every GPU of a machine).
+- Steps: --tokens // the tokens a step counts: its games' pretrain.step_tokens, or with pretrain.count "positions" every
+  position of its rows (batch x context, the padding included: what the model computes on).
+- lr: a linear rise to --lr over pretrain.warmup of the steps (or over pretrain.warmup_steps steps), then a cosine to
+  pretrain.min_lr x --lr at the last step; with pretrain.decay instead the peak until the last `decay` of the steps,
+  which fall linearly to pretrain.min_lr x --lr (supervised.wsd_lr).
+- AdamW (0.9, 0.95), weight decay pretrain.weight_decay (not on the norms), grad-norm clip 1.0. fp32 master weights,
+  bf16 compute (the forward is compiled), --chunk rows per forward (gradient accumulation: the same update for any
+  chunk). On several visible GPUs, data parallel: one process per GPU, each taking its share of every batch's rows
+  (supervised.py), the same updates. CUDA_VISIBLE_DEVICES names the GPUs (pack.py sets a job's; required, so that a run
+  by hand does not take every GPU of a machine).
 - The validation loss (the same loss over the corpus's validation games, packed likewise) before the first step, every
   pretrain.val_every steps and at the last (val.jsonl); a checkpoint at step 0, every 1 / pretrain.saves of the steps
   and at the last, and with --state-minutes the resumable state alone that often in between (supervised.py: a
@@ -94,15 +98,20 @@ class Pretrain(Supervised):
         self.corpus = Corpus(a.data)
         cfg = self.corpus.cfg
         c, p = cfg["corpus"], cfg["pretrain"]
-        self.context, self.step_tokens, self.pad = p["context"], p["step_tokens"], c["bos"]
-        steps = int(a.tokens) // self.step_tokens
+        self.context, self.pad = p["context"], c["bos"]
+        self.count = p["batch"] * p["context"] if p.get("count") == "positions" else p["step_tokens"]  # a step's tokens
+        steps = int(a.tokens) // self.count
         have = sum(self.corpus.meta["parts"])
-        assert 2 <= steps and steps * self.step_tokens <= have, \
-            f"{steps} steps of {self.step_tokens} tokens; the corpus holds {have} (corpus.py --parts builds more)"
-        s = {"lr": a.lr, "min_lr": p["min_lr"] * a.lr, "warmup": max(1, round(p["warmup"] * steps)), "decay_steps": steps,
+        assert 2 <= steps and steps * p["step_tokens"] <= have, \
+            f"{steps} steps of {p['step_tokens']} tokens of games; the corpus holds {have} (corpus.py --parts builds more)"
+        warmup = p["warmup_steps"] if "warmup_steps" in p else max(1, round(p["warmup"] * steps))
+        s = {"lr": a.lr, "min_lr": p["min_lr"] * a.lr, "warmup": warmup, "decay_steps": steps,
              "max_steps": steps, "weight_decay": p["weight_decay"], "decay_norms": False, "log_every": p["log_every"],
              "val_every": p["val_every"], "save_every": -(-steps // p["saves"]),  # a save every 1 / saves of the steps
              **({"state_minutes": a.state_minutes} if a.state_minutes else {})}
+        if "decay" in p:
+            s["decay_from"] = steps - round(p["decay"] * steps)
+            assert warmup <= s["decay_from"], f"{steps} steps: the {warmup}-step warmup runs into the decay from step {s['decay_from']}"
         hf = hf_config(a.size, c["vocab"], self.context, bos=c["bos"], eos=c["eos"], pad=None)
         meta = {"config": {k: cfg[k] for k in ("name", "corpus", "pretrain")}, "size": a.size, "tokens": int(a.tokens),
                 "lr": a.lr, "seed": a.seed, "hf": hf}
@@ -132,7 +141,7 @@ class Pretrain(Supervised):
             loss = self.loss(self.params, x[i:i + self.chunk]) / targets
             loss.backward()
             total += loss.detach()
-        return all_sum(total), self.step_tokens
+        return all_sum(total), self.count
 
     @torch.no_grad()
     def val_loss(self):
@@ -143,7 +152,7 @@ class Pretrain(Supervised):
     def evaluate(self):
         s = self.s
         if self.step % s["val_every"] == 0 or self.step == s["max_steps"]:
-            self.record("val", {"step": self.step, "tokens": self.step * self.step_tokens, "val_loss": self.val_loss()})
+            self.record("val", {"step": self.step, "tokens": self.step * self.count, "val_loss": self.val_loss()})
 
 
 def parser():

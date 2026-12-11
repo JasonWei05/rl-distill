@@ -77,6 +77,16 @@ def cosine_lr(step, lr, warmup, decay_steps, min_lr):
     return min_lr + (lr - min_lr) * 0.5 * (1 + math.cos(math.pi * p))
 
 
+def wsd_lr(step, lr, warmup, decay_from, decay_steps, min_lr):
+    """The lr of the step after `step` steps: linear warmup over `warmup` steps, the peak through step decay_from, then
+    linear to min_lr at step decay_steps."""
+    if step < warmup:
+        return lr * (step + 1) / warmup
+    if step < decay_from:
+        return lr
+    return lr + (min_lr - lr) * min(1.0, (step + 1 - decay_from) / (decay_steps - decay_from))
+
+
 def adamw(params, lr, weight_decay, decay_norms):
     """AdamW (0.9, 0.95) on a dict of weights; decay_norms False: no weight decay on the norm weights."""
     groups = params.values() if decay_norms else [
@@ -91,8 +101,8 @@ class Supervised:
     Built from the run's arguments a (out: the run dir; wandb_project, wandb_id), the model's HF config and initial
     weights, the settings s, what the run is (meta: its run.json) and the names of its records.
     Settings (read as the run goes, so a resumed run may change when it stops): lr, max_steps, log_every, save_every;
-    optional warmup + decay_steps + min_lr (cosine_lr; else a constant lr), weight_decay (0.01), decay_norms (true),
-    state_minutes (the state alone is saved once this long has passed since the last save).
+    optional warmup + decay_steps + min_lr (cosine_lr, or with decay_from wsd_lr; else a constant lr), weight_decay
+    (0.01), decay_norms (true), state_minutes (the state alone is saved once this long has passed since the last save).
     Records are lists of JSON rows, kept in the state and written whole to <name>.jsonl.
     A subclass gives:
       same_run(saved)   whether a saved run.json is this run (a resume of anything else is refused)
@@ -140,6 +150,8 @@ class Supervised:
     def lr(self):
         """The next step's lr."""
         s = self.s
+        if "decay_from" in s:
+            return wsd_lr(self.step, s["lr"], s["warmup"], s["decay_from"], s["decay_steps"], s["min_lr"])
         return cosine_lr(self.step, s["lr"], s["warmup"], s["decay_steps"], s["min_lr"]) if "warmup" in s else s["lr"]
 
     def record_path(self, name):
