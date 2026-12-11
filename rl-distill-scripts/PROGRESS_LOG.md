@@ -15,6 +15,88 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-11 — chess pretraining: the iso-compute recipe and its lr tuning, two ways (done 21:30Z)
+
+- **Goal (user):** redo the chess pretraining in the iso-compute format for a scaling law of our own, with the 5m, 10m,
+  20m and 50m for now. Every run: 2^19 tokens a step at context 2^10; exactly 500 warmup steps, then a constant lr, and
+  over the last 10% of the steps a linear decrease to 10% of it. First the peak lr, on a grid sqrt-2 apart around the
+  rates the old recipe picked (20m 8e-3, 50m 4e-3; a little higher for the 5m and 10m). Later the same day, after
+  asking whether tuning every size at one token count is right: tune it both ways, at 1B tokens for every size and at
+  budgets proportional to each model's forward FLOPs.
+- **Recipe (`configs/chess_iso.yaml`):** chess_pretrain's corpus (S3 `data/chess_iso`: the same 36 parts and validation
+  games, another meta.json). A step is 512 rows of 1024 = 524,288 token positions holding the games that begin in
+  512,000 tokens of the corpus order (two steps of chess_pretrain; every one of the corpus's 20,647 such steps fits,
+  using 500-503 rows). A budget counts the positions (`count: positions`), so 1B tokens = 1,907 steps, of which 97.7%
+  are game tokens. lr: `warmup_steps: 500`, then the peak, then `decay: 0.1` (`supervised.wsd_lr`: at 1B the peak
+  holds for updates 500-1,716 and the last update is at 10% of it). AdamW (0.9, 0.95), weight decay 0.1, clip 1.0,
+  fp32 masters and bf16 forward as before; validation every 10 steps, 10 checkpoints.
+- **Grid (`plans/pt_iso_plan.py`), seed 0:** rates sqrt-2 apart (the ladder through 1e-3).
+  - Equal tokens: every size at 1B.
+  - Proportional to the forward FLOPs (`fastrl.train_tflops` on a row of 1024: 5m 4.98e7, 10m 9.77e7, 20m 1.61e8,
+    50m 4.35e8 per token, forward + backward), the 5m at 1B: 10m 1.96B (3,738 steps), 20m 3.23B (6,160), 50m 8.73B
+    (16,651). The 5m's runs serve both. The anchor is the 5m at 1B because a smaller one leaves it under 1,000 steps
+    behind a 500-step warmup.
+  - Round 0 (35 runs): five rates per size: 5m 8e-3 ... 3.2e-2, 10m 5.66e-3 ... 2.26e-2, 20m 4e-3 ... 1.6e-2, 50m
+    2e-3 ... 8e-3 (the old recipe's picks 8e-3 / 4e-3 in the middle; the 10m one rung and the 5m two rungs higher).
+  - Round 1 (4 runs, 17:00Z): the 5m's best was its lowest rate: 2e-3 ... 5.66e-3 added.
+  - Round 2 (12 runs, 17:10Z): the 10m's best was its lowest too, so lower rates for every size at both budgets:
+    10m 2e-3 ... 4e-3, 20m 2e-3 and 2.83e-3, 50m 1.41e-3.
+  - Round 3 (9 runs, 17:57Z): seed 1 at three rates of the 5m at 1B, the 20m at 1B and the 10m at 1.96B.
+- **Code:** branch `jiahaoz-ptiso` (worktree `rl-distill-ptiso`, off `510a0479`), commits `080a84e4` (what the pods
+  run: `supervised.wsd_lr`, `pretrain.py` `warmup_steps` / `decay` / `count`, the config, the plan builder, tests
+  `test_wsd_schedule`, `test_iso_recipe`, `test_pt_iso_plan`) and `eaac9833` (the plan builder's later rounds). CPU suite
+  393 passed, 97 skipped; `tests/test_pretrain.py` on one GPU 15 passed, 2 skipped. A 572-step run of the 5m on the
+  devbox (lr 1.6e-2, 3e8 tokens) reached the peak at step 500, held it to 515 and ended at DONE with the lr at 10%.
+- **Speed (devbox H100, positions / s, bench_pretrain.py):** 5m 3.67M at 64 rows per forward, 4.19M at 128 (used),
+  4.39M at 256; 10m 2.71M at 128, 2.80M at 256; 20m 1.90M at 64, 1.95M at 128, 1.99M at 256. (The 10m at 64 and the
+  50m were measured while another process used the GPU: not valid.) On the pods a 50m step with its share of the
+  validations takes 0.95 s: 8.73B tokens in about 4.4 h.
+- **Runs:** one-GPU pods, borrowing true, DEADLINE_HOURS 24, code `080a84e4`, all placed within a few minutes, no
+  preemption, no failed or retried job. Round 0: `chess-ptiso-0` ... `-9` (16:51-16:53Z; 0-4 one 50m 8.73B run each,
+  5-9 the other 30 shortest first); `chess-ptiso-x1-0/1`, `chess-ptiso-x2-0` ... `-3`, `chess-ptiso-x3-0` ... `-2`.
+  Plans on S3 `plans/chess-ptiso-*.json`; runs `runs/chess_iso/pretrain/<size>_<tokens>B_lr<lr>_s<seed>`; W&B
+  rl-distill/synth-chess_iso. Status: `figs/ptiso/status.sh`; losses: `python3 figs/ptiso/collect.py`; page
+  `figs/ptiso/build_page.py` + `page.html` -> https://claude.ai/artifact/Au3Y5CvBWE2asMUP16dq2K.
+- **Results (final validation loss, seed 0; best in bold):**
+
+  | size, budget | 1.41e-3 | 2e-3 | 2.83e-3 | 4e-3 | 5.66e-3 | 8e-3 | 1.13e-2 | 1.6e-2 | 2.26e-2 | 3.2e-2 |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | 5m, 1B | | 0.6345 | **0.6218** | 0.6221 | 0.6231 | 0.6336 | 0.6406 | 0.6585 | 0.6737 | 0.6611 |
+  | 10m, 1B | | 0.5943 | 0.5931 | **0.5848** | 0.5874 | 0.5897 | 0.5922 | 0.6006 | 0.6433 | |
+  | 10m, 1.96B | | 0.5548 | 0.5541 | 0.5517 | **0.5424** | 0.5566 | 0.5540 | 0.5645 | 0.5892 | |
+  | 20m, 1B | | 0.5664 | 0.5679 | 0.5666 | 0.5643 | **0.5622** | 0.5784 | 0.5829 | | |
+  | 20m, 3.23B | | 0.5056 | 0.5050 | **0.5037** | 0.5038 | 0.5109 | 0.5142 | 0.5237 | | |
+  | 50m, 1B | 0.5228 | 0.5162 | 0.5129 | 0.5138 | **0.5090** | 0.5153 | | | | |
+  | 50m, 8.73B | 0.4429 | **0.4418** | 0.4420 | 0.4439 | 0.4450 | 0.4495 | | | | |
+
+  - Seed 1 (final loss; seed 0 in brackets): 5m 1B 2.83e-3 0.6285 (0.6218), 4e-3 0.6227 (0.6221), 5.66e-3 0.6230
+    (0.6231); 20m 1B 5.66e-3 0.5567 (0.5643), 8e-3 0.5636 (0.5622), 1.13e-2 0.5916 (0.5784); 10m 1.96B 4e-3 0.5412
+    (0.5517), 5.66e-3 0.5489 (0.5424), 8e-3 0.5391 (0.5566). The seeds differ by up to 0.0175, and the gap is there
+    through the whole run (10m 1.96B at 4e-3: 0.640 vs 0.612 at half the steps), so rates closer than about 0.01 are
+    tied. On the two-seed means the 5m is best at 4e-3 (0.6224), the 20m at 1B at 5.66e-3 (0.5605; 8e-3 0.5629,
+    1.13e-2 0.5850), the 10m at 1.96B flat over 4e-3 ... 8e-3 (0.5465 / 0.5457 / 0.5479).
+  - One rate, 5.66e-3, is within 0.0032 of the seed-0 best in all seven cells (5m +0.0013, 10m 1B +0.0027, 10m
+    1.96B best, 20m 1B +0.0020, 20m 3.23B +0.0002, 50m 1B best, 50m 8.73B +0.0032).
+  - More tokens move the best rate down: the 20m from 5.66e-3 ... 8e-3 at 1B to 4e-3 ... 5.66e-3 at 3.23B, the 50m
+    from 5.66e-3 at 1B to 2e-3 ... 2.83e-3 at 8.73B (lr ~ tokens^-0.3 to ^-0.4 on these two). 5.66e-3 x (tokens /
+    1B)^-0.3 for every size lands on a rate within 0.0003 of the best at the two long budgets. The size itself does
+    not move the best rate at 1B.
+  - Rates above the best are unstable: validation spikes over 0.03 above the running minimum at 9 / 41 / 63 of 262
+    validations for the 10m at 1.96B with 1.13e-2 / 1.6e-2 / 2.26e-2, none at 2.83e-3 and 8e-3.
+  - The last 10% of the steps, the fall of the lr, take 0.03-0.04 off the loss (20m 1B at 8e-3: 0.6011 at 90% of the
+    steps, 0.5622 at the end).
+- **Against the old recipe at 1B, and a control of the step size.** chess_pretrain's picks ended at 0.5461 (20m, 8e-3)
+  and 0.4960 (50m, 4e-3) at 1B game tokens; this recipe ends at 0.5622 and 0.5090 (1B positions = 0.977B game tokens).
+  Control (not asked for; devbox GPU 3, `/tmp/synth/ptiso_ctl`, data dir `/tmp/synth/data/chess_iso18` = the same
+  arrays with `batch: 256, step_tokens: 256000` in meta.json): this schedule at 2^18 positions a step (3,814 steps),
+  20m at 1B: **0.5442** at 8e-3, 0.5496 at 5.66e-3. So the schedule is not the cause (it is 0.002 better than the
+  cosine); the 2^19-position step costs about 0.018 at 1B, since it halves the number of updates. Longer runs do not
+  pay it: against chess_pretrain's final losses interpolated in log tokens to the same game tokens, the 20m at 3.23B
+  ends at 0.5037 (old: 0.5461 at 1B, 0.4931 at 5B: about 0.508) and the 50m at 8.73B at 0.4418 (old: 0.4509 at 5B,
+  0.4409 at 10B: about 0.443).
+- **Status:** done 2026-12-11 21:30Z: 60 of 60 runs at max_steps, every pod COMPLETE, no supervisor left; 67 GB under
+  `runs/chess_iso/` (960 objects). The iso-compute grid itself is not designed yet.
+
 ## 2026-12-05 — chess: hand-off for the small-teacher task (5M / 10M sizes, public data on the Hub) (done)
 
 - **Goal (user):** let others pretrain (lr tuned), SFT and RL models smaller than the 20M, which then teach the 20M 5B
