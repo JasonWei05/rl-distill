@@ -356,7 +356,7 @@ def test_pt_iso_plan(tmp_path, monkeypatch):
     assert cmd[:9] == ["pretrain.py", "--data", "data/chess_iso", "--size", "50m", "--tokens", "8.73e+09", "--lr", "0.002"]
     assert value(cmd, "--out") == "runs/chess_iso/pretrain/50m_8.73B_lr0.002_s0" and value(cmd, "--wandb-project") == "synth-chess_iso"
     assert value(cmd, "--state-minutes") == "10" and value(cmd, "--wandb-id") == "chess_iso-50m_8.73B_lr0.002_s0"
-    assert [p for p in pods if len(p) == 1] == [[("50m", 8.73e9, lr)] for lr in T.LRS["50m"]]
+    assert [p for p in pods if len(p) == 1] == [[("50m", 8.73e9, lr, 0)] for lr in T.LRS["50m"]]
     rest = [p for p in pods if len(p) > 1]
     times = [sum(T.hours(*r[:2]) for r in p) for p in rest]
     assert len(rest) == 5 and max(times) < 1.1 * min(times) < 1.1 * T.hours("50m", 8.73e9)
@@ -364,6 +364,15 @@ def test_pt_iso_plan(tmp_path, monkeypatch):
     script("plans/pt_iso_plan.py", [str(tmp_path)], monkeypatch)
     assert sorted(os.listdir(tmp_path)) == [f"pt-iso-{i}.json" for i in range(10)]
     assert json.load(open(tmp_path / "pt-iso-7.json")) == plans["pt-iso-7"]
+    # the later rounds: lower rates where the best one was the grid's lowest; no run twice
+    more = {r: [j["run"].rsplit("/", 1)[1] for p in T.plans(r).values() for j in p["jobs"]] for r in T.MORE}
+    assert set(more[1]) == {f"5m_1B_lr{lr}_s0" for lr in ("0.002", "0.00283", "0.004", "0.00566")} and list(T.plans(1)) == ["pt-iso-x1-0", "pt-iso-x1-1"]
+    assert len(more[2]) == 12 and list(T.plans(2)) == [f"pt-iso-x2-{i}" for i in range(4)] and T.pods(2)[0] == [("50m", 8.73e9, 1.41e-3, 0)]
+    assert len(more[3]) == 9 and all(n.endswith("_s1") for n in more[3]) and {n[:-1] + "0" for n in more[3]} <= set(every := [
+        j["run"].rsplit("/", 1)[1] for j in jobs] + more[1] + more[2])  # a second seed of runs that exist
+    assert len(every + more[3]) == len(set(every + more[3])) == 60
+    script("plans/pt_iso_plan.py", [str(tmp_path), "2"], monkeypatch)
+    assert json.load(open(tmp_path / "pt-iso-x2-3.json")) == T.plans(2)["pt-iso-x2-3"]
 
 
 def script(path, argv, monkeypatch, env=()):
