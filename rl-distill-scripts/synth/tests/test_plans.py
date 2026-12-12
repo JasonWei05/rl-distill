@@ -416,6 +416,13 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     script("plans/pt_tpp_plan.py", [str(tmp_path)], monkeypatch)
     assert sorted(os.listdir(tmp_path)) == sorted(f"{pod}.json" for pod in plans)
     assert json.load(open(tmp_path / "pt-tpp-r0-9.json")) == plans["pt-tpp-r0-9"]
+    # round 1: the 5m at two lower rates and with seeds 2 and 3; no run of round 0 again
+    more = [j["run"].rsplit("/", 1)[1] for p in T.plans(1).values() for j in p["jobs"]]
+    assert list(T.plans(1)) == [f"pt-tpp-r1-{i}" for i in range(3)] and len(more) == len(set(more)) == 22
+    assert not set(more) & {j["run"].rsplit("/", 1)[1] for j in jobs} and all(n.startswith("5m_0.5117B_lr") for n in more)
+    assert sum(n.endswith(("_s0", "_s1")) for n in more) == 4 and {n for n in more if n.endswith("_s0")} == {"5m_0.5117B_lr0.001_s0", "5m_0.5117B_lr0.00141_s0"}
+    script("plans/pt_tpp_plan.py", [str(tmp_path), "1"], monkeypatch)
+    assert json.load(open(tmp_path / "pt-tpp-r1-2.json")) == T.plans(1)["pt-tpp-r1-2"]
 
 
 def script(path, argv, monkeypatch, env=()):
