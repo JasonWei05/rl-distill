@@ -449,10 +449,27 @@ def test_scripts_write_their_plans(tmp_path, monkeypatch, capsys):
     script("plans/sft_plan_cot410.py", [str(tmp_path / "sft"), "20m_5B_lr0.003_s0"], monkeypatch, env=[("VARIANTS", "noinj")])
     assert [j["run"].split("/")[1:3] for j in json.load(open(tmp_path / "sft" / "cot410-20m-5B.json"))["jobs"]] == [
         ["chess_cot410_noinj", "sft"], ["chess_cot410_noinj", "sft_eval"]]
+    script("plans/sft_plan_cot410.py", [str(tmp_path / "sft"), "100m_10.15B_lr0.004_s0"], monkeypatch, env=[("VARIANTS", "noinj"), ("TRACES", "cot410tpp")])
+    plan = json.load(open(tmp_path / "sft" / "cot410tpp-100m-10.15B.json"))
+    assert plan["data"] == ["chess_cot410tpp_noinj"] and [j["run"] for j in plan["jobs"]] == [
+        "runs/chess_cot410tpp_noinj/sft/100m_10.15B_lr0.004_s0_sftlr0.004", "runs/chess_cot410tpp_noinj/sft_eval/100m_10.15B_lr0.004_s0_sftlr0.004"]
+    sft = plan["jobs"][0]["cmds"][0]
+    assert sft[:3] == ["sft.py", "--data", "data/chess_cot410tpp_noinj"] and value(sft, "--init") == "chess/bases_pt/100m_10.15B_lr0.004_s0"
+    assert value(sft, "--lr") == "0.004" and value(sft, "--chunk") == "8" and value(sft, "--wandb-project") == "synth-chess_cot410tpp_noinj-sft"
+    (tmp_path / "gen").mkdir()
+    script("plans/cot_gen_plan.py", [str(tmp_path / "gen"), "410m_41.11B_lr0.002_s0", "cot410tpp"], monkeypatch)
+    assert files(tmp_path / "gen") == [f"cotgen-cot410tpp-{i}.json" for i in range(4)]
+    gen = [json.load(open(tmp_path / "gen" / f)) for f in files(tmp_path / "gen")]
+    shards = [j["run"] for p in gen for j in p["jobs"]]
+    assert all(p["data"] == [] and len(p["jobs"]) == 4 for p in gen) and sorted(shards) == [f"chess/cot410tpp/gen/shard-{k:02d}" for k in range(16)]
+    job = gen[1]["jobs"][2]
+    assert job["run"] == "chess/cot410tpp/gen/shard-09" and job["inputs"] == ["chess/bases_pt/410m_41.11B_lr0.002_s0", "chess/pylib", "chess/cot410/in"]
+    assert job["cmds"] == [["datagen/cot_gen.py", "gen", "--puzzles", "chess/cot410/in/puzzles.json", "--model", "chess/bases_pt/410m_41.11B_lr0.002_s0",
+                            "--pylib", "chess/pylib", "--shard", "9", "--shards", "16", "--out", "chess/cot410tpp/gen/shard-09"]]
 
 
 @pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py",
-                                  "plans/pt_iso_plan.py", "plans/pt_tpp_plan.py"])
+                                  "plans/pt_iso_plan.py", "plans/pt_tpp_plan.py", "plans/cot_gen_plan.py"])
 @pytest.mark.parametrize("argv", [[], ["--help"], ["-h", "node"]])
 def test_plan_scripts_print_usage(path, argv, tmp_path, monkeypatch):
     """Without an out dir, or with an option for one, a plan script prints its docstring and writes nothing (--help made a
