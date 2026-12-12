@@ -423,6 +423,12 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert sum(n.endswith(("_s0", "_s1")) for n in more) == 4 and {n for n in more if n.endswith("_s0")} == {"5m_0.5117B_lr0.001_s0", "5m_0.5117B_lr0.00141_s0"}
     script("plans/pt_tpp_plan.py", [str(tmp_path), "1"], monkeypatch)
     assert json.load(open(tmp_path / "pt-tpp-r1-2.json")) == T.plans(1)["pt-tpp-r1-2"]
+    # round 2: the 20m from 1e-3 to 3.2e-2, the 10m and the 20m with seeds 2 and 3; no earlier run again
+    wide = [j["run"].rsplit("/", 1)[1] for p in T.plans(2).values() for j in p["jobs"]]
+    assert list(T.plans(2)) == [f"pt-tpp-r2-{i}" for i in range(10)] and len(wide) == len(set(wide)) == 44
+    assert not set(wide) & ({j["run"].rsplit("/", 1)[1] for j in jobs} | set(more))
+    assert {n for n in wide if n.endswith("_s0")} == {f"20m_2.046B_lr{lr}_s0" for lr in ("0.001", "0.00141", "0.0226", "0.032")}
+    assert sum(n.startswith("10m_1.151B_lr") for n in wide) == 14 and sum(n.endswith("_s3") for n in wide) == 18
 
 
 def script(path, argv, monkeypatch, env=()):

@@ -9,6 +9,7 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   0  5m, 10m, 20m, 50m and 100m at seven rates each (a factor of 8 end to end, around the rate the earlier tunings
      point to); the 5m, 10m and 20m, minutes a run, with seeds 0 and 1.
   1  the 5m again: two lower rates, and two more seeds at every rate.
+  2  the 20m at two lower and two higher rates, and two more seeds at every rate of the 10m and the 20m.
   later rounds add rates where a size's best one is on the edge of its grid, then the 200m at a few rates around the
   rate the smaller sizes predict, then the 410m at one.
 
@@ -41,7 +42,13 @@ ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in (
           # 2026-12-12: the 5m's two seeds differ by up to 0.05 (999 steps: a run never leaves its early phase) and on
           # their mean 2e-3, the lowest rate, ties the best: 1e-3 and 1.41e-3, and seeds 2 and 3 at every rate
           1: (3, {**{("5m", seed): [RUNG(0), RUNG(1)] for seed in (0, 1)},
-                  **{("5m", seed): [RUNG(k) for k in range(0, 9)] for seed in (2, 3)}})}
+                  **{("5m", seed): [RUNG(k) for k in range(0, 9)] for seed in (2, 3)}}),
+          # 2026-12-12: the 20m's seed mean is flat within its seed noise (0.007) from 2e-3 to 1.6e-2, and 1.6e-2, the
+          # highest rate, is within 0.001 of the best: two rates lower and two higher (1e-3 ... 3.2e-2), and seeds 2 and
+          # 3 at every rate of the 10m and the 20m
+          2: (10, {**{("20m", seed): [RUNG(0), RUNG(1), RUNG(9), RUNG(10)] for seed in (0, 1)},
+                   **{("20m", seed): [RUNG(k) for k in range(0, 11)] for seed in (2, 3)},
+                   **{("10m", seed): [RUNG(k) for k in range(2, 9)] for seed in (2, 3)}})}
 TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
 VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
 
