@@ -11,7 +11,7 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   1  the 5m again: two lower rates, and two more seeds at every rate.
   2  the 20m at two lower and two higher rates, and two more seeds at every rate of the 10m and the 20m.
   3  the 200m at three rates around the one the 20m, 50m and 100m predict.
-  a later round has the 410m at one rate.
+  4  the 200m at one higher rate (its lowest loss was at the highest of round 3), and the 410m at one rate.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/chess_tpp100/pretrain/. A run of the 100m and up is
@@ -51,7 +51,12 @@ ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in (
                    **{("10m", seed): [RUNG(k) for k in range(2, 9)] for seed in (2, 3)}}),
           # 2026-12-12: the fitted optima fall from the 20m up (20m 8.1e-3, 50m 4.9e-3, 100m 2.5e-3: about N^-0.74), which
           # puts the 200m near 1.5e-3: 1.41e-3 and one rate either side
-          3: (0, {("200m", 0): [RUNG(0), RUNG(1), RUNG(2)]})}  # 1e-3, 1.41e-3, 2e-3
+          3: (0, {("200m", 0): [RUNG(0), RUNG(1), RUNG(2)]}),  # 1e-3, 1.41e-3, 2e-3
+          # 2026-12-12: the 200m is flat within 0.0005 from 1e-3 to 2e-3 (0.4098, 0.4094, 0.4093) and lowest at 2e-3, the
+          # highest rate (fitted optimum 1.9e-3): 2.83e-3 closes its bracket. The 410m at one rate: the fitted optima of the
+          # 20m to the 200m fall as N^-0.67, which puts the 410m's at 1.1e-3 to 1.2e-3, and the 100m and 200m alone
+          # (N^-0.4) at 1.45e-3; 1.41e-3 is the ladder rate nearest the middle of that range
+          4: (0, {("200m", 0): [RUNG(3)], ("410m", 0): [RUNG(1)]})}  # 2.83e-3; 1.41e-3
 TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
 VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
 

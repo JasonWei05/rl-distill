@@ -435,6 +435,14 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     job = big["pt-tpp-r3-200m-lr0.002"]["jobs"][0]
     assert job["gpus"] == 8 and job["run"] == "runs/chess_tpp100/pretrain/200m_20.29B_lr0.002_s0" and value(job["cmds"][0], "--chunk") == "32"
     assert job["cmds"][1] == ["export.py", "--run", job["run"], "--step", "39628", "--out", f"{job['run']}/hf"]
+    # round 4: the 200m at one higher rate and the 410m at one rate, 8 GPUs a run, a pod each
+    last = T.plans(4)
+    assert list(last) == ["pt-tpp-r4-200m-lr0.00283", "pt-tpp-r4-410m-lr0.00141"]
+    assert last["pt-tpp-r4-200m-lr0.00283"]["jobs"][0]["run"] == "runs/chess_tpp100/pretrain/200m_20.29B_lr0.00283_s0"
+    job = last["pt-tpp-r4-410m-lr0.00141"]["jobs"][0]
+    assert job["gpus"] == 8 and job["run"] == "runs/chess_tpp100/pretrain/410m_41.11B_lr0.00141_s0" and value(job["cmds"][0], "--chunk") == "16"
+    assert job["cmds"][1] == ["export.py", "--run", job["run"], "--step", "80292", "--out", f"{job['run']}/hf"]
+    assert job["done"] == "NOCOT.json" and job["cmds"][2][:2] == ["pretrain_eval.py", "eval"]
 
 
 def script(path, argv, monkeypatch, env=()):
