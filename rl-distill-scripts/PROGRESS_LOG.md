@@ -15,6 +15,63 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-12 — chess base models at 100 tokens per non-embedding parameter: lr sweeps, 200m, 410m, new search traces, SFT (running)
+
+- **Goal (user, /goal 12-12 ~07:00Z):** every size trains on 100 tokens per non-embedding parameter at 0.5M tokens a
+  step, always 5% warmup and a cosine decay to 10% of the peak lr. Sweep the peak lr on sqrt-2 multiples, wide enough
+  to hold the optimum, for the 5m, 10m, 20m, 50m and 100m; then the 200m at a few rates with a smaller margin (from
+  what the smaller sizes show); then the 410m at one best-guess rate. Then the same search-trace SFT data as on
+  2026-11-22 from this new 410m (the same amount: 40k training puzzles, 10k per band B1-B4, and the 937 validation
+  puzzles), and SFT of every pretrained model on it with its pretraining lr and schedule; B1-B5 evals. A page for all
+  of it, and progress reports as things finish.
+- **Recipe (`configs/chess_tpp100.yaml`):** chess_iso's step (512 rows of 1024 = 2^19 positions holding the games that
+  begin in 512,000 corpus tokens); a budget counts the tokens of games (512,000 a step; my reading of "tokens");
+  `warmup: 0.05`, `min_lr: 0.1` (cosine to 10% of the peak at the last step); AdamW (0.9, 0.95), weight decay 0.1,
+  clip 1.0, fp32 masters, bf16 forward; validation every 10 steps, 10 checkpoints. Corpus: the same HF revision,
+  `files: 36096` = 141 parts (41.4B tokens; chess_iso's 36 parts are its first 36).
+- **Budgets (`plans/pt_tpp_plan.py`):** 100 x the parameters without the 81-word embedding, to 4 significant figures:
+  5m 0.5117B (999 steps), 10m 1.151B (2,248), 20m 2.046B (3,996), 50m 4.72B (9,218), 100m 10.15B (19,824), 200m 20.29B
+  (39,628), 410m 41.11B (80,292).
+- **Jobs:** a run is pretrain.py, then export.py of the last checkpoint (`<run>/hf`) and pretrain_eval.py on it
+  (`<run>/NOCOT.json`: the B1-B5 puzzles without CoT, greedy / pass@1 / pass@16). Runs
+  `runs/chess_tpp100/pretrain/<size>_<tokens>B_lr<lr>_s<seed>`, W&B `rl-distill/synth-chess_tpp100`. The 100m on 2
+  GPUs (data parallel), smaller sizes on one. Pods `chess-tpp-r<round>-...` (`figs/tpp100/launch_round.sh`, ledger
+  `figs/tpp100/ledger.jsonl`); results `figs/tpp100/collect.py`; page `figs/tpp100/build_page.py`
+  (https://claude.ai/artifact/Gr5Dq6Vx6j8Bxs9FJpPCyN).
+- **Rounds:**
+  - 0 (07:17Z, code `5cfab62d`, 56 runs, 19 pods, 26 GPUs): seven rates per size: 5m, 10m, 20m 2e-3 ... 1.6e-2 with
+    seeds 0 and 1; 50m 1.41e-3 ... 1.13e-2; 100m 1e-3 ... 8e-3.
+  - 1 (07:36Z, `65863dbd`, 22 runs, 3 pods): the 5m at 1e-3 and 1.41e-3, and seeds 2 and 3 at every 5m rate (its two
+    seeds differed by up to 0.05 and the lowest rate tied the best).
+  - 2 (09:16Z, `df8e92f5`, 44 runs, 10 pods): the 20m at 1e-3, 1.41e-3, 2.26e-2, 3.2e-2, and seeds 2 and 3 at every
+    10m and 20m rate (the 20m's two-seed mean was flat within its seed noise from 2e-3 to 1.6e-2).
+  - 3 (11:50Z, 3 runs, 3 pods of 8 GPUs): the 200m at 1e-3, 1.41e-3 and 2e-3. A power law through the fitted optima
+    of the 20m, 50m and 100m (lr ~ N^-0.74) gives 1.55e-3 for the 200m and 0.92e-3 for the 410m; through the chosen
+    grid rates (8e-3, 4e-3, 2e-3: N^-0.87) 1.1e-3 and 0.6e-3.
+- **Sweep results (final validation loss; the mean over the seeds where there are several):**
+
+  | size | seeds | rates | chosen rate | loss there | fitted optimum | the grid's ends | kept run's loss | its no-CoT puzzles (greedy / pass@1 / pass@16 %) |
+  |---|---|---|---|---|---|---|---|---|
+  | 5m | 4 | 1e-3 ... 1.6e-2 (9) | 2.83e-3 | 0.7351 | 2.65e-3 | 0.781 / 0.811 | 0.7232 | 4.0 / 1.1 / 8.4 |
+  | 10m | 4 | 2e-3 ... 1.6e-2 (7) | 4e-3 | 0.5873 | 4.64e-3 | 0.596 / 0.600 | 0.5780 | 9.4 / 3.4 / 21.8 |
+  | 20m | 4 | 1e-3 ... 3.2e-2 (11) | 8e-3 | 0.5273 | 8.14e-3 | 0.553 / 0.560 | 0.5179 | 14.3 / 6.7 / 32.1 |
+  | 50m | 1 | 1.41e-3 ... 1.13e-2 (7) | 4e-3 | 0.4538 | 4.89e-3 | 0.461 / 0.457 | 0.4538 | 23.5 / 14.2 / 49.9 |
+  | 100m | 1 | 1e-3 ... 8e-3 (7) | 2e-3 | 0.4263 | 2.49e-3 | 0.431 / 0.434 | 0.4263 | 30.5 / 19.9 / 59.1 |
+
+  The kept model of a size is its seed-0 run at the chosen rate: the rate with the lowest seed mean, or (several
+  seeds) the grid rate nearest the bottom of a parabola in log lr when its mean is within one standard error of the
+  lowest (the 10m: 2.83e-3, 4e-3 and 8e-3 are within 0.0002). Seed noise (std of the final loss over seeds at one
+  rate, median over rates): 5m 0.013, 10m 0.006, 20m 0.005; the 50m and 100m (one seed) vary smoothly with the rate.
+  The 20m between 8e-3 and 1.6e-2 ends near 0.52 or near 0.538 depending on the seed. A rate a factor of 2 from the
+  best costs ~0.02 (5m), ~0.005 (10m, 20m), ~0.003 (50m, 100m; the 100m 0.004 below its best rate and 0.001 above).
+  The fitted optimum rises from the 5m to the 20m and falls from there. All 122 runs of rounds 0-2 finished without
+  a failed job or a relaunched pod (~120 H100-hours).
+- **Status:** running. Rounds 0-2 done 11:45Z; the 200m (round 3) training, ~4.5 h. Then the 410m at one rate on 8
+  GPUs (~16 h; the corpus's 141 parts are on S3 once `figs/tpp100/extend_corpus.sh` ends, 81 of them since 09:18Z),
+  `plans/cot_gen_plan.py` for the traces, `plans/sft_plan_cot410.py` with TRACES=cot410tpp for the SFT.
+
+---
+
 ## 2026-12-11 — chess pretraining: the iso-compute recipe and its lr tuning, two ways (done 21:30Z)
 
 - **Goal (user):** redo the chess pretraining in the iso-compute format for a scaling law of our own, with the 5m, 10m,

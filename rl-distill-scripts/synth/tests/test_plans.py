@@ -429,6 +429,12 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert not set(wide) & ({j["run"].rsplit("/", 1)[1] for j in jobs} | set(more))
     assert {n for n in wide if n.endswith("_s0")} == {f"20m_2.046B_lr{lr}_s0" for lr in ("0.001", "0.00141", "0.0226", "0.032")}
     assert sum(n.startswith("10m_1.151B_lr") for n in wide) == 14 and sum(n.endswith("_s3") for n in wide) == 18
+    # round 3: the 200m at three rates, 8 GPUs a run, a pod each
+    big = T.plans(3)
+    assert list(big) == [f"pt-tpp-r3-200m-lr{lr}" for lr in ("0.001", "0.00141", "0.002")]
+    job = big["pt-tpp-r3-200m-lr0.002"]["jobs"][0]
+    assert job["gpus"] == 8 and job["run"] == "runs/chess_tpp100/pretrain/200m_20.29B_lr0.002_s0" and value(job["cmds"][0], "--chunk") == "32"
+    assert job["cmds"][1] == ["export.py", "--run", job["run"], "--step", "39628", "--out", f"{job['run']}/hf"]
 
 
 def script(path, argv, monkeypatch, env=()):
