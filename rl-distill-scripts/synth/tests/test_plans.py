@@ -375,6 +375,49 @@ def test_pt_iso_plan(tmp_path, monkeypatch):
     assert json.load(open(tmp_path / "pt-iso-x2-3.json")) == T.plans(2)["pt-iso-x2-3"]
 
 
+def test_pt_tpp_plan(tmp_path, monkeypatch):
+    """Pretraining at 100 tokens per non-embedding parameter: the budgets; round 0, seven rates sqrt-2 apart for the 5m ...
+    100m (the 5m, 10m and 20m with two seeds); a job trains, exports its last checkpoint and runs the puzzles without CoT;
+    the 100m's runs on 2 GPUs in pods of their own, the others over 12 one-GPU pods of about equal time."""
+    from model import hf_config, init_weights
+    from plans import pt_tpp_plan as T
+    for size in ("5m", "20m"):
+        w = init_weights(hf_config(size, 81, 1024, pad=None), 0)
+        every = sum(v.numel() for v in w.values())
+        assert T.parameters(size) == (every, every - w["model.embed_tokens.weight"].numel())
+    assert T.parameters("100m") == (101_534_208, 101_472_000) and T.parameters("410m")[0] == 411_190_272
+    assert {s: T.tokens(s) for s in T.GPUS} == {"5m": 5.117e8, "10m": 1.151e9, "20m": 2.046e9, "50m": 4.72e9, "100m": 1.015e10,
+                                               "200m": 2.029e10, "410m": 4.111e10}
+    assert [T.steps(s) for s in T.GPUS] == [999, 2248, 3996, 9218, 19824, 39628, 80292]
+    rates = [2e-3, 2.83e-3, 4e-3, 5.66e-3, 8e-3, 1.13e-2, 1.6e-2]
+    assert T.ROUNDS[0][1][("5m", 1)] == T.ROUNDS[0][1][("20m", 0)] == rates and T.ROUNDS[0][1][("50m", 0)] == [1.41e-3, *rates[:-1]]
+    assert T.ROUNDS[0][1][("100m", 0)] == [1e-3, 1.41e-3, *rates[:-2]] and len(T.runs()) == 56
+    plans, pods = T.plans(), T.pods()
+    jobs = [j for p in plans.values() for j in p["jobs"]]
+    assert len(jobs) == len({j["run"] for j in jobs}) == 56 and all(p["data"] == ["chess_tpp100", "chess_nocot"] for p in plans.values())
+    assert all((j["share"], j["done"]) == (1.0, "NOCOT.json") and [c[0] for c in j["cmds"]] == ["pretrain.py", "export.py", "pretrain_eval.py"]
+               for j in jobs)
+    big = {pod: p for pod, p in plans.items() if "100m" in pod}
+    assert sorted(big) == sorted(f"pt-tpp-r0-100m-lr{lr:g}" for lr in T.ROUNDS[0][1][("100m", 0)])
+    assert all(len(p["jobs"]) == 1 and p["jobs"][0]["gpus"] == 2 for p in big.values())
+    train, export, nocot = big["pt-tpp-r0-100m-lr0.004"]["jobs"][0]["cmds"]
+    run = "runs/chess_tpp100/pretrain/100m_10.15B_lr0.004_s0"
+    assert train[:9] == ["pretrain.py", "--data", "data/chess_tpp100", "--size", "100m", "--tokens", "1.015e+10", "--lr", "0.004"]
+    assert value(train, "--out") == run and value(train, "--chunk") == "32" and value(train, "--wandb-id") == "chess_tpp100-100m_10.15B_lr0.004_s0"
+    assert export == ["export.py", "--run", run, "--step", "19824", "--out", f"{run}/hf"]
+    assert nocot == ["pretrain_eval.py", "eval", "--model", f"{run}/hf", "--puzzles", "data/chess_nocot/puzzles.json", "--out", f"{run}/NOCOT.json"]
+    single = {pod: rs for pod, rs in pods.items() if pod not in big}
+    assert list(single) == [f"pt-tpp-r0-{i}" for i in range(12)] and all(j["gpus"] == 1 for pod in single for j in plans[pod]["jobs"])
+    assert [rs for rs in single.values() if len(rs) == 1] == [[("50m", lr, 0)] for lr in T.ROUNDS[0][1][("50m", 0)]]
+    rest = [rs for rs in single.values() if len(rs) > 1]
+    times = [sum(T.hours(r[0]) for r in rs) for rs in rest]
+    assert len(rest) == 5 and max(times) < 1.05 * min(times) < T.hours("50m")
+    assert all([T.hours(r[0]) for r in rs] == sorted(T.hours(r[0]) for r in rs) for rs in rest)
+    script("plans/pt_tpp_plan.py", [str(tmp_path)], monkeypatch)
+    assert sorted(os.listdir(tmp_path)) == sorted(f"{pod}.json" for pod in plans)
+    assert json.load(open(tmp_path / "pt-tpp-r0-9.json")) == plans["pt-tpp-r0-9"]
+
+
 def script(path, argv, monkeypatch, env=()):
     for k, v in env:
         monkeypatch.setenv(k, v)
@@ -409,7 +452,7 @@ def test_scripts_write_their_plans(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py",
-                                  "plans/pt_iso_plan.py"])
+                                  "plans/pt_iso_plan.py", "plans/pt_tpp_plan.py"])
 @pytest.mark.parametrize("argv", [[], ["--help"], ["-h", "node"]])
 def test_plan_scripts_print_usage(path, argv, tmp_path, monkeypatch):
     """Without an out dir, or with an option for one, a plan script prints its docstring and writes nothing (--help made a

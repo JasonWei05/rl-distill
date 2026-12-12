@@ -1,0 +1,104 @@
+"""plans/pt_tpp_plan.py <out dir> [round]: pretraining at a fixed number of tokens per parameter (configs/chess_tpp100.yaml)
+and the tuning of its peak lr.
+
+Every size trains on TPP = 100 tokens of games per non-embedding parameter (its parameters without the 81-word
+embedding; the budget to 4 significant figures), one pass: 5m 0.5117B (999 steps of 2^19 positions), 10m 1.151B, 20m
+2.046B, 50m 4.72B, 100m 10.15B, 200m 20.29B, 410m 41.11B (80,292 steps).
+
+Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1e-3):
+  0  5m, 10m, 20m, 50m and 100m at seven rates each (a factor of 8 end to end, around the rate the earlier tunings
+     point to); the 5m, 10m and 20m, minutes a run, with seeds 0 and 1.
+  later rounds add rates where a size's best one is on the edge of its grid, then the 200m at a few rates around the
+  rate the smaller sizes predict, then the 410m at one.
+
+A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
+job's done marker: the B1-B5 puzzles without CoT). Runs under runs/chess_tpp100/pretrain/. A run of the 100m and up is
+data parallel on GPUS[size] GPUs, in a pod of its own (<out dir>/pt-tpp-r<round>-<size>-lr<lr>.json); the one-GPU runs
+of a round are spread over its one-GPU pods (<out dir>/pt-tpp-r<round>-<i>.json): the longest first, each to the pod
+with the least time so far (TOKENS_PER_S: bench/bench_pretrain.py on an H100, plus VAL for the validations), a pod's
+runs shortest first (pack.py runs a one-GPU pod's runs in order).
+"""
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+import plan  # noqa: E402
+from model import hf_config  # noqa: E402
+from pretrain import run_name  # noqa: E402
+
+CONFIG, TPP = "chess_tpp100", 100
+PUZZLES = "chess_nocot"  # data/chess_nocot/puzzles.json (pretrain_eval.py build)
+RUNG = lambda k: float(f"{1e-3 * 2 ** (k / 2):.3g}")  # the sqrt-2 ladder through 1e-3: ..., 2e-3, 2.83e-3, 4e-3, 5.66e-3, ...
+GPUS = {"5m": 1, "10m": 1, "20m": 1, "50m": 1, "100m": 2, "200m": 4, "410m": 8}
+# round -> (one-GPU pods, {(size, seed): its rates})
+ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in ("5m", "10m", "20m") for seed in (0, 1)},  # 2e-3 ... 1.6e-2
+                   ("50m", 0): [RUNG(k) for k in range(1, 8)],     # 1.41e-3 ... 1.13e-2
+                   ("100m", 0): [RUNG(k) for k in range(0, 7)]})}  # 1e-3 ... 8e-3
+TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
+VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
+
+
+def parameters(size):
+    """(all, without the embedding) parameters of ARCH[size] over the corpus's vocabulary (the head is the embedding)."""
+    c = hf_config(size, plan.config(CONFIG)["corpus"]["vocab"], 1)
+    H, d = c["hidden_size"], c["head_dim"]
+    attn = (2 * c["num_attention_heads"] + 2 * c["num_key_value_heads"]) * d * H + 2 * d  # q, o, k, v; the q and k head norms
+    body = c["num_hidden_layers"] * (attn + 3 * c["intermediate_size"] * H + 2 * H) + H   # + the MLP, two norms; the last norm
+    return c["vocab_size"] * H + body, body
+
+
+def tokens(size):
+    """A size's token budget: TPP x its non-embedding parameters, to 4 significant figures."""
+    return float(f"{TPP * parameters(size)[1]:.4g}")
+
+
+def steps(size):
+    return int(tokens(size)) // plan.config(CONFIG)["pretrain"]["step_tokens"]
+
+
+def runs(rnd=0):
+    """(size, lr, seed) of every run of a round."""
+    return [(size, lr, seed) for (size, seed), lrs in ROUNDS[rnd][1].items() for lr in lrs]
+
+
+def hours(size):
+    return VAL * tokens(size) / TOKENS_PER_S[size] / GPUS[size] / 3600
+
+
+def pods(rnd=0):
+    """pod -> its runs: a pod per run on several GPUs; the one-GPU runs over the round's one-GPU pods, the longest first,
+    each to the pod with the least time so far, a pod's runs shortest first."""
+    out = {f"pt-tpp-r{rnd}-{size}-lr{lr:g}" + (f"-s{seed}" if seed else ""): [(size, lr, seed)]
+           for size, lr, seed in runs(rnd) if GPUS[size] > 1}
+    single = [[] for _ in range(ROUNDS[rnd][0])]
+    for r in sorted((r for r in runs(rnd) if GPUS[r[0]] == 1), key=lambda r: -hours(r[0])):
+        min(single, key=lambda p: sum(hours(q[0]) for q in p)).append(r)
+    return {**out, **{f"pt-tpp-r{rnd}-{i}": sorted(p, key=lambda r: hours(r[0])) for i, p in enumerate(single) if p}}
+
+
+def job(size, lr, seed):
+    """A run's job: the training, then its last checkpoint as an HF model dir and the puzzles without CoT on it."""
+    j = plan.pretrain_jobs(argparse.Namespace(configs=[CONFIG], sizes=[size], tokens=[tokens(size)], lrs=[lr], seeds=[seed]))[0]
+    run = j["run"]
+    return {**j, "gpus": GPUS[size], "done": "NOCOT.json", "cmds": [
+        *j["cmds"], ["export.py", "--run", run, "--step", str(steps(size)), "--out", f"{run}/hf"],
+        ["pretrain_eval.py", "eval", "--model", f"{run}/hf", "--puzzles", f"data/{PUZZLES}/puzzles.json", "--out", f"{run}/NOCOT.json"]]}
+
+
+def plans(rnd=0):
+    """pod -> its plan, for a round."""
+    return {pod: {"data": [CONFIG, PUZZLES], "jobs": [job(*r) for r in rs]} for pod, rs in pods(rnd).items()}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3) or sys.argv[1].startswith("-"):
+        sys.exit(__doc__)
+    rnd = int(sys.argv[2]) if len(sys.argv) == 3 else 0
+    for (pod, p), rs in zip(plans(rnd).items(), pods(rnd).values()):
+        with open(os.path.join(sys.argv[1], f"{pod}.json"), "w") as f:
+            json.dump(p, f, indent=1)
+        print(f"{pod}: {GPUS[rs[0][0]]} GPUs, {len(rs)} runs, ~{sum(hours(r[0]) for r in rs):.1f} h: "
+              + " ".join(run_name(r[0], tokens(r[0]), *r[1:]) for r in rs))
