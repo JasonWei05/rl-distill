@@ -532,6 +532,14 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     job = low["pt-tpp-r14-100m-lr0.0005-b64"]["jobs"][0]
     assert job["gpus"] == 2 and job["run"] == "runs/chess_tpp100_b64/pretrain/100m_10.15B_lr0.0005_s0" and job["cmds"][1][4] == "158593"
     assert value(job["cmds"][0], "--chunk") == "32"
+    # round 15: a second seed of the 50m at every rate of its 64, 128 and 256 rows, a pod a run
+    again = T.plans(15)
+    assert list(again) == [f"pt-tpp-r15-{i}" for i in range(16)] and all(len(p["jobs"]) == 1 and p["jobs"][0]["gpus"] == 1 for p in again.values())
+    assert {p["jobs"][0]["run"] for p in again.values()} == {
+        f"runs/chess_tpp100_b{rows}/pretrain/50m_4.72B_lr{lr}_s1"
+        for rows, lrs in ((64, ("0.000707", "0.001", "0.00141", "0.002", "0.00283")), (128, ("0.001", "0.00141", "0.002", "0.00283", "0.004", "0.00566")),
+                          (256, ("0.002", "0.00283", "0.004", "0.00566", "0.008"))) for lr in lrs}
+    assert {(size, lr, 0, cfg) for size, lr, _, cfg in T.runs(15)} <= before | set(every)  # each the second seed of a run of an earlier round
 
 
 def script(path, argv, monkeypatch, env=()):

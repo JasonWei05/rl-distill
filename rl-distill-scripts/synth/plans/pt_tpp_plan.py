@@ -23,6 +23,7 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   12 to 14: full sweeps for a law of the step and the rate in the model size (GRID: per size and step, steps a factor of
      2 apart, the rates on the ladder; only the runs rounds 0 to 11 lack). 12: the 5m, 10m, 20m and 50m; 13: the 100m at
      1024 and 256 rows; 14: the 100m at 128 and 64 rows.
+  15 a second seed of the 50m at 64, 128 and 256 rows (on one seed its three steps are within 0.001 of each other).
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -183,6 +184,12 @@ def lacking(cells):
 ROUNDS[12] = (16, lacking([(size, cfg) for size in ("5m", "10m", "20m", "50m") for cfg in GRID[size]]))
 ROUNDS[13] = (0, lacking([("100m", "chess_tpp100_b1024"), ("100m", "chess_tpp100_b256")]))
 ROUNDS[14] = (0, lacking([("100m", "chess_tpp100_b128"), ("100m", "chess_tpp100_b64")]))
+# 2026-12-13: round 12's 50m, on its one seed: 0.4505 (64 rows, at 1.41e-3), 0.4506 (128, 2.83e-3), 0.4497 (256, 4e-3),
+# 0.4538 (512, 4e-3). Three steps within 0.0009, when a seed moves the 20m by 0.003: its best step is open by a factor of
+# 4. A second seed at every rate of its 64, 128 and 256 rows, a pod a run (the GPUs round 12 freed, while round 14 runs)
+ROUNDS[15] = (16, {("50m", 1, "chess_tpp100_b64"): [RUNG(k) for k in range(-1, 4)],    # 7.07e-4 ... 2.83e-3
+                   ("50m", 1, "chess_tpp100_b128"): [RUNG(k) for k in range(0, 6)],    # 1e-3 ... 5.66e-3
+                   ("50m", 1, "chess_tpp100_b256"): [RUNG(k) for k in range(2, 7)]})   # 2e-3 ... 8e-3
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates)
