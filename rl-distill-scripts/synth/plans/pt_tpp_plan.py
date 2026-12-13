@@ -17,6 +17,7 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   6  the 5m and the 10m at two higher rates each (their best rate rose at the smaller step).
   7  is a smaller step better still? The 5m, 10m and 20m at half and a quarter of round 5's step, three rates each.
   8  and is 512 rows right for the 50m and the 100m? Both at half and a quarter of it, three rates each.
+  9  the steps round 7 found better: the 10m and the 20m at 64 rows on the ladder with seeds 0 to 3, and the 20m at 34 rows.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -87,7 +88,18 @@ ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in (
           8: (6, {("50m", 0, "chess_tpp100_b256"): [RUNG(2), RUNG(4), RUNG(6)],     # 2e-3, 4e-3, 8e-3
                   ("50m", 0, "chess_tpp100_b128"): [RUNG(1), RUNG(3), RUNG(5)],     # 1.41e-3, 2.83e-3, 5.66e-3
                   ("100m", 0, "chess_tpp100_b256"): [RUNG(0), RUNG(2), RUNG(4)],    # 1e-3, 2e-3, 4e-3
-                  ("100m", 0, "chess_tpp100_b128"): [RUNG(-1), RUNG(1), RUNG(3)]})}  # 7.07e-4, 1.41e-3, 2.83e-3
+                  ("100m", 0, "chess_tpp100_b128"): [RUNG(-1), RUNG(1), RUNG(3)]}),  # 7.07e-4, 1.41e-3, 2.83e-3
+          # 2026-12-13: round 7's two-seed means. The 20m falls with its step, 0.5157 (256 rows, four seeds), 0.5094 (128),
+          # 0.5057 (64), and at 64 rows is best at 2e-3, the lowest rate tried there (4e-3 0.5119): its rates on the
+          # ladder from 1e-3 to 4e-3 at 64 rows with seeds 0 to 3, and 34 rows (63,937 steps; the rows hold every step)
+          # at three rates. The 10m: 0.5508 (128 rows), 0.5477 (64, at 2.83e-3), 0.5505 (34), within its seed noise:
+          # 64 rows on the ladder from 1.41e-3 to 5.66e-3 with seeds 0 to 3. (The 5m: 0.6162, 0.6156, 0.6201 at 64, 34
+          # and 18 rows: 64 rows stay.) Only the runs round 7 lacks
+          9: (6, {**{("10m", seed, "chess_tpp100_b64"): [RUNG(2), RUNG(4)] for seed in (0, 1)},                 # 2e-3, 4e-3
+                  **{("10m", seed, "chess_tpp100_b64"): [RUNG(k) for k in range(1, 6)] for seed in (2, 3)},     # 1.41e-3 ... 5.66e-3
+                  **{("20m", seed, "chess_tpp100_b64"): [RUNG(0), RUNG(1), RUNG(3)] for seed in (0, 1)},        # 1e-3, 1.41e-3, 2.83e-3
+                  **{("20m", seed, "chess_tpp100_b64"): [RUNG(k) for k in range(0, 5)] for seed in (2, 3)},     # 1e-3 ... 4e-3
+                  **{("20m", seed, "chess_tpp100_b32"): [RUNG(-1), RUNG(1), RUNG(3)] for seed in (0, 1)}})}     # 7.07e-4, 1.41e-3, 2.83e-3
 TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
 VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
 

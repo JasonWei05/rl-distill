@@ -481,6 +481,16 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     job = big["pt-tpp-r8-100m-lr0.00141-b128"]["jobs"][0]
     assert job["gpus"] == 2 and job["run"] == "runs/chess_tpp100_b128/pretrain/100m_10.15B_lr0.00141_s0" and job["cmds"][1][4] == "79296"
     assert value(job["cmds"][0], "--chunk") == "32" and big["pt-tpp-r8-100m-lr0.00141-b128"]["data"] == ["chess_tpp100_b128", "chess_nocot"]
+    # round 9: the 10m and the 20m at 64 rows on the ladder with seeds 0 to 3 (the runs round 7 lacks), the 20m at 34 rows
+    fine = [j for p in T.plans(9).values() for j in p["jobs"]]
+    both = {j["run"] for j in fine} | {j["run"] for j in half}
+    assert list(T.plans(9)) == [f"pt-tpp-r9-{i}" for i in range(6)] and len(fine) == 36 and len(both) == 72
+    assert {f"runs/chess_tpp100_b64/pretrain/10m_1.151B_lr{lr}_s{s}" for lr in ("0.00141", "0.002", "0.00283", "0.004", "0.00566") for s in range(4)} <= both
+    assert {f"runs/chess_tpp100_b64/pretrain/20m_2.046B_lr{lr}_s{s}" for lr in ("0.001", "0.00141", "0.002", "0.00283", "0.004") for s in range(4)} <= both
+    deep = [j for j in fine if "_b32/" in j["run"]]
+    assert sorted(j["run"] for j in deep) == sorted(f"runs/chess_tpp100_b32/pretrain/20m_2.046B_lr{lr}_s{s}"
+                                                    for lr in ("0.000707", "0.00141", "0.00283") for s in (0, 1))
+    assert {j["cmds"][1][4] for j in deep} == {"63937"} and {value(j["cmds"][0], "--chunk") for j in deep} == {"34"}
     fifty = [j for i in range(6) for j in big[f"pt-tpp-r8-{i}"]["jobs"]]
     assert len(fifty) == 6 and {j["cmds"][1][4] for j in fifty} == {"18437", "36875"} and all(len(big[f"pt-tpp-r8-{i}"]["jobs"]) == 1 for i in range(6))
 
