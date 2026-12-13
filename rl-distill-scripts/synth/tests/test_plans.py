@@ -500,6 +500,38 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert [len(p["jobs"]) for p in T.plans(11).values()] == [2, 2] and list(T.plans(11)) == ["pt-tpp-r11-0", "pt-tpp-r11-1"]
     fifty = [j for i in range(6) for j in big[f"pt-tpp-r8-{i}"]["jobs"]]
     assert len(fifty) == 6 and {j["cmds"][1][4] for j in fifty} == {"18437", "36875"} and all(len(big[f"pt-tpp-r8-{i}"]["jobs"]) == 1 for i in range(6))
+    # rounds 12 to 14: the full sweeps for the law of the step and the rate (GRID), only the runs rounds 0 to 11 lack
+    before = {r for rnd in range(12) for r in T.runs(rnd)}
+    grid = {rnd: T.runs(rnd) for rnd in (12, 13, 14)}
+    every = [r for rs in grid.values() for r in rs]
+    assert [len(grid[rnd]) for rnd in (12, 13, 14)] == [264, 7, 8] and len(set(every)) == len(every) and not set(every) & before
+    for size, cfgs in T.GRID.items():  # with the earlier rounds every sweep of GRID is whole
+        for cfg, (first, last, seeds) in cfgs.items():
+            assert {(size, T.RUNG(k), seed, cfg) for k in range(first, last + 1) for seed in range(seeds)} <= before | set(every)
+    assert {r[0] for r in grid[12]} == {"5m", "10m", "20m", "50m"} and {r[0] for r in grid[13] + grid[14]} == {"100m"}
+    wide = T.plans(12)
+    assert list(wide) == [f"pt-tpp-r12-{i}" for i in range(16)] and sum(len(p["jobs"]) for p in wide.values()) == 264
+    load = [sum(T.hours(r[0], r[3]) for r in rs) for rs in T.pods(12).values()]  # by the measured minutes of a job at its step
+    assert max(load) - min(load) < 0.5 and 100 < sum(load) < 110
+    wjobs = {j["run"]: j for p in wide.values() for j in p["jobs"]}
+    for run, rows, n in (("runs/chess_tpp100_b8/pretrain/5m_0.5117B_lr0.001_s3", 10, 63962), ("runs/chess_tpp100_b16/pretrain/10m_1.151B_lr0.002_s1", 18, 71937),
+                         ("runs/chess_tpp100_b16/pretrain/20m_2.046B_lr0.000354_s0", 18, 127875), ("runs/chess_tpp100_b64/pretrain/50m_4.72B_lr0.000707_s0", 64, 73750),
+                         ("runs/chess_tpp100_b256/pretrain/10m_1.151B_lr0.016_s2", 64, 4496), ("runs/chess_tpp100_b128/pretrain/5m_0.5117B_lr0.0113_s0", 128, 3997)):
+        j, cfg = wjobs[run], run.split("/")[1]
+        assert value(j["cmds"][0], "--chunk") == str(rows) and j["cmds"][1][4] == str(n) and j["gpus"] == 1
+        assert T.plan.config(cfg)["pretrain"]["batch"] % rows == 0 and value(j["cmds"][0], "--data") == f"data/{cfg}"
+    assert "runs/chess_tpp100_b16/pretrain/10m_1.151B_lr0.002_s2" not in wjobs  # two seeds at 18 rows for the 10m and the 20m
+    top, low = T.plans(13), T.plans(14)
+    assert sorted(top) == sorted([f"pt-tpp-r13-100m-lr{lr}-b1024" for lr in ("0.00141", "0.002", "0.00283", "0.004", "0.00566")]
+                                 + [f"pt-tpp-r13-100m-lr{lr}-b256" for lr in ("0.00141", "0.00283")])
+    assert sorted(low) == sorted([f"pt-tpp-r14-100m-lr{lr}-b128" for lr in ("0.0005", "0.001", "0.002")]
+                                 + [f"pt-tpp-r14-100m-lr{lr}-b64" for lr in ("0.00025", "0.000354", "0.0005", "0.000707", "0.001")])
+    job = top["pt-tpp-r13-100m-lr0.004-b1024"]["jobs"][0]
+    assert job["gpus"] == 2 and job["run"] == "runs/chess_tpp100_b1024/pretrain/100m_10.15B_lr0.004_s0" and job["cmds"][1][4] == "9912"
+    assert value(job["cmds"][0], "--chunk") == "32" and top["pt-tpp-r13-100m-lr0.004-b1024"]["data"] == ["chess_tpp100_b1024", "chess_nocot"]
+    job = low["pt-tpp-r14-100m-lr0.0005-b64"]["jobs"][0]
+    assert job["gpus"] == 2 and job["run"] == "runs/chess_tpp100_b64/pretrain/100m_10.15B_lr0.0005_s0" and job["cmds"][1][4] == "158593"
+    assert value(job["cmds"][0], "--chunk") == "32"
 
 
 def script(path, argv, monkeypatch, env=()):

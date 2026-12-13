@@ -20,6 +20,9 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   9  the steps round 7 found better: the 10m and the 20m at 64 rows on the ladder with seeds 0 to 3, and the 20m at 34 rows.
   10 the 50m at 256 rows (round 8: better than 512, level with 128) at the two ladder neighbours of its best rate.
   11 the 10m at 64 rows at one higher rate (round 9's highest was within 0.0013 of its best).
+  12 to 14: full sweeps for a law of the step and the rate in the model size (GRID: per size and step, steps a factor of
+     2 apart, the rates on the ladder; only the runs rounds 0 to 11 lack). 12: the 5m, 10m, 20m and 50m; 13: the 100m at
+     1024 and 256 rows; 14: the 100m at 128 and 64 rows.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -31,6 +34,7 @@ runs shortest first (pack.py runs a one-GPU pod's runs in order).
 """
 
 import argparse
+import functools
 import json
 import os
 import sys
@@ -142,7 +146,59 @@ def runs(rnd=0):
     return [(k[0], lr, k[1], k[2] if len(k) > 2 else config(k[0], rnd)) for k, lrs in ROUNDS[rnd][1].items() for lr in lrs]
 
 
-def hours(size):
+# 2026-12-13 (user: fit the law of the step and the rate with full sweeps, the steps a factor of 2 apart and the rates on
+# the ladder; then every size at the law's optimum). GRID: per size and config the rungs (first, last) and the seeds of
+# its sweep at that step; rounds GRID_FROM and up are the runs of it that rounds 0 to 11 lack. The steps reach two
+# factors of 2 below and above the best step so far, or to where the loss is 0.5% over the size's best (the 5m: 8k to
+# 512k tokens; 10m: 16k to 512k; 20m: 16k to 512k; 50m: 64k to 512k; 100m: 64k to 1024k). The sweeps of rounds 0 to 11
+# that are whole already are not listed (5m 64 and 512 rows, 10m 64, 128 and 512, 20m 256 and 512, 50m 256 and 512,
+# 100m 512). A step's rungs are around the rate the runs so far point to there (the best rate rises with the step,
+# about step^0.7 at one size, and falls with the size at one step): seven rungs for the 5m, 10m and 20m, five or six
+# for the 50m and 100m (hours a run). Seeds: four where a run takes minutes, two at 18 rows for the 10m and 20m (40 and
+# 75 minutes a run), one for the 50m and 100m (their curves are smooth in the rate).
+GRID = {"5m": {"chess_tpp100_b8": (-3, 3, 4), "chess_tpp100_b16": (-2, 4, 4), "chess_tpp100_b32": (0, 6, 4),
+               "chess_tpp100_b128": (1, 7, 4), "chess_tpp100_b256": (1, 7, 4)},
+        "10m": {"chess_tpp100_b16": (-2, 4, 2), "chess_tpp100_b32": (-1, 5, 4), "chess_tpp100_b256": (2, 8, 4)},
+        "20m": {"chess_tpp100_b16": (-3, 1, 2), "chess_tpp100_b32": (-3, 3, 4), "chess_tpp100_b64": (-1, 5, 4),
+                "chess_tpp100_b128": (0, 6, 4)},
+        "50m": {"chess_tpp100_b64": (-1, 3, 1), "chess_tpp100_b128": (0, 5, 1)},
+        "100m": {"chess_tpp100_b1024": (1, 5, 1), "chess_tpp100_b256": (0, 4, 1), "chess_tpp100_b128": (-2, 3, 1),
+                 "chess_tpp100_b64": (-4, 0, 1)}}
+GRID_FROM = 12
+
+
+def lacking(cells):
+    """{(size, seed, config): its rates} of GRID's sweeps `cells` ((size, config)) without the runs of rounds 0 to 11."""
+    have = {r for rnd in range(GRID_FROM) for r in runs(rnd)}
+    out = {}
+    for size, cfg in cells:
+        first, last, seeds = GRID[size][cfg]
+        for seed in range(seeds):
+            lrs = [RUNG(k) for k in range(first, last + 1) if (size, RUNG(k), seed, cfg) not in have]
+            if lrs:
+                out[(size, seed, cfg)] = lrs
+    return out
+
+
+ROUNDS[12] = (16, lacking([(size, cfg) for size in ("5m", "10m", "20m", "50m") for cfg in GRID[size]]))
+ROUNDS[13] = (0, lacking([("100m", "chess_tpp100_b1024"), ("100m", "chess_tpp100_b256")]))
+ROUNDS[14] = (0, lacking([("100m", "chess_tpp100_b128"), ("100m", "chess_tpp100_b64")]))
+# a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
+# how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
+# 18 rows of the 10m and 20m and the 5m's 10 rows are estimates)
+MINUTES, SLOW = {"5m": 5, "10m": 11.5, "20m": 24.5, "50m": 145}, {32000: 1.8, 16000: 3.2, 8000: 3.5}
+
+
+@functools.lru_cache(maxsize=None)
+def step_tokens(cfg):
+    return plan.config(cfg)["pretrain"]["step_tokens"]
+
+
+def hours(size, cfg=None):
+    """A run's hours: from the benchmark's tokens per second, or (cfg given: rounds GRID_FROM and up, a one-GPU size) from
+    the measured minutes of a job at the config's step."""
+    if cfg is not None and size in MINUTES:
+        return MINUTES[size] * SLOW.get(step_tokens(cfg), 1) / 60
     return VAL * tokens(size) / TOKENS_PER_S[size] / GPUS[size] / 3600
 
 
@@ -151,10 +207,11 @@ def pods(rnd=0):
     each to the pod with the least time so far, a pod's runs shortest first."""
     out = {f"pt-tpp-r{rnd}-{size}-lr{lr:g}" + (f"-s{seed}" if seed else "") + ("" if cfg == config(size, rnd) else "-" + cfg.rsplit("_", 1)[1]):
            [(size, lr, seed, cfg)] for size, lr, seed, cfg in runs(rnd) if GPUS[size] > 1}
+    cost = (lambda r: hours(r[0], r[3])) if rnd >= GRID_FROM else (lambda r: hours(r[0]))
     single = [[] for _ in range(ROUNDS[rnd][0])]
-    for r in sorted((r for r in runs(rnd) if GPUS[r[0]] == 1), key=lambda r: -hours(r[0])):
-        min(single, key=lambda p: sum(hours(q[0]) for q in p)).append(r)
-    return {**out, **{f"pt-tpp-r{rnd}-{i}": sorted(p, key=lambda r: hours(r[0])) for i, p in enumerate(single) if p}}
+    for r in sorted((r for r in runs(rnd) if GPUS[r[0]] == 1), key=lambda r: -cost(r)):
+        min(single, key=lambda p: sum(cost(q) for q in p)).append(r)
+    return {**out, **{f"pt-tpp-r{rnd}-{i}": sorted(p, key=cost) for i, p in enumerate(single) if p}}
 
 
 def job(size, lr, seed, cfg=CONFIG):
@@ -179,5 +236,5 @@ if __name__ == "__main__":
     for (pod, p), rs in zip(plans(rnd).items(), pods(rnd).values()):
         with open(os.path.join(sys.argv[1], f"{pod}.json"), "w") as f:
             json.dump(p, f, indent=1)
-        print(f"{pod}: {GPUS[rs[0][0]]} GPUs, {len(rs)} runs, ~{sum(hours(r[0]) for r in rs):.1f} h: "
+        print(f"{pod}: {GPUS[rs[0][0]]} GPUs, {len(rs)} runs, ~{sum(hours(r[0], r[3] if rnd >= GRID_FROM else None) for r in rs):.1f} h: "
               + " ".join(run_name(r[0], tokens(r[0]), r[1], r[2]) + ("" if r[3] == CONFIG else "@" + r[3].rsplit("_", 1)[1]) for r in rs))
