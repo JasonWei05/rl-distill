@@ -18,6 +18,7 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   7  is a smaller step better still? The 5m, 10m and 20m at half and a quarter of round 5's step, three rates each.
   8  and is 512 rows right for the 50m and the 100m? Both at half and a quarter of it, three rates each.
   9  the steps round 7 found better: the 10m and the 20m at 64 rows on the ladder with seeds 0 to 3, and the 20m at 34 rows.
+  10 the 50m at 256 rows (round 8: better than 512, level with 128) at the two ladder neighbours of its best rate.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -99,7 +100,11 @@ ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in (
                   **{("10m", seed, "chess_tpp100_b64"): [RUNG(k) for k in range(1, 6)] for seed in (2, 3)},     # 1.41e-3 ... 5.66e-3
                   **{("20m", seed, "chess_tpp100_b64"): [RUNG(0), RUNG(1), RUNG(3)] for seed in (0, 1)},        # 1e-3, 1.41e-3, 2.83e-3
                   **{("20m", seed, "chess_tpp100_b64"): [RUNG(k) for k in range(0, 5)] for seed in (2, 3)},     # 1e-3 ... 4e-3
-                  **{("20m", seed, "chess_tpp100_b32"): [RUNG(-1), RUNG(1), RUNG(3)] for seed in (0, 1)}})}     # 7.07e-4, 1.41e-3, 2.83e-3
+                  **{("20m", seed, "chess_tpp100_b32"): [RUNG(-1), RUNG(1), RUNG(3)] for seed in (0, 1)}}),     # 7.07e-4, 1.41e-3, 2.83e-3
+          # 2026-12-13: round 8's 50m. 256 rows: 0.4521 (2e-3), 0.4497 (4e-3), 0.4545 (8e-3); 128 rows: 0.4512 (1.41e-3),
+          # 0.4506 (2.83e-3), 0.4575 (5.66e-3); 512 rows: 0.4538 at 4e-3. Parabolas through each put both smaller steps
+          # at 0.450 (256 rows at 3.6e-3, 128 rows at 2.1e-3): 256 rows it is, and its two ladder neighbours of 4e-3
+          10: (2, {("50m", 0, "chess_tpp100_b256"): [RUNG(3), RUNG(5)]})}  # 2.83e-3, 5.66e-3
 TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
 VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
 
