@@ -14,6 +14,7 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   4  the 200m at one higher rate (its lowest loss was at the highest of round 3), and the 410m at one rate.
   5  the 5m, 10m and 20m again at a smaller step (SMALL: 64, 128 and 256 rows instead of 512, about 8,000 steps each
      instead of 999, 2,248 and 3,996), their rates tuned anew with seeds 0 to 3.
+  6  the 5m and the 10m at two higher rates each (their best rate rose at the smaller step).
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -68,7 +69,11 @@ ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in (
           # 5.66e-3): nine or ten rates from a fifth of the 2^19 optimum to over twice it, seeds 0 to 3
           5: (12, {**{("5m", seed): [RUNG(k) for k in range(-2, 7)] for seed in range(4)},     # 5e-4 ... 8e-3
                    **{("10m", seed): [RUNG(k) for k in range(-1, 8)] for seed in range(4)},    # 7.07e-4 ... 1.13e-2
-                   **{("20m", seed): [RUNG(k) for k in range(0, 10)] for seed in range(4)}})}  # 1e-3 ... 2.26e-2
+                   **{("20m", seed): [RUNG(k) for k in range(0, 10)] for seed in range(4)}}),  # 1e-3 ... 2.26e-2
+          # 2026-12-13: at the smaller step the 5m and the 10m are both best at 4e-3 (four-seed means 0.6162 and 0.5508),
+          # above their 2^19 optima, and rise only by 0.007 to the highest rate tried (8e-3, 1.13e-2): two rates higher each
+          6: (4, {**{("5m", seed): [RUNG(7), RUNG(8)] for seed in range(4)},     # 1.13e-2, 1.6e-2
+                  **{("10m", seed): [RUNG(8), RUNG(9)] for seed in range(4)}})}  # 1.6e-2, 2.26e-2
 TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
 VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
 

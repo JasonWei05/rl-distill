@@ -460,6 +460,11 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert sum(len(p["jobs"]) for p in small.values()) == len(sjobs)
     for p in small.values():
         assert p["data"] == sorted({j["run"].split("/")[1] for j in p["jobs"]}) + ["chess_nocot"]
+    # round 6: the 5m and the 10m at two higher rates each, at their smaller step; no run of round 5 again
+    more = [j["run"] for p in T.plans(6).values() for j in p["jobs"]]
+    assert list(T.plans(6)) == [f"pt-tpp-r6-{i}" for i in range(4)] and len(more) == len(set(more)) == 16 and not set(more) & {j["run"] for j in sjobs}
+    assert {r.rsplit("_s", 1)[0] for r in more} == {f"runs/chess_tpp100_b64/pretrain/5m_0.5117B_lr{lr}" for lr in ("0.0113", "0.016")} | \
+        {f"runs/chess_tpp100_b128/pretrain/10m_1.151B_lr{lr}" for lr in ("0.016", "0.0226")}
 
 
 def script(path, argv, monkeypatch, env=()):

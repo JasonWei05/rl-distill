@@ -53,6 +53,17 @@ where they live), results (numbers with units) and status. Dates and times are U
     one higher rate closes its bracket. With the 200m the fitted optima from the 20m up fall as N^-0.67, which puts
     the 410m's at 1.1e-3 to 1.2e-3; the 100m and 200m alone (N^-0.4) give 1.45e-3; 1.41e-3 is the ladder rate
     nearest the middle of that range. The 410m trains from 17:01Z, ~17 h.
+  - 5 (12-13 02:33Z, `d6c9563d`, 112 runs, 12 one-GPU pods; user, after asking whether 999 steps is too few and
+    reading olmicro's recipe, where the batch grows with model size): the 5m, 10m and 20m again at a smaller step,
+    their rates tuned anew. Configs `chess_tpp100_b64`, `_b128`, `_b256` (64, 128, 256 rows of 1024 a step = 64k,
+    128k, 256k tokens of games; the validation loss every 80, 40, 20 steps, the same tokens apart; else
+    chess_tpp100's recipe), so 7,995, 8,992 and 7,992 steps instead of 999, 2,248 and 3,996. Data dirs
+    `data/chess_tpp100_b{64,128,256}`: chess_tpp100's validation games and first 8 parts (S3 copies) with the
+    config in meta.json, the same corpus order. Rates: 5m 5e-4 ... 8e-3 (9), 10m 7.07e-4 ... 1.13e-2 (9), 20m 1e-3
+    ... 2.26e-2 (10), seeds 0-3. Runs `runs/chess_tpp100_b<rows>/pretrain/`, W&B `synth-chess_tpp100_b<rows>`.
+    Checked before the launch: every step's games fit its rows (first-fit decreasing; no step fails over the three
+    budgets, least free positions in a step 951 of 65,536 at 64 rows), and a 200-step run of the 5m at 64 rows on
+    the devbox. The 50m and up (9,218 steps and more) stay at 512 rows.
 - **Sweep results (final validation loss; the mean over the seeds where there are several):**
 
   | size | seeds | rates | chosen rate | loss there | fitted optimum | the grid's ends | kept run's loss | its no-CoT puzzles (greedy / pass@1 / pass@16 %) |
@@ -77,10 +88,11 @@ where they live), results (numbers with units) and status. Dates and times are U
   bracketed. With its four rates the 200m's fitted optimum is 1.51e-3 and the trend from the 20m up is N^-0.75, which
   puts the 410m's optimum at 0.9e-3: its 1.41e-3 (chosen on three 200m rates) is 0.65 octaves above that, a cost
   under 0.001 by the 100m's and 200m's curves (100m: +0.0007 at 0.68 octaves above its fit; 200m: +0.0016 at 0.9).
-- **Status:** running. Rounds 0-3 and the 200m of round 4 done (22:23Z); the six bases 5m to 200m are at
-  `chess/bases_pt/` (200m: `200m_20.29B_lr0.002_s0`). The 410m at 1.41e-3 is training (31% at 22:25Z, due ~10:00Z
-  on 12-13). Then `plans/cot_gen_plan.py` for the traces from the 410m, `plans/sft_plan_cot410.py` with
-  TRACES=cot410tpp for the SFT of the seven bases.
+- **Status:** running. Rounds 0-3 and the 200m of round 4 done (22:23Z); the bases 50m, 100m, 200m are at
+  `chess/bases_pt/` (also the 5m, 10m, 20m of the 512-row sweeps, to be superseded by round 5's). The 410m at
+  1.41e-3 is training (57% at 12-13 02:39Z, due ~10:00Z). Round 5 (the 5m, 10m, 20m at smaller steps) is
+  running, ~2 h; first 5m runs: 0.623-0.653 against 0.735 at 512 rows. Then `plans/cot_gen_plan.py` for the
+  traces from the 410m, `plans/sft_plan_cot410.py` with TRACES=cot410tpp for the SFT of the seven bases.
 
 ---
 
