@@ -48,6 +48,11 @@ where they live), results (numbers with units) and status. Dates and times are U
   - 3 (11:50Z, 3 runs, 3 pods of 8 GPUs): the 200m at 1e-3, 1.41e-3 and 2e-3. A power law through the fitted optima
     of the 20m, 50m and 100m (lr ~ N^-0.74) gives 1.55e-3 for the 200m and 0.92e-3 for the 410m; through the chosen
     grid rates (8e-3, 4e-3, 2e-3: N^-0.87) 1.1e-3 and 0.6e-3.
+  - 4 (16:57Z, `c247e406`, 2 runs, 2 pods of 8 GPUs): the 410m at 1.41e-3, and the 200m at 2.83e-3. The 200m's three
+    rates ended within 0.0005 with the lowest at 2e-3, the highest (fitted optimum 1.9e-3, loosely determined), so
+    one higher rate closes its bracket. With the 200m the fitted optima from the 20m up fall as N^-0.67, which puts
+    the 410m's at 1.1e-3 to 1.2e-3; the 100m and 200m alone (N^-0.4) give 1.45e-3; 1.41e-3 is the ladder rate
+    nearest the middle of that range. The 410m trains from 17:01Z, ~17 h.
 - **Sweep results (final validation loss; the mean over the seeds where there are several):**
 
   | size | seeds | rates | chosen rate | loss there | fitted optimum | the grid's ends | kept run's loss | its no-CoT puzzles (greedy / pass@1 / pass@16 %) |
@@ -57,6 +62,7 @@ where they live), results (numbers with units) and status. Dates and times are U
   | 20m | 4 | 1e-3 ... 3.2e-2 (11) | 8e-3 | 0.5273 | 8.14e-3 | 0.553 / 0.560 | 0.5179 | 14.3 / 6.7 / 32.1 |
   | 50m | 1 | 1.41e-3 ... 1.13e-2 (7) | 4e-3 | 0.4538 | 4.89e-3 | 0.461 / 0.457 | 0.4538 | 23.5 / 14.2 / 49.9 |
   | 100m | 1 | 1e-3 ... 8e-3 (7) | 2e-3 | 0.4263 | 2.49e-3 | 0.431 / 0.434 | 0.4263 | 30.5 / 19.9 / 59.1 |
+  | 200m | 1 | 1e-3 ... 2.83e-3 (4) | 2e-3 | 0.4093 | 1.51e-3 | 0.4098 / 0.4109 | 0.4093 | 34.8 / 24.3 / 63.9 |
 
   The kept model of a size is its seed-0 run at the chosen rate: the rate with the lowest seed mean, or (several
   seeds) the grid rate nearest the bottom of a parabola in log lr when its mean is within one standard error of the
@@ -65,10 +71,16 @@ where they live), results (numbers with units) and status. Dates and times are U
   The 20m between 8e-3 and 1.6e-2 ends near 0.52 or near 0.538 depending on the seed. A rate a factor of 2 from the
   best costs ~0.02 (5m), ~0.005 (10m, 20m), ~0.003 (50m, 100m; the 100m 0.004 below its best rate and 0.001 above).
   The fitted optimum rises from the 5m to the 20m and falls from there. All 122 runs of rounds 0-2 finished without
-  a failed job or a relaunched pod (~120 H100-hours).
-- **Status:** running. Rounds 0-2 done 11:45Z; the 200m (round 3) training, ~4.5 h. Then the 410m at one rate on 8
-  GPUs (~16 h; the corpus's 141 parts are on S3 once `figs/tpp100/extend_corpus.sh` ends, 81 of them since 09:18Z),
-  `plans/cot_gen_plan.py` for the traces, `plans/sft_plan_cot410.py` with TRACES=cot410tpp for the SFT.
+  a failed job or a relaunched pod (~120 H100-hours). The 200m (round 3, done 16:54Z, 8 GPUs a run, 0.44 s a step,
+  ~5 h a run): 0.4098 (1e-3), 0.4094 (1.41e-3), 0.4093 (2e-3); no-CoT puzzles 34.6 / 24.1 / 63.6, 35.3 / 24.5 / 63.9
+  and 34.8 / 24.3 / 63.9. The 200m at 2.83e-3 (round 4, done 22:23Z): 0.4109, puzzles 35.9 / 24.6 / 64.2, so 2e-3 is
+  bracketed. With its four rates the 200m's fitted optimum is 1.51e-3 and the trend from the 20m up is N^-0.75, which
+  puts the 410m's optimum at 0.9e-3: its 1.41e-3 (chosen on three 200m rates) is 0.65 octaves above that, a cost
+  under 0.001 by the 100m's and 200m's curves (100m: +0.0007 at 0.68 octaves above its fit; 200m: +0.0016 at 0.9).
+- **Status:** running. Rounds 0-3 and the 200m of round 4 done (22:23Z); the six bases 5m to 200m are at
+  `chess/bases_pt/` (200m: `200m_20.29B_lr0.002_s0`). The 410m at 1.41e-3 is training (31% at 22:25Z, due ~10:00Z
+  on 12-13). Then `plans/cot_gen_plan.py` for the traces from the 410m, `plans/sft_plan_cot410.py` with
+  TRACES=cot410tpp for the SFT of the seven bases.
 
 ---
 

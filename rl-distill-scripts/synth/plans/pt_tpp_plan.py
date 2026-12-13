@@ -12,9 +12,12 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   2  the 20m at two lower and two higher rates, and two more seeds at every rate of the 10m and the 20m.
   3  the 200m at three rates around the one the 20m, 50m and 100m predict.
   4  the 200m at one higher rate (its lowest loss was at the highest of round 3), and the 410m at one rate.
+  5  the 5m, 10m and 20m again at a smaller step (SMALL: 64, 128 and 256 rows instead of 512, about 8,000 steps each
+     instead of 999, 2,248 and 3,996), their rates tuned anew with seeds 0 to 3.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
-job's done marker: the B1-B5 puzzles without CoT). Runs under runs/chess_tpp100/pretrain/. A run of the 100m and up is
+job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
+SMALL's for the 5m, 10m and 20m). A run of the 100m and up is
 data parallel on GPUS[size] GPUs, in a pod of its own (<out dir>/pt-tpp-r<round>-<size>-lr<lr>.json); the one-GPU runs
 of a round are spread over its one-GPU pods (<out dir>/pt-tpp-r<round>-<i>.json): the longest first, each to the pod
 with the least time so far (TOKENS_PER_S: bench/bench_pretrain.py on an H100, plus VAL for the validations), a pod's
@@ -32,6 +35,9 @@ from model import hf_config  # noqa: E402
 from pretrain import run_name  # noqa: E402
 
 CONFIG, TPP = "chess_tpp100", 100
+# from round SMALL_FROM the sizes with under 8,000 steps of chess_tpp100's 512 rows train at a smaller step, about 8,000
+# steps each (configs/chess_tpp100_b<rows>.yaml: the same recipe and corpus order, <rows> rows of 1024 a step)
+SMALL, SMALL_FROM = {"5m": "chess_tpp100_b64", "10m": "chess_tpp100_b128", "20m": "chess_tpp100_b256"}, 5
 PUZZLES = "chess_nocot"  # data/chess_nocot/puzzles.json (pretrain_eval.py build)
 RUNG = lambda k: float(f"{1e-3 * 2 ** (k / 2):.3g}")  # the sqrt-2 ladder through 1e-3: ..., 2e-3, 2.83e-3, 4e-3, 5.66e-3, ...
 GPUS = {"5m": 1, "10m": 1, "20m": 1, "50m": 1, "100m": 2, "200m": 8, "410m": 8}
@@ -56,7 +62,13 @@ ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in (
           # highest rate (fitted optimum 1.9e-3): 2.83e-3 closes its bracket. The 410m at one rate: the fitted optima of the
           # 20m to the 200m fall as N^-0.67, which puts the 410m's at 1.1e-3 to 1.2e-3, and the 100m and 200m alone
           # (N^-0.4) at 1.45e-3; 1.41e-3 is the ladder rate nearest the middle of that range
-          4: (0, {("200m", 0): [RUNG(3)], ("410m", 0): [RUNG(1)]})}  # 2.83e-3; 1.41e-3
+          4: (0, {("200m", 0): [RUNG(3)], ("410m", 0): [RUNG(1)]}),  # 2.83e-3; 1.41e-3
+          # 2026-12-13 (user): the 5m, 10m and 20m again at SMALL's steps, their rates tuned anew. A smaller batch usually
+          # wants a lower rate (the 2^19 optima: 2.65e-3, 4.6e-3, 8.1e-3; the 20m at 2^18 and 1B still preferred 8e-3 to
+          # 5.66e-3): nine or ten rates from a fifth of the 2^19 optimum to over twice it, seeds 0 to 3
+          5: (12, {**{("5m", seed): [RUNG(k) for k in range(-2, 7)] for seed in range(4)},     # 5e-4 ... 8e-3
+                   **{("10m", seed): [RUNG(k) for k in range(-1, 8)] for seed in range(4)},    # 7.07e-4 ... 1.13e-2
+                   **{("20m", seed): [RUNG(k) for k in range(0, 10)] for seed in range(4)}})}  # 1e-3 ... 2.26e-2
 TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
 VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
 
@@ -75,8 +87,13 @@ def tokens(size):
     return float(f"{TPP * parameters(size)[1]:.4g}")
 
 
-def steps(size):
-    return int(tokens(size)) // plan.config(CONFIG)["pretrain"]["step_tokens"]
+def config(size, rnd=0):
+    """The config a size's runs of a round are in."""
+    return SMALL[size] if rnd >= SMALL_FROM and size in SMALL else CONFIG
+
+
+def steps(size, rnd=0):
+    return int(tokens(size)) // plan.config(config(size, rnd))["pretrain"]["step_tokens"]
 
 
 def runs(rnd=0):
@@ -99,18 +116,19 @@ def pods(rnd=0):
     return {**out, **{f"pt-tpp-r{rnd}-{i}": sorted(p, key=lambda r: hours(r[0])) for i, p in enumerate(single) if p}}
 
 
-def job(size, lr, seed):
+def job(size, lr, seed, rnd=0):
     """A run's job: the training, then its last checkpoint as an HF model dir and the puzzles without CoT on it."""
-    j = plan.pretrain_jobs(argparse.Namespace(configs=[CONFIG], sizes=[size], tokens=[tokens(size)], lrs=[lr], seeds=[seed]))[0]
+    j = plan.pretrain_jobs(argparse.Namespace(configs=[config(size, rnd)], sizes=[size], tokens=[tokens(size)], lrs=[lr], seeds=[seed]))[0]
     run = j["run"]
     return {**j, "gpus": GPUS[size], "done": "NOCOT.json", "cmds": [
-        *j["cmds"], ["export.py", "--run", run, "--step", str(steps(size)), "--out", f"{run}/hf"],
+        *j["cmds"], ["export.py", "--run", run, "--step", str(steps(size, rnd)), "--out", f"{run}/hf"],
         ["pretrain_eval.py", "eval", "--model", f"{run}/hf", "--puzzles", f"data/{PUZZLES}/puzzles.json", "--out", f"{run}/NOCOT.json"]]}
 
 
 def plans(rnd=0):
     """pod -> its plan, for a round."""
-    return {pod: {"data": [CONFIG, PUZZLES], "jobs": [job(*r) for r in rs]} for pod, rs in pods(rnd).items()}
+    return {pod: {"data": [*sorted({config(r[0], rnd) for r in rs}), PUZZLES], "jobs": [job(*r, rnd) for r in rs]}
+            for pod, rs in pods(rnd).items()}
 
 
 if __name__ == "__main__":

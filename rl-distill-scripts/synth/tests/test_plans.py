@@ -443,6 +443,23 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert job["gpus"] == 8 and job["run"] == "runs/chess_tpp100/pretrain/410m_41.11B_lr0.00141_s0" and value(job["cmds"][0], "--chunk") == "16"
     assert job["cmds"][1] == ["export.py", "--run", job["run"], "--step", "80292", "--out", f"{job['run']}/hf"]
     assert job["done"] == "NOCOT.json" and job["cmds"][2][:2] == ["pretrain_eval.py", "eval"]
+    # round 5: the 5m, 10m and 20m at a smaller step (their own configs and data), nine or ten rates, seeds 0 to 3
+    small = T.plans(5)
+    assert list(small) == [f"pt-tpp-r5-{i}" for i in range(12)]
+    sjobs = [j for p in small.values() for j in p["jobs"]]
+    assert len(sjobs) == len({j["run"] for j in sjobs}) == 4 * (9 + 9 + 10)
+    for size, cfg, n, lrs in (("5m", "chess_tpp100_b64", 7995, ("0.0005", "0.008")), ("10m", "chess_tpp100_b128", 8992, ("0.000707", "0.0113")),
+                              ("20m", "chess_tpp100_b256", 7992, ("0.001", "0.0226"))):
+        mine = [j for j in sjobs if j["run"].startswith(f"runs/{cfg}/pretrain/{size}_")]
+        rates = sorted({float(value(j["cmds"][0], "--lr")) for j in mine})
+        assert len(mine) == 4 * len(rates) and (f"{rates[0]:g}", f"{rates[-1]:g}") == lrs
+        assert all(abs(b / a - 2 ** 0.5) < 0.01 for a, b in zip(rates, rates[1:]))
+        for j in mine:
+            assert value(j["cmds"][0], "--data") == f"data/{cfg}" and value(j["cmds"][0], "--chunk") == "64" and j["gpus"] == 1
+            assert value(j["cmds"][0], "--wandb-project") == f"synth-{cfg}" and j["cmds"][1][2:5] == [j["run"], "--step", str(n)]
+    assert sum(len(p["jobs"]) for p in small.values()) == len(sjobs)
+    for p in small.values():
+        assert p["data"] == sorted({j["run"].split("/")[1] for j in p["jobs"]}) + ["chess_nocot"]
 
 
 def script(path, argv, monkeypatch, env=()):
