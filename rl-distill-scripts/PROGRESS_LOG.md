@@ -64,7 +64,39 @@ where they live), results (numbers with units) and status. Dates and times are U
     Checked before the launch: every step's games fit its rows (first-fit decreasing; no step fails over the three
     budgets, least free positions in a step 951 of 65,536 at 64 rows), and a 200-step run of the 5m at 64 rows on
     the devbox. The 50m and up (9,218 steps and more) stay at 512 rows.
-- **Sweep results (final validation loss; the mean over the seeds where there are several):**
+  - 6 (12-13 03:40Z, `ed1331d6`, 16 runs, 4 pods): the 5m at 1.13e-2 and 1.6e-2 and the 10m at 1.6e-2 and 2.26e-2,
+    seeds 0-3 (both were best at 4e-3 at the smaller step and rose only by 0.007 to their highest rate).
+  - 7 (04:20Z, `8be8c004`, 36 runs, 4 pods; user: "test some other batch sizes within reason like 1/2 and 1/4 less
+    ... no need to try too many lrs", then "we want near optimal for all of this"): half and a quarter of round 5's
+    step at three rates a factor of 2 apart, seeds 0 and 1: the 5m at 32k and 16k tokens a step (configs
+    `chess_tpp100_b32`, `_b16`: 34 and 18 rows, since 32 and 16 rows do not hold every step's games), the 10m at 64k
+    and 32k, the 20m at 128k and 64k.
+  - 8 (04:59Z, `8be8c004`, 12 runs: 6 one-GPU pods for the 50m, 6 two-GPU pods for the 100m): the 50m and the 100m at
+    256k and 128k tokens a step, three rates each, one seed (data dirs `_b128`, `_b256` extended to 35 parts).
+  - 9 (07:28Z, `3c42938c`, 36 runs, 6 pods): the 20m at 64k from 1e-3 to 4e-3 and the 10m at 64k from 1.41e-3 to
+    5.66e-3 on the sqrt-2 ladder with seeds 0-3 (the runs round 7 lacks), and the 20m at 32k (34 rows, 63,937 steps;
+    the rows hold every step) at 7.07e-4, 1.41e-3, 2.83e-3 with seeds 0 and 1.
+  - 10 (07:35Z, `82a78427`, 2 runs, 2 pods): the 50m at 256k at 2.83e-3 and 5.66e-3, the ladder neighbours of 4e-3.
+- **Results by step size (final validation loss, seed means; n = seeds):**
+
+  | size | 512k | 256k | 128k | 64k | 32k | 16k |
+  |---|---|---|---|---|---|---|
+  | 5m | 0.7350 (2.83e-3, n4) | | | **0.6162** (4e-3, n4; eleven rates 5e-4 ... 1.6e-2, ends 0.663 / 0.645) | 0.6156 (2.83e-3, n2; 1.41e-3 0.6232, 5.66e-3 0.6179) | 0.6201 (1.41e-3, n2; 0.6252, 0.6258) |
+  | 10m | 0.5873 (4e-3, n4) | | 0.5508 (4e-3, n4; eleven rates 7.07e-4 ... 2.26e-2, ends 0.576 / 0.583) | 0.5477 (2.83e-3, n2; 1.41e-3 0.5540, 5.66e-3 0.5511) | 0.5505 (2.83e-3, n2; 0.5526, 0.5593) | |
+  | 20m | 0.5273 (8e-3, n4) | 0.5157 (4e-3, n4; ten rates 1e-3 ... 2.26e-2, ends 0.529 / 0.532) | 0.5094 (4e-3, n2; 2e-3 0.5101, 8e-3 0.5163) | 0.5057 (2e-3, n2; 4e-3 0.5119, 8e-3 0.5279) | round 9 | |
+  | 50m | 0.4538 (4e-3, n1) | 0.4497 (4e-3; 2e-3 0.4521, 8e-3 0.4545) | 0.4506 (2.83e-3; 1.41e-3 0.4512, 5.66e-3 0.4575) | | | |
+  | 100m | 0.4263 (2e-3, n1) | round 8 | round 8 | | | |
+
+  The 5m, 10m and 20m at ~8,000 steps instead of 999, 2,248 and 3,996: -0.119, -0.037, -0.012, and their seed noise
+  falls (5m 0.013 -> 0.005). All three were best at 4e-3 there: the 5m's low optimum at 512 rows (2.65e-3, clearly
+  worse above 2.83e-3) came from its 999 steps, not its size. Below that step: the 5m is flat (64k, 32k) and
+  slightly worse at 16k; the 10m is flat within its noise from 128k to 32k; the 20m keeps improving to 64k, where
+  its best rate is the lowest tried (the best rate falls as its step shrinks); the 50m gains 0.004 at 256k and
+  nothing more at 128k (parabolas through each three: 0.450 at both). No-CoT puzzles of the seed-0 runs (greedy /
+  pass@1 / pass@16 %): 5m 64k 4e-3 7.5 / 2.4 / 16.8; 10m 128k 4e-3 10.6 / 4.5 / 25.4, 64k 2.83e-3 11.2 / 4.9 / 26.5;
+  20m 256k 4e-3 14.5 / 7.0 / 32.1, 64k 2e-3 16.2 / 8.3 / 35.8; 50m 256k 4e-3 25.3 / 15.2 / 51.5 (512k: 23.5 / 14.2 /
+  49.9). No pod of rounds 5-8 failed or relaunched.
+- **First-sweep results at the 512-row step (final validation loss; the mean over the seeds where there are several):**
 
   | size | seeds | rates | chosen rate | loss there | fitted optimum | the grid's ends | kept run's loss | its no-CoT puzzles (greedy / pass@1 / pass@16 %) |
   |---|---|---|---|---|---|---|---|---|
@@ -88,11 +120,12 @@ where they live), results (numbers with units) and status. Dates and times are U
   bracketed. With its four rates the 200m's fitted optimum is 1.51e-3 and the trend from the 20m up is N^-0.75, which
   puts the 410m's optimum at 0.9e-3: its 1.41e-3 (chosen on three 200m rates) is 0.65 octaves above that, a cost
   under 0.001 by the 100m's and 200m's curves (100m: +0.0007 at 0.68 octaves above its fit; 200m: +0.0016 at 0.9).
-- **Status:** running. Rounds 0-3 and the 200m of round 4 done (22:23Z); the bases 50m, 100m, 200m are at
-  `chess/bases_pt/` (also the 5m, 10m, 20m of the 512-row sweeps, to be superseded by round 5's). The 410m at
-  1.41e-3 is training (57% at 12-13 02:39Z, due ~10:00Z). Round 5 (the 5m, 10m, 20m at smaller steps) is
-  running, ~2 h; first 5m runs: 0.623-0.653 against 0.735 at 512 rows. Then `plans/cot_gen_plan.py` for the
-  traces from the 410m, `plans/sft_plan_cot410.py` with TRACES=cot410tpp for the SFT of the seven bases.
+- **Status:** running (12-13 07:40Z). Rounds 0-8 done except round 8's 100m (55%, due ~09:30Z); rounds 9 and 10
+  running (~2 h, ~2.5 h). The 410m at 1.41e-3: step 67,460 of 80,292 at 07:12Z, validation loss 0.4044, first
+  attempt, due ~10:00Z. `chess/bases_pt/` holds the 512-row 5m ... 200m; the 5m, 10m, 20m (and the 50m if round 10
+  keeps 256k) are to be replaced by their smaller-step runs once the step and rate of each are fixed. Then
+  `plans/cot_gen_plan.py` for the traces from the 410m, `plans/sft_plan_cot410.py` with TRACES=cot410tpp for the
+  SFT of the seven bases.
 
 ---
 

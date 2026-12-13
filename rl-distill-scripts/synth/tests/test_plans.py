@@ -495,6 +495,9 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert {pod: [j["run"] for j in p["jobs"]] for pod, p in T.plans(10).items()} == {
         f"pt-tpp-r10-{i}": [f"runs/chess_tpp100_b256/pretrain/50m_4.72B_lr{lr}_s0"] for i, lr in enumerate(("0.00283", "0.00566"))}
     assert {j["cmds"][1][4] for p in T.plans(10).values() for j in p["jobs"]} == {"18437"}
+    # round 11: the 10m at 64 rows at 8e-3, seeds 0 to 3 over two pods
+    assert sorted(j["run"] for p in T.plans(11).values() for j in p["jobs"]) == [f"runs/chess_tpp100_b64/pretrain/10m_1.151B_lr0.008_s{s}" for s in range(4)]
+    assert [len(p["jobs"]) for p in T.plans(11).values()] == [2, 2] and list(T.plans(11)) == ["pt-tpp-r11-0", "pt-tpp-r11-1"]
     fifty = [j for i in range(6) for j in big[f"pt-tpp-r8-{i}"]["jobs"]]
     assert len(fifty) == 6 and {j["cmds"][1][4] for j in fifty} == {"18437", "36875"} and all(len(big[f"pt-tpp-r8-{i}"]["jobs"]) == 1 for i in range(6))
 
