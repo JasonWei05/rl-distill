@@ -408,7 +408,7 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert nocot == ["pretrain_eval.py", "eval", "--model", f"{run}/hf", "--puzzles", "data/chess_nocot/puzzles.json", "--out", f"{run}/NOCOT.json"]
     single = {pod: rs for pod, rs in pods.items() if pod not in big}
     assert list(single) == [f"pt-tpp-r0-{i}" for i in range(12)] and all(j["gpus"] == 1 for pod in single for j in plans[pod]["jobs"])
-    assert [rs for rs in single.values() if len(rs) == 1] == [[("50m", lr, 0)] for lr in T.ROUNDS[0][1][("50m", 0)]]
+    assert [rs for rs in single.values() if len(rs) == 1] == [[("50m", lr, 0, "chess_tpp100")] for lr in T.ROUNDS[0][1][("50m", 0)]]
     rest = [rs for rs in single.values() if len(rs) > 1]
     times = [sum(T.hours(r[0]) for r in rs) for rs in rest]
     assert len(rest) == 5 and max(times) < 1.05 * min(times) < T.hours("50m")
@@ -465,6 +465,24 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
     assert list(T.plans(6)) == [f"pt-tpp-r6-{i}" for i in range(4)] and len(more) == len(set(more)) == 16 and not set(more) & {j["run"] for j in sjobs}
     assert {r.rsplit("_s", 1)[0] for r in more} == {f"runs/chess_tpp100_b64/pretrain/5m_0.5117B_lr{lr}" for lr in ("0.0113", "0.016")} | \
         {f"runs/chess_tpp100_b128/pretrain/10m_1.151B_lr{lr}" for lr in ("0.016", "0.0226")}
+    # round 7: the 5m, 10m and 20m at half and a quarter of their step (a key's third item: the config), three rates, two seeds
+    half = [j for p in T.plans(7).values() for j in p["jobs"]]
+    assert list(T.plans(7)) == [f"pt-tpp-r7-{i}" for i in range(4)] and len(half) == len({j["run"] for j in half}) == 36
+    assert not {j["run"] for j in half} & ({j["run"] for j in sjobs} | set(more))
+    for size, cfg, rows, n in (("5m", "chess_tpp100_b32", 34, 15990), ("5m", "chess_tpp100_b16", 18, 31981), ("10m", "chess_tpp100_b64", 64, 17984),
+                               ("10m", "chess_tpp100_b32", 34, 35968), ("20m", "chess_tpp100_b128", 64, 15984), ("20m", "chess_tpp100_b64", 64, 31968)):
+        mine = [j for j in half if j["run"].startswith(f"runs/{cfg}/pretrain/{size}_")]
+        assert len(mine) == 6 and {value(j["cmds"][0], "--chunk") for j in mine} == {str(rows)} and {j["cmds"][1][4] for j in mine} == {str(n)}
+        assert T.plan.config(cfg)["pretrain"]["batch"] % rows == 0 and {value(j["cmds"][0], "--data") for j in mine} == {f"data/{cfg}"}
+    # round 8: the 50m (one-GPU pods) and the 100m (a two-GPU pod a run, its config in the pod's name) at 256 and 128 rows
+    big = T.plans(8)
+    assert sorted(big) == sorted([f"pt-tpp-r8-{i}" for i in range(6)] + [f"pt-tpp-r8-100m-lr{lr}-b256" for lr in ("0.001", "0.002", "0.004")]
+                                 + [f"pt-tpp-r8-100m-lr{lr}-b128" for lr in ("0.000707", "0.00141", "0.00283")])
+    job = big["pt-tpp-r8-100m-lr0.00141-b128"]["jobs"][0]
+    assert job["gpus"] == 2 and job["run"] == "runs/chess_tpp100_b128/pretrain/100m_10.15B_lr0.00141_s0" and job["cmds"][1][4] == "79296"
+    assert value(job["cmds"][0], "--chunk") == "32" and big["pt-tpp-r8-100m-lr0.00141-b128"]["data"] == ["chess_tpp100_b128", "chess_nocot"]
+    fifty = [j for i in range(6) for j in big[f"pt-tpp-r8-{i}"]["jobs"]]
+    assert len(fifty) == 6 and {j["cmds"][1][4] for j in fifty} == {"18437", "36875"} and all(len(big[f"pt-tpp-r8-{i}"]["jobs"]) == 1 for i in range(6))
 
 
 def script(path, argv, monkeypatch, env=()):

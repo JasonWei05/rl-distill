@@ -1,13 +1,15 @@
 # chess_tpp100.yaml at a smaller step, for the 10m: 128 rows of 1024 a step, holding the games that begin in 128,000
 # tokens of the corpus order (a quarter of chess_tpp100's step), so the 10m's 1.151B tokens are 8,992 steps instead of
 # 2,248 (plans/pt_tpp_plan.py, round 5: the 5m, 10m and 20m at about 8,000 steps each; the 50m and up, with 9,218
-# steps and more, stay on chess_tpp100). The same corpus order: chess_tpp100's validation games and its first 8
-# parts (2,048 files, 2.35B tokens; the data dir is a copy of those arrays with this config in meta.json).
+# steps and more, stay on chess_tpp100; round 8 tries the 50m and the 100m at this step too). The same corpus order:
+# chess_tpp100's validation games and its first 35 parts (8,960 files, 10.28B tokens: the 100m's budget; the data dir
+# is a copy of those arrays with this config in meta.json).
 corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
-         eos: 1, val_files: 2, files: 2048, part_files: 256}
+         eos: 1, val_files: 2, files: 8960, part_files: 256}
 # chess_tpp100's recipe (warmup over 5% of the steps, cosine to 10% of the peak lr, weight decay 0.1); the validation
 # loss and the log every 40 steps, the same tokens apart as chess_tpp100's every 10
 pretrain: {context: 1024, batch: 128, step_tokens: 128000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
            val_every: 40, saves: 10, log_every: 40}
 # per size: a run's share of a GPU and its rows per forward (at most the step's rows)
-pack: {pretrain: {5m: {share: 1.0, chunk: 128}, 10m: {share: 1.0, chunk: 64}, 20m: {share: 1.0, chunk: 64}}}
+pack: {pretrain: {5m: {share: 1.0, chunk: 128}, 10m: {share: 1.0, chunk: 64}, 20m: {share: 1.0, chunk: 64},
+                  50m: {share: 1.0, chunk: 64}, 100m: {share: 1.0, chunk: 32}}}

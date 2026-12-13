@@ -15,6 +15,8 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   5  the 5m, 10m and 20m again at a smaller step (SMALL: 64, 128 and 256 rows instead of 512, about 8,000 steps each
      instead of 999, 2,248 and 3,996), their rates tuned anew with seeds 0 to 3.
   6  the 5m and the 10m at two higher rates each (their best rate rose at the smaller step).
+  7  is a smaller step better still? The 5m, 10m and 20m at half and a quarter of round 5's step, three rates each.
+  8  and is 512 rows right for the 50m and the 100m? Both at half and a quarter of it, three rates each.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -73,7 +75,19 @@ ROUNDS = {0: (12, {**{(size, seed): [RUNG(k) for k in range(2, 9)] for size in (
           # 2026-12-13: at the smaller step the 5m and the 10m are both best at 4e-3 (four-seed means 0.6162 and 0.5508),
           # above their 2^19 optima, and rise only by 0.007 to the highest rate tried (8e-3, 1.13e-2): two rates higher each
           6: (4, {**{("5m", seed): [RUNG(7), RUNG(8)] for seed in range(4)},     # 1.13e-2, 1.6e-2
-                  **{("10m", seed): [RUNG(8), RUNG(9)] for seed in range(4)}})}  # 1.6e-2, 2.26e-2
+                  **{("10m", seed): [RUNG(8), RUNG(9)] for seed in range(4)}}),  # 1.6e-2, 2.26e-2
+          # 2026-12-13 (user: test other steps, a half and a quarter, without many rates; near optimal for every size): a
+          # key's third item is the config of its runs. Three rates a factor of 2 apart around the best one of the size's
+          # step so far (their curves are flat over a factor of 2 to 4), seeds 0 and 1
+          7: (4, {**{("5m", seed, c): [RUNG(1), RUNG(3), RUNG(5)] for seed in (0, 1) for c in ("chess_tpp100_b32", "chess_tpp100_b16")},
+                  **{("10m", seed, c): [RUNG(1), RUNG(3), RUNG(5)] for seed in (0, 1) for c in ("chess_tpp100_b64", "chess_tpp100_b32")},
+                  **{("20m", seed, c): [RUNG(2), RUNG(4), RUNG(6)] for seed in (0, 1) for c in ("chess_tpp100_b128", "chess_tpp100_b64")}}),
+          # the 50m (best 4e-3 at 512 rows) and the 100m (2e-3) at 256 and 128 rows: around the 512-row best rate, and a
+          # rung lower at 128 rows (a smaller batch usually wants a lower rate; the 5m and 10m did not)
+          8: (6, {("50m", 0, "chess_tpp100_b256"): [RUNG(2), RUNG(4), RUNG(6)],     # 2e-3, 4e-3, 8e-3
+                  ("50m", 0, "chess_tpp100_b128"): [RUNG(1), RUNG(3), RUNG(5)],     # 1.41e-3, 2.83e-3, 5.66e-3
+                  ("100m", 0, "chess_tpp100_b256"): [RUNG(0), RUNG(2), RUNG(4)],    # 1e-3, 2e-3, 4e-3
+                  ("100m", 0, "chess_tpp100_b128"): [RUNG(-1), RUNG(1), RUNG(3)]})}  # 7.07e-4, 1.41e-3, 2.83e-3
 TOKENS_PER_S = {"5m": 4.2e6, "10m": 2.6e6, "20m": 1.84e6, "50m": 0.69e6, "100m": 0.394e6, "200m": 0.202e6, "410m": 0.113e6}  # per H100
 VAL = 1.15  # a run's time over its training steps' (a validation every 10 steps)
 
@@ -102,8 +116,9 @@ def steps(size, rnd=0):
 
 
 def runs(rnd=0):
-    """(size, lr, seed) of every run of a round."""
-    return [(size, lr, seed) for (size, seed), lrs in ROUNDS[rnd][1].items() for lr in lrs]
+    """(size, lr, seed, config) of every run of a round: a key of ROUNDS is (size, seed), its runs in the size's config of
+    that round (config()), or (size, seed, config)."""
+    return [(k[0], lr, k[1], k[2] if len(k) > 2 else config(k[0], rnd)) for k, lrs in ROUNDS[rnd][1].items() for lr in lrs]
 
 
 def hours(size):
@@ -113,26 +128,26 @@ def hours(size):
 def pods(rnd=0):
     """pod -> its runs: a pod per run on several GPUs; the one-GPU runs over the round's one-GPU pods, the longest first,
     each to the pod with the least time so far, a pod's runs shortest first."""
-    out = {f"pt-tpp-r{rnd}-{size}-lr{lr:g}" + (f"-s{seed}" if seed else ""): [(size, lr, seed)]
-           for size, lr, seed in runs(rnd) if GPUS[size] > 1}
+    out = {f"pt-tpp-r{rnd}-{size}-lr{lr:g}" + (f"-s{seed}" if seed else "") + ("" if cfg == config(size, rnd) else "-" + cfg.rsplit("_", 1)[1]):
+           [(size, lr, seed, cfg)] for size, lr, seed, cfg in runs(rnd) if GPUS[size] > 1}
     single = [[] for _ in range(ROUNDS[rnd][0])]
     for r in sorted((r for r in runs(rnd) if GPUS[r[0]] == 1), key=lambda r: -hours(r[0])):
         min(single, key=lambda p: sum(hours(q[0]) for q in p)).append(r)
     return {**out, **{f"pt-tpp-r{rnd}-{i}": sorted(p, key=lambda r: hours(r[0])) for i, p in enumerate(single) if p}}
 
 
-def job(size, lr, seed, rnd=0):
+def job(size, lr, seed, cfg=CONFIG):
     """A run's job: the training, then its last checkpoint as an HF model dir and the puzzles without CoT on it."""
-    j = plan.pretrain_jobs(argparse.Namespace(configs=[config(size, rnd)], sizes=[size], tokens=[tokens(size)], lrs=[lr], seeds=[seed]))[0]
+    j = plan.pretrain_jobs(argparse.Namespace(configs=[cfg], sizes=[size], tokens=[tokens(size)], lrs=[lr], seeds=[seed]))[0]
     run = j["run"]
     return {**j, "gpus": GPUS[size], "done": "NOCOT.json", "cmds": [
-        *j["cmds"], ["export.py", "--run", run, "--step", str(steps(size, rnd)), "--out", f"{run}/hf"],
+        *j["cmds"], ["export.py", "--run", run, "--step", str(int(tokens(size)) // plan.config(cfg)["pretrain"]["step_tokens"]), "--out", f"{run}/hf"],
         ["pretrain_eval.py", "eval", "--model", f"{run}/hf", "--puzzles", f"data/{PUZZLES}/puzzles.json", "--out", f"{run}/NOCOT.json"]]}
 
 
 def plans(rnd=0):
     """pod -> its plan, for a round."""
-    return {pod: {"data": [*sorted({config(r[0], rnd) for r in rs}), PUZZLES], "jobs": [job(*r, rnd) for r in rs]}
+    return {pod: {"data": [*sorted({r[3] for r in rs}), PUZZLES], "jobs": [job(*r) for r in rs]}
             for pod, rs in pods(rnd).items()}
 
 
@@ -144,4 +159,4 @@ if __name__ == "__main__":
         with open(os.path.join(sys.argv[1], f"{pod}.json"), "w") as f:
             json.dump(p, f, indent=1)
         print(f"{pod}: {GPUS[rs[0][0]]} GPUs, {len(rs)} runs, ~{sum(hours(r[0]) for r in rs):.1f} h: "
-              + " ".join(run_name(r[0], tokens(r[0]), *r[1:]) for r in rs))
+              + " ".join(run_name(r[0], tokens(r[0]), r[1], r[2]) + ("" if r[3] == CONFIG else "@" + r[3].rsplit("_", 1)[1]) for r in rs))
