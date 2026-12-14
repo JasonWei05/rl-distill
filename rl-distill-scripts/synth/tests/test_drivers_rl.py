@@ -186,7 +186,7 @@ def test_the_launcher_is_read_on_demand(tmp_path, monkeypatch):
         m.supervisors()
 
 
-@pytest.mark.parametrize("mod", ["paths", "pods", "ev_sweep", "racer", "pack_ladder", "split_pods", "rnd_ladder"])
+@pytest.mark.parametrize("mod", ["paths", "pods", "ev_sweep", "racer", "pack_ladder", "split_pods", "rnd_ladder", "rnd_opd"])
 def test_import_does_nothing(mod, world, tmp_path, monkeypatch):
     """Importing a driver runs no command and writes nothing, the scripts only run under __main__, and none names a
     checkout: the synth dir is the file's own."""

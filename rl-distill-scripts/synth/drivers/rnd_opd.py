@@ -1,0 +1,169 @@
+"""Reverse-KL distillation of the rounded-law RL ladders' teachers into the smaller rounded-law bases, launched in passes
+under a GPU cap while the ladders train (drivers/rnd_ladder.py; the distillation half of RL against distillation on the
+2^20-puzzle bands).
+
+Teachers: pick_teachers.py's picks of the 50m, 100m and 200m of a band's ladder (the base, the first saved checkpoint,
+the best checkpoint in every 2x bin of RL TFLOPs), each once it is final. Students: the rounded-law base of every
+smaller size (rl_scale_plan.rnd_base).
+
+Recipe (the redone B1-B3 comparisons' "rkl4x"): fastrl --teacher --distill-loss rkl, the exact full-vocabulary reverse
+KL, at 4x the on-policy distillation rate (plans/opd_plan.py OPD_LR: 6.4e-4 for the 20m, 4.52e-4 for the 50m and 100m),
+128 prompts a step, one sample per prompt, one update per step, a 10-update warmup then a constant rate; validation
+(300 puzzles x 32 samples: val/score, and val/rkl from code a9c713af on) every 25 steps with the weights kept.
+
+Stages of 500 steps. A pair's first run is <pair>_s500; once a stage is complete with its best validation in its last
+200 steps, the next continues it for 500 more as <pair>_s<steps> (its S3 run dir copied to the new name first, without
+the completion marker, W&B files, log and validation checkpoints), up to 2,000 steps. A pair:
+runs/chess_rlm_<band>/opd/opd_rnd<band>_<teacher>_<base | cell_r<rollouts>>_to_<student>_rkl4x.
+
+Packing: one-GPU pods on borrowed capacity, chess-rndopd-<band>-g<k>, a band's new runs dealt as opd_waves.py deals them
+(five to a GPU, three with a 200m teacher, at most one 100m student).
+
+    python drivers/rnd_opd.py --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32]
+        [--also LEDGER.jsonl] [--no-sync] [--launch]
+
+A call is one pass: it mirrors the ladders' and the distillations' records into --cache (not with --no-sync), and lists
+the runs that are due: the first stage of every final pick's pairs and the continuations. Without --launch it prints
+them and writes nothing. With it, it launches their pods while the GPUs in use stay within --cap (in use: the pods of
+--ladder, of this driver's ledger and of the --also ledgers whose supervisor is up), writing each pod's plan to
+DIR/plans/ and recording it in the ledger DIR/rnd_opd.json (the code ref, the pods, every launched run) and in
+DIR/rnd_opd_pods.jsonl (lines of {"tag", "gpus"}: rnd_ladder.py's --also). A run in the ledger is never launched again.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+from drivers import paths, pods  # noqa: E402
+from drivers.opd_waves import groups  # noqa: E402
+from drivers.pick_teachers import picks  # noqa: E402
+from files import read_json, write_json  # noqa: E402
+from plans.opd_plan import KV_GB, NODE_MICRO, OPD_LR, VAL_EVERY  # noqa: E402
+from plans.rl_scale_plan import RND_BANDS, WU, rnd_base  # noqa: E402
+from reports import curves  # noqa: E402
+
+STAGE, MAX_STEPS, LATE = 500, 2000, 200  # steps of a stage, of a run at most; a best this late continues the run
+MB, LR_X, PER, CAP = 128, 4, 5, 32  # prompts a step, the rate over OPD_LR, runs per GPU, the study's GPUs
+STUDENTS = {"50m": ("20m",), "100m": ("20m", "50m"), "200m": ("20m", "50m", "100m")}  # teacher size: student sizes
+
+
+def pair(band, teacher, run, rollouts, student):
+    """A pair's run-name stem: the teacher size's checkpoint at `rollouts` of its RL run `run` (its base when run is
+    BASE) into the student size's base."""
+    cell = "base" if run == "BASE" else "{}_lr{}_r{:08d}".format(*re.search(r"_(b\d+x4)_n16_lr([0-9.e-]+)_lv$", run).groups(), rollouts)
+    return f"opd_rnd{band}_{teacher}_{cell}_to_{student}_rkl4x"
+
+
+def job(band, teacher, run, rollouts, student, steps):
+    """The pair's run to `steps` steps (past the first stage: the earlier stage's run dir, copied, resumed)."""
+    data, name = f"chess_rlm_{band}", f"{pair(band, teacher, run, rollouts, student)}_s{steps}"
+    ckpt = rnd_base(teacher) if run == "BASE" else f"runs/{data}/rls/{run}/ckpts/r{rollouts:08d}"
+    out = f"runs/{data}/opd/{name}"
+    return {"run": out, "done": "COMPLETE.json", "inputs": [rnd_base(student), ckpt], "share": 1.0, "gpus": 1, "cmds": [[
+        "fastrl.py", "--base", rnd_base(student), "--teacher", ckpt, "--data", f"data/{data}", "--out", out, "--batch", str(MB),
+        "--minibatches", "1", "--n", "1", "--micro", str(NODE_MICRO[student]), "--lr", f"{LR_X * OPD_LR[student]:g}", "--seed", "0",
+        "--steps", str(steps), "--val-rollouts", str(VAL_EVERY * MB), "--val-n", "32", "--save-val-ckpts",
+        "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", str(KV_GB),
+        "--distill-loss", "rkl", "--wandb-project", "synth-chess-opd", "--wandb-id", name]]}
+
+
+def due(root, stem, launched):
+    """The steps of the pair's run to launch now, or None: its first stage; or, once its last launched stage is complete
+    with its best validation in that stage's last LATE steps, the next one. root: the mirror of the band's opd runs;
+    launched: the run names of the ledger."""
+    last = max((s for s in range(STAGE, MAX_STEPS + 1, STAGE) if f"{stem}_s{s}" in launched), default=0)
+    if not last:
+        return STAGE
+    name = f"{stem}_s{last}"
+    late = curves.done(root, name) and curves.best(root, name)["best_step"] > last - LATE
+    return last + STAGE if late and last < MAX_STEPS else None
+
+
+def due_jobs(band, ladder, cache, launched, sync):
+    """The band's runs to launch now, from the ladder's ledger and the mirrors of its RL and distillation records."""
+    data = f"chess_rlm_{band}"
+    rls = curves.mirror(cache, data, "rls", [f"*_rnd_{band.upper()}_*"], sync)
+    opd = curves.mirror(cache, data, "opd", [f"opd_rnd{band}_*"], sync)
+    planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
+    jobs = []
+    for teacher, students in STUDENTS.items():
+        for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls):
+            for student in students if final else ():
+                steps = due(opd, pair(band, teacher, run, rollouts, student), launched)
+                if steps:
+                    jobs.append(job(band, teacher, run, rollouts, student, steps))
+    return jobs
+
+
+def in_use(ladder, ledger, also):
+    """GPUs of the pods whose supervisor is up: the ladder's, this ledger's and `also`'s."""
+    mine = [(pod["tag"], pod["gpus"]) for pod in ladder["pods"] + ledger["pods"] if pod["launched"]]
+    return sum(gpus for tag, gpus in mine + also if pods.alive(tag))
+
+
+def continue_from(run):
+    """Copy the earlier stage's S3 run dir to `run`'s, for the resume."""
+    stem, steps = re.fullmatch(r"(.+)_s(\d+)", run).groups()
+    subprocess.run(["aws", "s3", "sync", "--only-show-errors", f"{paths.S3}/{stem}_s{int(steps) - STAGE}", f"{paths.S3}/{run}",
+                    "--exclude", "COMPLETE.json", "--exclude", "wandb/*", "--exclude", "job.log", "--exclude", "ckpts/*"],
+                   env=pods.env(AWS_PROFILE="ml-worker"), check=True)  # the instance role cannot write the study's S3 root
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--state-dir", required=True, help="where the plans and the ledger go; must exist")
+    ap.add_argument("--code-ref", required=True, help="the commit of the main checkout the pods run")
+    ap.add_argument("--ladder", required=True, help="drivers/rnd_ladder.py's ledger: the teachers' runs")
+    ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/ (the pages' --cache)")
+    ap.add_argument("--bands", nargs="+", default=list(RND_BANDS), choices=RND_BANDS)
+    ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the ladder's and the --also pods")
+    ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
+    ap.add_argument("--no-sync", action="store_true", help="read the mirror as it is")
+    ap.add_argument("--launch", action="store_true")
+    a = ap.parse_args(argv)
+    if not os.path.isdir(a.state_dir):
+        ap.error(f"--state-dir {a.state_dir} is not a directory")
+    d = os.path.abspath(a.state_dir)
+    path, ladder = f"{d}/rnd_opd.json", read_json(a.ladder)
+    ledger = read_json(path) if os.path.exists(path) else {"code": a.code_ref, "pods": [], "runs": {}}
+    if ledger["code"] != a.code_ref:
+        sys.exit(f"{path} was launched at code {ledger['code']}, not {a.code_ref}")
+    also = [(row["tag"], row["gpus"]) for name in a.also for row in map(json.loads, open(name))]
+    used, failed = in_use(ladder, ledger, also), []
+    for band in a.bands:
+        jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync)
+        print(f"{band}: {len(jobs)} runs due ({sum('_s500' not in j['run'] for j in jobs)} continuations); {used} of {a.cap} GPUs in use")
+        for g in groups(jobs, PER):
+            tag, names = f"chess-rndopd-{band}-g{sum(pod['band'] == band for pod in ledger['pods'])}", [j["run"].rsplit("/", 1)[1] for j in g]
+            if used + 1 > a.cap or not a.launch:
+                print(f"  {'would launch' if used < a.cap else 'waits for a GPU'}: " + " ".join(names))
+                used += used < a.cap
+                continue
+            for name in names:
+                if not name.endswith(f"_s{STAGE}"):
+                    continue_from(f"runs/chess_rlm_{band}/opd/{name}")
+            plan = f"{d}/plans/{tag}.json"
+            os.makedirs(f"{d}/plans", exist_ok=True)
+            write_json(plan, {"data": [f"chess_rlm_{band}"], "jobs": g})
+            rc, line = pods.launch(tag, plan, 1, True, a.code_ref)
+            print(f"  {tag}: {line[:100]}")
+            if rc:
+                failed.append(tag)
+                continue
+            used += 1
+            now = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+            ledger["pods"].append({"tag": tag, "band": band, "gpus": 1, "launched": now})
+            ledger["runs"].update({name: tag for name in names})
+            write_json(path, ledger)
+            with open(f"{d}/rnd_opd_pods.jsonl", "a") as f:
+                f.write(json.dumps({"tag": tag, "gpus": 1}) + "\n")
+    if failed:
+        sys.exit(f"not submitted: {' '.join(failed)}: the next pass tries their runs again")
+
+
+if __name__ == "__main__":
+    main()

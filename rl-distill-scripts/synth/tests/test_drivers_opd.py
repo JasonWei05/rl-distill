@@ -21,9 +21,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SYNTH = os.path.dirname(HERE)
 sys.path.insert(0, SYNTH)
 
-from drivers import opd_waves as W, paths, pick_teachers as T, racer as R  # noqa: E402
-from plans import opd_plan  # noqa: E402
+from drivers import opd_waves as W, paths, pick_teachers as T, racer as R, rnd_opd as RO  # noqa: E402
+from plans import opd_plan, rl_scale_plan as RSP  # noqa: E402
 from test_drivers_rl import CODE, d, world  # noqa: E402, F401  (the fixtures: every test here runs in the fake World)
+from test_reports_curves import fake_run  # noqa: E402
 
 LEDGERS = os.path.join(SYNTH, "ledgers")
 OPD = "runs/chess_rlb_b3full/opd"
@@ -482,7 +483,7 @@ def test_the_package_docstring_lists_every_driver():
     listed = re.findall(r"^  (\w+\.py) ", drivers.__doc__, re.M)
     assert sorted(listed) == sorted(set(os.listdir(os.path.join(SYNTH, "drivers"))) - {"__init__.py", "__pycache__"})
     launchers = [f for f in listed if '"--launch"' in open(os.path.join(SYNTH, "drivers", f)).read()]
-    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 6
+    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 7
 
 
 @pytest.mark.parametrize("mod", ["opd_waves", "pick_teachers"])
@@ -521,3 +522,91 @@ def test_ledgers_are_small_json_without_secrets_and_listed():
         assert len(raw) < 2 ** 20 and not re.search(r"hf_[A-Za-z0-9]{20,}|wandb_v1_|AKIA|sk-[A-Za-z0-9]{16,}|ghp_|PRIVATE KEY", raw), f
         assert "/mnt/" not in raw and "/home/" not in raw, f  # no devbox path: they hold a login
         assert runs_in(f, json.loads(raw)) == int(rows[f].replace(",", "")), f
+
+
+# ---- rnd_opd ----
+
+def rnd_ladder(tmp_path, complete=("50m", "100m", "200m")):
+    """A rounded-law ladder's ledger with one B1 run per size (32 rollouts per update), and the mirror of their records:
+    validations before RL and at 4,096, 8,192 and 16,384 rollouts, the `complete` sizes finished."""
+    name = lambda size: RSP.rnd_name(size, "b1", 2, 8e-5)
+    rows = [{"run": name(size), "size": size, "B": 32, "lr": 8e-5, "budget": 2 ** 14, "share": 0.5} for size in RSP.BAND_LRS]
+    ledger = tmp_path / "rnd_ladder.json"
+    ledger.write_text(json.dumps({"code": CODE, "bands": ["b1"], "pods": [
+        {"tag": "chess-rnd-b1-p0", "band": "b1", "gpus": 4, "rows": rows, "launched": "2026-12-14 06:32 UTC"}]}))
+    for size in RSP.BAND_LRS:
+        fake_run(tmp_path / "cache" / "chess_rlm_b1" / "rls", name(size), [[0, 0.3], [32, 0.4], [64, 0.5], [128, 0.6]],
+                 [[0, 0.0], [32, 3000.0], [64, 6000.0], [128, 12000.0]], "max_steps" if size in complete else None)
+    return str(ledger), name
+
+
+def test_rnd_opd_job_is_the_rkl4x_recipe():
+    j = RO.job("b2", "100m", RSP.rnd_name("100m", "b2", 32, 5.66e-5), 524288, "50m", 1000)
+    run = "runs/chess_rlm_b2/opd/opd_rndb2_100m_b32x4_lr5.66e-05_r00524288_to_50m_rkl4x_s1000"
+    ckpt = "runs/chess_rlm_b2/rls/100m_rnd_B2_b32x4_n16_lr5.66e-05_lv/ckpts/r00524288"
+    assert j == {"run": run, "done": "COMPLETE.json", "inputs": ["chess/bases/cot410tpp_rnd_50m@1875", ckpt], "share": 1.0, "gpus": 1, "cmds": [[
+        "fastrl.py", "--base", "chess/bases/cot410tpp_rnd_50m@1875", "--teacher", ckpt, "--data", "data/chess_rlm_b2", "--out", run,
+        "--batch", "128", "--minibatches", "1", "--n", "1", "--micro", "8", "--lr", "0.000452", "--seed", "0", "--steps", "1000",
+        "--val-rollouts", "3200", "--val-n", "32", "--save-val-ckpts", "--warmup-updates", "10", "--patience", "1000000", "--collapse", "0.5",
+        "--fast", "--decode-mem-gb", "7", "--distill-loss", "rkl", "--wandb-project", "synth-chess-opd", "--wandb-id", run.rsplit("/", 1)[1]]]}
+    base = RO.job("b1", "200m", "BASE", 0, "20m", 500)  # a size's base as the teacher; the 20m at 4 x 1.6e-4
+    c = base["cmds"][0]
+    assert base["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl4x_s500") and base["inputs"] == ["chess/bases/cot410tpp_rnd_20m@1875", "chess/bases/cot410tpp_rnd_200m@1875"]
+    assert c[c.index("--lr") + 1] == "0.00064" and c[c.index("--teacher") + 1] == "chess/bases/cot410tpp_rnd_200m@1875" and c[c.index("--micro") + 1] == "16"
+
+
+def test_rnd_opd_stages(tmp_path):
+    """A pair's first stage; then the next one only once the last launched stage is complete with a late best, up to 2,000."""
+    root, stem = tmp_path / "opd", "opd_rndb1_50m_base_to_20m_rkl4x"
+    assert RO.due(root, stem, set()) == 500 and RO.due(root, stem, {f"{stem}_s500"}) is None  # launched, no record yet
+    fake_run(root, f"{stem}_s500", [[0, 0.3], [475, 0.5]], best_step=475)
+    assert RO.due(root, stem, {f"{stem}_s500"}) is None  # still running
+    fake_run(root, f"{stem}_s500", [[0, 0.3], [475, 0.5]], complete="max_steps", best_step=300)
+    assert RO.due(root, stem, {f"{stem}_s500"}) is None  # complete, its best 200 steps before the end: the pair is finished
+    fake_run(root, f"{stem}_s500", [[0, 0.3], [475, 0.5]], complete="max_steps", best_step=325)
+    assert RO.due(root, stem, {f"{stem}_s500"}) == 1000 and RO.due(root, stem, {f"{stem}_s500", f"{stem}_s1000"}) is None
+    fake_run(root, f"{stem}_s2000", [[0, 0.3], [2000, 0.5]], complete="max_steps", best_step=2000)
+    assert RO.due(root, stem, {f"{stem}_s{s}" for s in (500, 1000, 1500, 2000)}) is None  # 2,000 steps is the end
+
+
+def test_rnd_opd_passes(d, world, tmp_path, capsys):
+    ladder, name = rnd_ladder(tmp_path, complete=("50m", "100m"))
+    cache = str(tmp_path / "cache")
+    args = ["--state-dir", d, "--code-ref", CODE, "--ladder", ladder, "--cache", cache, "--bands", "b1"]
+    RO.main(args)  # a dry pass mirrors the records, prints the runs due and writes nothing
+    assert os.listdir(d) == [] and not world.launched and "would launch" in capsys.readouterr().out
+    assert [(src, more[-1]) for src, _, more, _ in world.synced] == [
+        (f"{paths.S3}/runs/chess_rlm_b1/rls", "*_rnd_B1_*/COMPLETE.json"), (f"{paths.S3}/runs/chess_rlm_b1/opd", "opd_rndb1_*/COMPLETE.json")]
+    # the 50m's and 100m's picks are all final (their runs are complete); the 200m's run is not: its last validation's bin is open
+    rls = tmp_path / "cache" / "chess_rlm_b1" / "rls"
+    final = {t: [(run, r) for run, r, *_, ok in T.picks([name(t)], rls) if ok] for t in RO.STUDENTS}
+    assert [r for _, r in final["50m"]] == [r for _, r in final["100m"]] == [0, 4096, 8192, 16384] and [r for _, r in final["200m"]] == [0, 4096, 8192]
+    want = {f"{RO.pair('b1', t, run, r, s)}_s500" for t, students in RO.STUDENTS.items() for run, r in final[t] for s in students}
+    world.sessions.add("rl-chess-rnd-b1-p0")  # the ladder's pod holds 4 GPUs: with a cap of 6, two one-GPU pods
+    RO.main(args + ["--cap", "6", "--launch"])
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    assert [x["TAG"] for x in world.launched] == ["chess-rndopd-b1-g0", "chess-rndopd-b1-g1"] == [p["tag"] for p in ledger["pods"]]
+    assert all((x["GPUS"], x["ALLOW_BORROWING"], x["CODE_REF"]) == ("1", "true", CODE) for x in world.launched)
+    plans = [json.load(open(f"{d}/plans/{p['tag']}.json")) for p in ledger["pods"]]
+    assert all(pl["data"] == ["chess_rlm_b1"] and sum(j["share"] for j in pl["jobs"]) == pytest.approx(1) for pl in plans)
+    first = {j["run"].rsplit("/", 1)[1] for pl in plans for j in pl["jobs"]}
+    assert first == set(ledger["runs"]) < want and [json.loads(l) for l in open(f"{d}/rnd_opd_pods.jsonl")] == [{"tag": p["tag"], "gpus": 1} for p in ledger["pods"]]
+    RO.main(args + ["--launch"])  # no cap in the way: the rest, and nothing twice
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    assert set(ledger["runs"]) == want and len(ledger["runs"]) == sum(len(json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]) for p in ledger["pods"])
+    n = len(world.launched)
+    RO.main(args + ["--launch"])
+    assert len(world.launched) == n
+    # a finished stage whose best is in its last 200 steps continues: its run dir is copied, then one more pod
+    stem = RO.pair("b1", "50m", "BASE", 0, "20m")
+    fake_run(tmp_path / "cache" / "chess_rlm_b1" / "opd", f"{stem}_s500", [[0, 0.3], [500, 0.5]], complete="max_steps", best_step=500)
+    world.synced.clear()
+    RO.main(args + ["--no-sync", "--launch"])
+    opd = f"{paths.S3}/runs/chess_rlm_b1/opd"
+    assert world.synced == [(f"{opd}/{stem}_s500", f"{opd}/{stem}_s1000", ["--exclude", "COMPLETE.json", "--exclude", "wandb/*", "--exclude", "job.log",
+                                                                           "--exclude", "ckpts/*"], "ml-worker")]
+    last = json.load(open(f"{d}/plans/{world.launched[-1]['TAG']}.json"))["jobs"]
+    assert len(world.launched) == n + 1 and [j["run"].rsplit("/", 1)[1] for j in last] == [f"{stem}_s1000"] and last[0]["share"] == 1
+    with pytest.raises(SystemExit, match="was launched at code"):
+        RO.main(["--state-dir", d, "--code-ref", "ffff0000", "--ladder", ladder, "--cache", cache, "--launch"])
+
