@@ -24,6 +24,8 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
      2 apart, the rates on the ladder; only the runs rounds 0 to 11 lack). 12: the 5m, 10m, 20m and 50m; 13: the 100m at
      1024 and 256 rows; 14: the 100m at 128 and 64 rows.
   15 a second seed of the 50m at 64, 128 and 256 rows (on one seed its three steps are within 0.001 of each other).
+  16 every size at the step and the rate of the law fitted to rounds 0 to 15 (LAW: step = 79.3k x (N / 20.46M)^0.73
+     tokens, rate = 2.36e-3 x (N / 20.46M)^-0.20, N the non-embedding parameters), each in a config of its own step.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -190,6 +192,21 @@ ROUNDS[14] = (0, lacking([("100m", "chess_tpp100_b128"), ("100m", "chess_tpp100_
 ROUNDS[15] = (16, {("50m", 1, "chess_tpp100_b64"): [RUNG(k) for k in range(-1, 4)],    # 7.07e-4 ... 2.83e-3
                    ("50m", 1, "chess_tpp100_b128"): [RUNG(k) for k in range(0, 6)],    # 1e-3 ... 5.66e-3
                    ("50m", 1, "chess_tpp100_b256"): [RUNG(k) for k in range(2, 7)]})   # 2e-3 ... 8e-3
+# 2026-12-14: the law. Rounds 12 to 15 are in (640 runs with rounds 0 to 11, none failed; the 50m's second seed is
+# 0.0033 over its first at every cell, sd 0.0011, and leaves its steps in the same order: 0.4532, 0.4521, 0.4514 at 64,
+# 128 and 256 rows; the 100m: 0.4283, 0.4259, 0.4263, 0.4263, 0.4291 at 64 to 1024 rows). Per size the cells within
+# 0.5% of its best seed-mean loss and their geometric mean, a point a size (5m 32k tokens at 3.4e-3, 10m 53k at 2.6e-3,
+# 20m 64k at 2.0e-3, 50m 149k at 2.2e-3, 100m 276k at 1.7e-3), and power laws through the five points:
+#   step = 79.3k x (N / 20.46M)^0.73 tokens,  rate = 2.36e-3 x (N / 20.46M)^-0.20   (N: the non-embedding parameters)
+# (the exponents +-0.06 and +-0.05; 0.63 to 0.78 and -0.13 to -0.26 over tolerances of 0.25% to 1%, the cells pooled or a
+# point a size). LAW: per size the config at the law's step (to 1,000 tokens: configs/chess_tpp100_b<k tokens>.yaml)
+# and the law's rate (to 3 figures). Round 16: every size there; seeds 0 to 3 for the 5m, 10m and 20m and 0 and 1 for
+# the 50m (as many as the cell of its current model has), seed 0 for the 100m and up. The seed-0 run is the model.
+LAW = {"5m": ("chess_tpp100_b29", 3.11e-3), "10m": ("chess_tpp100_b52", 2.65e-3), "20m": ("chess_tpp100_b79", 2.36e-3),
+       "50m": ("chess_tpp100_b146", 2.00e-3), "100m": ("chess_tpp100_b255", 1.71e-3), "200m": ("chess_tpp100_b423", 1.49e-3),
+       "410m": ("chess_tpp100_b709", 1.30e-3)}
+LAW_SEEDS = {"5m": 4, "10m": 4, "20m": 4, "50m": 2}
+ROUNDS[16] = (4, {(size, seed, cfg): [lr] for size, (cfg, lr) in LAW.items() for seed in range(LAW_SEEDS.get(size, 1))})
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates)

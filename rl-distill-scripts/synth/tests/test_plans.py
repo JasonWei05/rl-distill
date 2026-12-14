@@ -540,6 +540,26 @@ def test_pt_tpp_plan(tmp_path, monkeypatch):
         for rows, lrs in ((64, ("0.000707", "0.001", "0.00141", "0.002", "0.00283")), (128, ("0.001", "0.00141", "0.002", "0.00283", "0.004", "0.00566")),
                           (256, ("0.002", "0.00283", "0.004", "0.00566", "0.008"))) for lr in lrs}
     assert {(size, lr, 0, cfg) for size, lr, _, cfg in T.runs(15)} <= before | set(every)  # each the second seed of a run of an earlier round
+    # round 16: every size at the law's step (a config of its own) and rate
+    law = T.plans(16)
+    assert sorted(law) == sorted([f"pt-tpp-r16-{i}" for i in range(4)] + ["pt-tpp-r16-100m-lr0.00171-b255", "pt-tpp-r16-200m-lr0.00149-b423", "pt-tpp-r16-410m-lr0.0013-b709"])
+    ljobs = {j["run"]: j for p in law.values() for j in p["jobs"]}
+    assert len(ljobs) == 17 and sum(len(law[f"pt-tpp-r16-{i}"]["jobs"]) for i in range(4)) == 14
+    n = {z: T.parameters(z)[1] for z in T.LAW}
+    for size, (cfg, lr) in T.LAW.items():  # the law, to 1,000 tokens and 3 figures
+        st = T.plan.config(cfg)["pretrain"]["step_tokens"]
+        assert st == round(79.3e3 * (n[size] / n["20m"]) ** 0.73, -3) and cfg == f"chess_tpp100_b{st // 1000}"
+        assert lr == float(f"{2.36e-3 * (n[size] / n['20m']) ** -0.20:.3g}")
+    for run, gpus, chunk, steps in (("runs/chess_tpp100_b29/pretrain/5m_0.5117B_lr0.00311_s3", 1, 31, 17644), ("runs/chess_tpp100_b52/pretrain/10m_1.151B_lr0.00265_s0", 1, 53, 22134),
+                                    ("runs/chess_tpp100_b79/pretrain/20m_2.046B_lr0.00236_s2", 1, 40, 25898), ("runs/chess_tpp100_b146/pretrain/50m_4.72B_lr0.002_s1", 1, 49, 32328),
+                                    ("runs/chess_tpp100_b255/pretrain/100m_10.15B_lr0.00171_s0", 2, 32, 39803), ("runs/chess_tpp100_b423/pretrain/200m_20.29B_lr0.00149_s0", 8, 26, 47966),
+                                    ("runs/chess_tpp100_b709/pretrain/410m_41.11B_lr0.0013_s0", 8, 15, 57983)):
+        j, cfg = ljobs[run], T.plan.config(run.split("/")[1])
+        assert j["gpus"] == gpus and value(j["cmds"][0], "--chunk") == str(chunk) and j["cmds"][1][4] == str(steps)
+        assert cfg["pretrain"]["batch"] % (chunk * gpus) == 0 and cfg["pretrain"]["batch"] * 1024 >= cfg["pretrain"]["step_tokens"] + 2000
+        assert {k: v for k, v in cfg["pretrain"].items() if k in ("context", "warmup", "min_lr", "weight_decay", "data_seed", "saves")} == {
+            k: v for k, v in T.plan.config("chess_tpp100")["pretrain"].items() if k in ("context", "warmup", "min_lr", "weight_decay", "data_seed", "saves")}
+    assert "runs/chess_tpp100_b146/pretrain/50m_4.72B_lr0.002_s2" not in ljobs and "runs/chess_tpp100_b255/pretrain/100m_10.15B_lr0.00171_s1" not in ljobs
 
 
 def script(path, argv, monkeypatch, env=()):

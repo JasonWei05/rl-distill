@@ -162,6 +162,21 @@ where they live), results (numbers with units) and status. Dates and times are U
   0.4263 (2e-3), 512k 0.4263 (2e-3), 1024k 0.4291 (2.83e-3). Every sweep's best rate is inside its window. The 50m's
   three smaller steps are within 0.0009 on one seed (a seed moves the 20m by 0.003), so round 15: a second seed at
   every rate of its 64, 128 and 256 rows (16 one-GPU pods, a run each, ~2.4 h, on the GPUs round 12 freed).
+  Rounds 14 and 15 done 12-14 01:20Z (640 pretraining runs in all, none failed). 100m by step (one seed): 64k 0.4283
+  (7.07e-4), 128k 0.4259 (1e-3), 256k 0.4263 (2e-3), 512k 0.4263 (2e-3), 1024k 0.4291 (2.83e-3): flat from 128k to
+  512k. 50m with two seeds (seed 1 is 0.0033 over seed 0 at every cell, sd 0.0011): 64k 0.4530 (2e-3), 128k 0.4521
+  (2.83e-3), 256k 0.4514 (4e-3); 512k 0.4538 on seed 0 alone.
+  **The law** (per size the cells within 0.5% of its best seed-mean loss, their geometric mean a point a size: 5m 32k
+  at 3.4e-3, 10m 53k at 2.6e-3, 20m 64k at 2.0e-3, 50m 149k at 2.2e-3, 100m 276k at 1.7e-3; power laws through the five):
+  **step = 79.3k x (N / 20.46M)^0.73 tokens, rate = 2.36e-3 x (N / 20.46M)^-0.20**, N the non-embedding parameters
+  (exponents +-0.06 and +-0.05; 0.63-0.78 and -0.13 to -0.26 over tolerances 0.25%-1%, cells pooled or a point a size;
+  in compute, C ~ N^2: step ~ C^0.37, rate ~ C^-0.10; DeepSeek LLM: C^0.327, C^-0.125). Interpolating the grid, the law
+  is 0.15-0.36% over each swept size's best cell (mean 0.23%); power laws with step exponents 0.4-0.9 are within 0.05%
+  of the least mean excess, so the exponents are loosely set (flat optima), and a best cell is the lowest of many noisy
+  ones. Round 16 (`LAW`): every size at the law, a config of its own step (`chess_tpp100_b29` 31 rows, `_b52` 53,
+  `_b79` 80, `_b146` 147, `_b255` 256, `_b423` 416, `_b709` 720; the rows hold every step of the size's budget): 5m
+  29k tokens at 3.11e-3, 10m 52k at 2.65e-3, 20m 79k at 2.36e-3, 50m 146k at 2.00e-3, 100m 255k at 1.71e-3, 200m 423k
+  at 1.49e-3, 410m 709k at 1.30e-3; seeds 0-3 for the 5m, 10m and 20m, 0-1 for the 50m, 0 for the rest; 22 GPUs.
 - **First-sweep results at the 512-row step (final validation loss; the mean over the seeds where there are several):**
 
   | size | seeds | rates | chosen rate | loss there | fitted optimum | the grid's ends | kept run's loss | its no-CoT puzzles (greedy / pass@1 / pass@16 %) |

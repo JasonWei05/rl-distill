@@ -1,0 +1,13 @@
+# chess_tpp100.yaml at the step the law of the step and the rate gives the 50m (plans/pt_tpp_plan.py, LAW: step =
+# 79.3k x (N / 20.46M)^0.73 tokens, N the non-embedding parameters): the games that begin in 146,000 tokens of the corpus
+# order in 147 rows of 1024 (97.0% of the positions hold games; the rows hold every step of the 50m's budget), so
+# the 50m's 4.72B tokens are 32,328 steps. The same corpus order: chess_tpp100's validation games and its first
+# 17 parts (4,352 files, 4.99B tokens; the data dir is a copy of those arrays with this config in meta.json).
+corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
+         eos: 1, val_files: 2, files: 4352, part_files: 256}
+# chess_tpp100's recipe (warmup over 5% of the steps, cosine to 10% of the peak lr, weight decay 0.1); the validation
+# loss and the log every 35 steps, about the same tokens apart as chess_tpp100's every 10
+pretrain: {context: 1024, batch: 147, step_tokens: 146000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           val_every: 35, saves: 10, log_every: 35}
+# the 50m's share of a GPU and its rows per forward
+pack: {pretrain: {50m: {share: 1.0, chunk: 49}}}
