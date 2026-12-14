@@ -2,7 +2,7 @@
 batch sizes from the rounded-law bases on the 2^20-puzzle bands, fastrl --reward strict), packed as pack_ladder.py packs
 a ladder (GPU groups by memory, 4-GPU pods of like duration, no startup tests), every pod on borrowed capacity; and a
 band's small-batch cells (rl_scale_plan.rnd_small_plans: one prompt per update for the 50m, 100m and 200m), its 12 runs
-three to a GPU on one 4-GPU pod, chess-rnd-<band>-s0.
+three to a GPU on one 4-GPU pod, chess-rnd-<band>-s1.
 
     python drivers/rnd_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2] [--cap 32] [--also LEDGER.jsonl] [--launch]
 
@@ -62,7 +62,7 @@ def small(d, bands):
             jobs.append({**j, "share": 1 / 3, "cmds": [c]})
             rows.append({"run": name, "size": size, "B": n, "lr": float(c[c.index("--lr") + 1]), "budget": int(c[c.index("--val-rollouts") + 1]),
                          "share": 0.333})
-        tag = f"chess-rnd-{band}-s0"
+        tag = f"chess-rnd-{band}-s1"  # s0: the first start, without the early validations, cancelled after 15 minutes
         packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": 4, "h": 12.0,
                        "plan": {"data": [f"chess_rlm_{band}"], "jobs": jobs}, "rows": rows})
     return packed

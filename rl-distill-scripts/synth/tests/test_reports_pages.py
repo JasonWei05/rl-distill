@@ -453,7 +453,7 @@ def test_rounded_law_distillation_page(tmp_path):
         "50m", "20m", 128, 4 * opd_plan.OPD_LR["20m"], 1000, False, 0, 0.0) and one["curve"][-1][0] == 750
     two = runs[f"{ckpt}_s500"]  # the teacher's point: the pick at 8,192 rollouts of the 50m's run
     assert (two["tB"], two["tlr"], two["tr"], two["ttf"]) == (64, 8e-05, 8192, 3.0 * 8192)
-    table = T.picks([rows[1]["run"]], rls)
+    table = T.picks([rows[1]["run"]], rls, P.RND_FIRST["50m"], P.RND_LOW)
     assert data["planned"] == sum(p[-1] for p in table) * 1 and data["rl"]["20m"] and data["rl"]["100m"] == []
 
 

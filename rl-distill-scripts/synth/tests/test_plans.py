@@ -74,8 +74,8 @@ EXPECT = {
     "band_b4": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "4cab738bd263"),
     "rnd_b1": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "c7296f08f8d3"),
     "rnd_b2": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "cb64a207febd"),
-    "rnd_small_b1": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "84e7637e851c"),
-    "rnd_small_b2": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "685ab864bdbe"),
+    "rnd_small_b1": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "ab71611778c4"),
+    "rnd_small_b2": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "19fc05547de6"),
     "ev_s0": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "18084626421e"),
     "ev_s1": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "9cc35e94e2eb"),
     "opd": (52, 52, 1, 1.0, {8000: 26, 32000: 26}, "9b07353b843c"),
@@ -304,9 +304,14 @@ def test_rnd_small_plans():
             c, n = pl["jobs"][0]["cmds"][1], int(name.split("_n")[1].split("_")[0])
             assert (value(c, "--batch"), value(c, "--minibatches"), value(c, "--n"), value(c, "--steps")) == ("4", "4", str(n), "4096")
             assert rollouts(c) == int(value(c, "--val-rollouts")) == 2 ** 14 * n and c[-2:] == ["--reward", "strict"]
-            assert val_at(c) == [x for x in P.F_AT if x < 2 ** 14 * n] and pl["data"] == [f"chess_rlm_{band}"]
+            size = name.split("_")[0]
+            assert val_at(c) == [x for x in P.rnd_at(size) if x < 2 ** 14 * n] and pl["data"] == [f"chess_rlm_{band}"]
+            assert val_at(c)[0] == P.RND_FIRST[size] and value(c, "--wandb-id") == f"rls-{name}" + "-r2" * (size != "50m")
     assert P.RND_SMALL == {"50m": (16,), "100m": (16, 8), "200m": (16, 8, 4)} and P.rnd_small_job("50m", "b2", 16, 8e-5) == P.rnd_job("50m", "b2", 1, 8e-5)
     assert P.rnd_small_name("200m", "b1", 4, 4e-5) == "200m_rnd_B1_b1x4_n4_lr4e-05_lv"
+    # the first distilled checkpoint: 4,096 rollouts of the 50m, 2,048 of the 100m, 1,024 of the 200m, then four validations per doubling
+    assert P.RND_FIRST == {"50m": 4096, "100m": 2048, "200m": 1024} and P.rnd_at("50m") == P.F_AT
+    assert P.rnd_at("200m")[:9] == (1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096) and P.rnd_at("100m")[:5] == (2048, 2560, 3072, 3584, 4096)
 
 
 def test_band_plans():

@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 from drivers.pick_teachers import picks
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, OPD_LR, TEACHERS, opd_name
+from plans.rl_scale_plan import RND_FIRST, RND_LOW
 from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
 
 B1_RATES = {"20m": {"8e-05", "0.000113"}}  # the 20m-5B grid has five rates: its RL frontier counts the ladder's two
@@ -93,7 +94,7 @@ def rnd_page(band, ladder, cache, sync):
     opd = mirror(cache, data, "opd", [f"opd_rnd{band}_*"], sync=sync)
     rls = mirror(cache, data, "rls", [f"*_rnd_{band.upper()}_*"], sync=sync)
     planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
-    teachers = {t: picks([r["run"] for r in planned if r["size"] == t], rls) for t in STUDENTS}
+    teachers = {t: picks([r["run"] for r in planned if r["size"] == t], rls, RND_FIRST[t], RND_LOW) for t in STUDENTS}
     teach = teacher_table(teachers)
     point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, rnd_prefix)
     name = re.compile(rf"opd_rnd{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl4x_s(?P<steps>\d+)$")

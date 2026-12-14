@@ -605,6 +605,18 @@ def rnd_plans(band):
 # prompt (fastrl --n), so the advantage is over that group. Both rates of the size, 4,096 steps (2^14 x the group's
 # rollouts: 262k, 131k, 66k), rnd_job's flags and validations.
 RND_SMALL = {"50m": (16,), "100m": (16, 8), "200m": (16, 8, 4)}  # size: the rollouts per update, one prompt's group each
+# The first checkpoint a teacher size is distilled from, about equal in training compute across the sizes (user
+# 2026-12-14: with the small batches, distil the larger sizes from earlier than 4,096 rollouts): 4,096 rollouts of the
+# 50m, 2,048 of the 100m, 1,024 of the 200m, each about 1.5-1.8k TFLOPs. The small-batch cells of the 100m and 200m, the
+# only ones with 16 updates behind them that early, validate and keep their weights four times per doubling from there
+# (rnd_at). RND_LOW: the end of the first TFLOPs bin drivers/pick_teachers.py picks a best checkpoint in (1e4 for the
+# earlier ladders), so the checkpoints between the first and 5k TFLOPs can be teachers too.
+RND_FIRST, RND_LOW = {"50m": 4096, "100m": 2048, "200m": 1024}, 1250.0
+
+
+def rnd_at(size):
+    """The validation budgets of a size's small-batch cells: F_AT, from the size's first distilled checkpoint on."""
+    return tuple(x for x in (2 ** k * q // 4 for k in (10, 11) for q in (4, 5, 6, 7)) if x >= RND_FIRST[size]) + F_AT
 
 
 def rnd_small_name(size, band, n, lr):
@@ -612,9 +624,14 @@ def rnd_small_name(size, band, n, lr):
 
 
 def rnd_small_job(size, band, n, lr):
-    j = lv_job(rnd_base(size), BAND_MICRO[size], rnd_small_name(size, band, n, lr), 1, lr, 2 ** 14 * n, F_AT,
-               data=f"chess_rlm_{band.lower()}", n=n)
-    return {**j, "cmds": [j["cmds"][0], [*j["cmds"][1], "--reward", "strict"]]}
+    """A small-batch cell's run. The 100m's and 200m's were started over with rnd_at's early validations (their first
+    start, 15 minutes long, had F_AT only), so they log to a new W&B id, rls-<name>-r2."""
+    name = rnd_small_name(size, band, n, lr)
+    j = lv_job(rnd_base(size), BAND_MICRO[size], name, 1, lr, 2 ** 14 * n, rnd_at(size), data=f"chess_rlm_{band.lower()}", n=n)
+    c = [*j["cmds"][1], "--reward", "strict"]
+    if rnd_at(size) != F_AT:
+        c[c.index("--wandb-id") + 1] = f"rls-{name}-r2"
+    return {**j, "cmds": [j["cmds"][0], c]}
 
 
 def rnd_small_plans(band):

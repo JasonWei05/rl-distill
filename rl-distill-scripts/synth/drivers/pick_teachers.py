@@ -37,10 +37,12 @@ from reports import curves  # noqa: E402
 FIRST = 4096  # rollouts of the first saved checkpoint
 
 
-def picks(planned, root):
+def picks(planned, root, first=FIRST, low=1e4):
     """[(run | "BASE", rollouts, RL TFLOPs, score, final)] of one teacher size, [] before its first validation. planned:
-    the names of every planned run of the size; root: the dir of their run dirs."""
-    pts, first, base, reach, early = [], [], [], [], []
+    the names of every planned run of the size; root: the dir of their run dirs. first, low: the rollouts of the first
+    checkpoint and the end of the first TFLOPs bin (the rounded-law ladders start earlier: rl_scale_plan.RND_FIRST,
+    RND_LOW)."""
+    pts, firsts, base, reach, early = [], [], [], [], []
     for name in sorted(planned):
         prompts, n = map(int, re.search(r"_b(\d+)x4_n(\d+)_", name).groups())
         per = 4 * prompts * n  # rollouts per step: 4 updates of <prompts> prompts x <n> samples
@@ -56,17 +58,17 @@ def picks(planned, root):
         for i, (st, sm) in enumerate(curves.smoothed(h)):
             if st in tf and st > 0 and (i + 1 < len(h) or done):
                 pts.append((tf[st], sm, st * per, name))
-                if st * per == FIRST:
-                    first.append((100 * h[i][1], tf[st], name))
+                if st * per == first:
+                    firsts.append((100 * h[i][1], tf[st], name))
     if not base:
         return []
     out = [("BASE", 0, 0.0, round(sum(base) / len(base), 1), True)]
-    if first:
-        score, t, name = max(first)
-        out.append((name, FIRST, round(t, 1), round(score, 1), all(r >= 2 * FIRST for per, r in early if per <= FIRST)))
-    end = 1e4
+    if firsts:
+        score, t, name = max(firsts)
+        out.append((name, first, round(t, 1), round(score, 1), all(r >= 2 * first for per, r in early if per <= first)))
+    end = low
     while pts and end / 2 < max(q[0] for q in pts):
-        inside = [q for q in pts if end / 2 < q[0] <= end and q[2] != FIRST]
+        inside = [q for q in pts if end / 2 < q[0] <= end and q[2] != first]
         if inside:
             t, sm, r, name = max(inside, key=lambda q: q[1])
             if (name, r) not in [(q[0], q[1]) for q in out]:

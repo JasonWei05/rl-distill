@@ -2,8 +2,10 @@
 under a GPU cap while the ladders train (drivers/rnd_ladder.py; the distillation half of RL against distillation on the
 2^20-puzzle bands).
 
-Teachers: pick_teachers.py's picks of the 50m, 100m and 200m of a band's ladder (the base, the first saved checkpoint,
-the best checkpoint in every 2x bin of RL TFLOPs), each once it is final. Students: the rounded-law base of every
+Teachers: pick_teachers.py's picks of the 50m, 100m and 200m of a band's ladder (the base, the first checkpoint, the
+best checkpoint in every 2x bin of RL TFLOPs), each once it is final; the first checkpoint about equal in compute across
+the sizes (rl_scale_plan.RND_FIRST: 4,096 rollouts of the 50m, 2,048 of the 100m, 1,024 of the 200m) and the bins from
+1.25k TFLOPs up (RND_LOW). Students: the rounded-law base of every
 smaller size (rl_scale_plan.rnd_base).
 
 Recipe (the redone B1-B3 comparisons' "rkl4x"): fastrl --teacher --distill-loss rkl, the exact full-vocabulary reverse
@@ -43,7 +45,7 @@ from drivers.opd_waves import groups  # noqa: E402
 from drivers.pick_teachers import picks  # noqa: E402
 from files import read_json, write_json  # noqa: E402
 from plans.opd_plan import KV_GB, NODE_MICRO, OPD_LR, VAL_EVERY  # noqa: E402
-from plans.rl_scale_plan import RND_BANDS, WU, rnd_base  # noqa: E402
+from plans.rl_scale_plan import RND_BANDS, RND_FIRST, RND_LOW, WU, rnd_base  # noqa: E402
 from reports import curves  # noqa: E402
 
 STAGE, MAX_STEPS, LATE = 500, 2000, 200  # steps of a stage, of a run at most; a best this late continues the run
@@ -91,7 +93,7 @@ def due_jobs(band, ladder, cache, launched, sync):
     planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
     jobs = []
     for teacher, students in STUDENTS.items():
-        for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls):
+        for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls, RND_FIRST[teacher], RND_LOW):
             for student in students if final else ():
                 steps = due(opd, pair(band, teacher, run, rollouts, student), launched)
                 if steps:

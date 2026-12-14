@@ -1028,7 +1028,7 @@ def test_rnd_ladder_passes_keep_to_the_cap_and_wait_for_bases(d, world, tmp_path
     world.s3 |= set(base.values())
     L.main(args)
     left = [p["tag"] for p in ledger["pods"] if not p["launched"]]
-    assert [x["TAG"] for x in world.launched[3:]] == left[:1] == ["chess-rnd-b1-s0"]  # the small-batch pods lead the ledger
+    assert [x["TAG"] for x in world.launched[3:]] == left[:1] == ["chess-rnd-b1-s1"]  # the small-batch pods lead the ledger
     world.fail.add(left[1])  # the launcher refuses a pod: the pass says so and the next one tries it again
     world.sessions.discard("rl-chess-tpp-x")
     with pytest.raises(SystemExit, match=f"not submitted: {left[1]}"):
@@ -1043,7 +1043,7 @@ def test_rnd_small_pods_and_an_older_ledger(d, world, capsys):
     """A band's small-batch pod: its 12 runs three to a GPU with a third-GPU memory setting, no startup tests. A ledger
     written before these pods existed gets them on the next pass, ahead of its pods not launched yet."""
     pods_ = L.small(d, ["b1", "b2"])
-    assert [(p["tag"], p["gpus"], len(p["rows"])) for p in pods_] == [("chess-rnd-b1-s0", 4, 12), ("chess-rnd-b2-s0", 4, 12)]
+    assert [(p["tag"], p["gpus"], len(p["rows"])) for p in pods_] == [("chess-rnd-b1-s1", 4, 12), ("chess-rnd-b2-s1", 4, 12)]
     for p in pods_:
         assert [j["run"].rsplit("/", 1)[1] for j in p["plan"]["jobs"]] == list(P.rnd_small_plans(p["band"])) == [r["run"] for r in p["rows"]]
         assert len(S.gpu_groups(p["plan"])) == 4 and all(j["share"] == 1 / 3 and len(j["cmds"]) == 1 for j in p["plan"]["jobs"])
@@ -1058,6 +1058,6 @@ def test_rnd_small_pods_and_an_older_ledger(d, world, capsys):
     world.s3 |= {f"{paths.S3}/{P.rnd_base(size)}/config.json" for size in P.BAND_LRS}
     L.main(["--state-dir", d, "--code-ref", CODE, "--cap", "8", "--launch"])
     new = json.load(open(f"{d}/rnd_ladder.json"))["pods"]
-    assert [p["tag"] for p in new] == [p["tag"] for p in old[:2]] + ["chess-rnd-b1-s0", "chess-rnd-b2-s0"] + [p["tag"] for p in old[2:]]
-    assert [x["TAG"] for x in world.launched] == ["chess-rnd-b1-s0", "chess-rnd-b2-s0"] and os.path.exists(f"{d}/plans/chess-rnd-b2-s0.json")
+    assert [p["tag"] for p in new] == [p["tag"] for p in old[:2]] + ["chess-rnd-b1-s1", "chess-rnd-b2-s1"] + [p["tag"] for p in old[2:]]
+    assert [x["TAG"] for x in world.launched] == ["chess-rnd-b1-s1", "chess-rnd-b2-s1"] and os.path.exists(f"{d}/plans/chess-rnd-b2-s1.json")
 

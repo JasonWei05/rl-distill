@@ -579,7 +579,7 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
         (f"{paths.S3}/runs/chess_rlm_b1/rls", "*_rnd_B1_*/COMPLETE.json"), (f"{paths.S3}/runs/chess_rlm_b1/opd", "opd_rndb1_*/COMPLETE.json")]
     # the 50m's and 100m's picks are all final (their runs are complete); the 200m's run is not: its last validation's bin is open
     rls = tmp_path / "cache" / "chess_rlm_b1" / "rls"
-    final = {t: [(run, r) for run, r, *_, ok in T.picks([name(t)], rls) if ok] for t in RO.STUDENTS}
+    final = {t: [(run, r) for run, r, *_, ok in T.picks([name(t)], rls, RSP.RND_FIRST[t], RSP.RND_LOW) if ok] for t in RO.STUDENTS}
     assert [r for _, r in final["50m"]] == [r for _, r in final["100m"]] == [0, 4096, 8192, 16384] and [r for _, r in final["200m"]] == [0, 4096, 8192]
     want = {f"{RO.pair('b1', t, run, r, s)}_s500" for t, students in RO.STUDENTS.items() for run, r in final[t] for s in students}
     world.sessions.add("rl-chess-rnd-b1-p0")  # the ladder's pod holds 4 GPUs: with a cap of 6, two one-GPU pods
@@ -610,3 +610,17 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
     with pytest.raises(SystemExit, match="was launched at code"):
         RO.main(["--state-dir", d, "--code-ref", "ffff0000", "--ladder", ladder, "--cache", cache, "--launch"])
 
+
+
+
+def test_picks_from_an_earlier_first_checkpoint(tmp_path):
+    """picks(first, low): the 200m's first checkpoint at 1,024 rollouts and bins from 1.25k TFLOPs, from a small-batch run
+    (one prompt, a group of 4: 16 rollouts a step) that validates early; the default rule sees none of it below 4,096."""
+    name = RSP.rnd_small_name("200m", "b1", 4, 4e-5)
+    at = [0, 1024, 1536, 2048, 3072, 4096, 8192]  # rollouts; 1.4 TFLOPs a rollout
+    fake_run(tmp_path, name, [[r // 16, 0.5 + r / 1e5] for r in at], [[r // 16, 1.4 * r] for r in at], "max_steps")
+    early = T.picks([name], tmp_path, RSP.RND_FIRST["200m"], RSP.RND_LOW)
+    assert [(run, r, final) for run, r, _, _, final in early] == [("BASE", 0, True), (name, 1024, True), (name, 1536, True), (name, 3072, True),
+                                                                 (name, 4096, True), (name, 8192, True)]
+    assert [r for _, r, *_ in T.picks([name], tmp_path)] == [0, 4096, 8192]
+    assert RO.pair("b1", "200m", name, 1024, "20m") == "opd_rndb1_200m_b1x4n4_lr4e-05_r00001024_to_20m_rkl4x"
