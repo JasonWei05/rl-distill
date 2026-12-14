@@ -13,7 +13,8 @@ table, {size: [[run | "BASE", rollouts, RL TFLOPs, smoothed pass@1, final]]}.
     python reports/opd_report.py b1 --rnd --ladder rnd_ladder.json --cache CACHE --html rnd_opd_b1.html [--no-sync]
 
 --rnd: the band's rounded-law comparison instead (drivers/rnd_ladder.py's ladder, whose ledger --ladder is, and
-drivers/rnd_opd.py's distillations: the exact reverse KL at 4x the rate, 128 prompts a step, 500-step stages to 2,000).
+drivers/rnd_opd.py's distillations: the exact reverse KL at 4x the rate, 128 prompts a step and, from the cheap
+teachers, a smaller batch as well (rnd_opd.mbs; runs named _mb<prompts>), 500-step stages to 2,000).
 The teachers are pick_teachers.py's picks from the mirror as it is; a pair is shown by its latest stage's run, whose
 record holds the earlier stages'.
 """
@@ -27,6 +28,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from drivers.pick_teachers import picks
+from drivers.rnd_opd import STUDENTS as RND_STUDENTS, mbs
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, OPD_LR, TEACHERS, opd_name
 from plans.rl_scale_plan import RND_FIRST, RND_LOW
 from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
@@ -97,7 +99,7 @@ def rnd_page(band, ladder, cache, sync):
     teachers = {t: picks([r["run"] for r in planned if r["size"] == t], rls, RND_FIRST[t], RND_LOW) for t in STUDENTS}
     teach = teacher_table(teachers)
     point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, rnd_prefix)
-    name = re.compile(rf"opd_rnd{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl4x_s(?P<steps>\d+)$")
+    name = re.compile(rf"opd_rnd{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl4x(?:_mb(?P<mb>\d+))?_s(?P<steps>\d+)$")
     runs = opd_runs(opd, name, point, lambda m: {"target": int(m["steps"]), "lr": 4 * OPD_LR[m["s"]]})
     latest = {}  # a pair's latest stage: its record holds the earlier stages' validations
     for r in runs:
@@ -105,7 +107,8 @@ def rnd_page(band, ladder, cache, sync):
         if stem not in latest or r["target"] > latest[stem]["target"]:
             latest[stem] = r
     return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "rl": rl_frontiers(band, rls, rnd_prefix),
-            "runs": list(latest.values()), "planned": sum(sum(p[-1] for p in ps) * STUDENTS[t] for t, ps in teachers.items())}
+            "runs": list(latest.values()),
+            "planned": sum(len(mbs(t, run, s)) for t, ps in teachers.items() for run, *_, final in ps if final for s in RND_STUDENTS[t])}
 
 
 def main(argv=None):

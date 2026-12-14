@@ -13,10 +13,17 @@ KL, at 4x the on-policy distillation rate (plans/opd_plan.py OPD_LR: 6.4e-4 for 
 128 prompts a step, one sample per prompt, one update per step, a 10-update warmup then a constant rate; validation
 (300 puzzles x 32 samples: val/score, and val/rkl from code a9c713af on) every 25 steps with the weights kept.
 
+Smaller batches for the cheap teachers (user, 2026-12-14; mbs), each a run of its own next to the 128-prompt one, the
+same recipe otherwise: 8 prompts a step from a base teacher; and from a teacher of its size's two smallest RL batches
+(those equal in compute to the 20m's RL at 32 or 64 rollouts an update, a size costing about twice the one before: the
+50m at 16 or 32, the 100m at 8 or 16, the 200m at 4 or 8) the batch of the student's own smallest RL rung: 32 into the
+20m, 16 into the 50m, 8 into the 100m. So a distilled student has points where its own RL's smallest batches do.
+
 Stages of 500 steps. A pair's first run is <pair>_s500; once a stage is complete with its best validation in its last
 200 steps, the next continues it for 500 more as <pair>_s<steps> (its S3 run dir copied to the new name first, without
 the completion marker, W&B files, log and validation checkpoints), up to 2,000 steps. A pair:
-runs/chess_rlm_<band>/opd/opd_rnd<band>_<teacher>_<base | cell_r<rollouts>>_to_<student>_rkl4x.
+runs/chess_rlm_<band>/opd/opd_rnd<band>_<teacher>_<base | cell_r<rollouts>>_to_<student>_rkl4x[_mb<prompts>] (_mb for a
+batch other than 128).
 
 Packing: one-GPU pods on borrowed capacity, chess-rndopd-<band>-g<k>, a band's new runs dealt as opd_waves.py deals them
 (five to a GPU, three with a 200m teacher, at most one 100m student).
@@ -51,24 +58,38 @@ from reports import curves  # noqa: E402
 STAGE, MAX_STEPS, LATE = 500, 2000, 200  # steps of a stage, of a run at most; a best this late continues the run
 MB, LR_X, PER, CAP = 128, 4, 5, 32  # prompts a step, the rate over OPD_LR, runs per GPU, the study's GPUs
 STUDENTS = {"50m": ("20m",), "100m": ("20m", "50m"), "200m": ("20m", "50m", "100m")}  # teacher size: student sizes
+SIZES = ("20m", "50m", "100m", "200m")  # a size costs about twice the one before per rollout
+SMALL, BASE_MB = (32, 64), 8  # the 20m's two smallest RL batches (rollouts an update); prompts a step from a base teacher
 
 
-def pair(band, teacher, run, rollouts, student):
+def mbs(teacher, run, student):
+    """The pair's distillation batches (prompts a step), each a run: MB always; BASE_MB as well from a base teacher;
+    and from a teacher of its size's two smallest RL batches (SMALL halved per size above the 20m: the 50m at 16 or 32
+    rollouts an update, the 100m at 8 or 16, the 200m at 4 or 8) the student's own smallest RL batch (32 halved per
+    size above the 20m: 32, 16, 8)."""
+    if run == "BASE":
+        return MB, BASE_MB
+    p, n = map(int, re.search(r"_b(\d+)x4_n(\d+)_", run).groups())
+    small = p * n in [b >> SIZES.index(teacher) for b in SMALL]
+    return (MB, SMALL[0] >> SIZES.index(student)) if small else (MB,)
+
+
+def pair(band, teacher, run, rollouts, student, mb=MB):
     """A pair's run-name stem: the teacher size's checkpoint at `rollouts` of its RL run `run` (its base when run is
-    BASE) into the student size's base."""
+    BASE) into the student size's base, at mb prompts a step."""
     cell = "base" if run == "BASE" else f"{curves.teacher_cell(run)}_r{rollouts:08d}"
-    return f"opd_rnd{band}_{teacher}_{cell}_to_{student}_rkl4x"
+    return f"opd_rnd{band}_{teacher}_{cell}_to_{student}_rkl4x" + (f"_mb{mb}" if mb != MB else "")
 
 
-def job(band, teacher, run, rollouts, student, steps):
+def job(band, teacher, run, rollouts, student, steps, mb=MB):
     """The pair's run to `steps` steps (past the first stage: the earlier stage's run dir, copied, resumed)."""
-    data, name = f"chess_rlm_{band}", f"{pair(band, teacher, run, rollouts, student)}_s{steps}"
+    data, name = f"chess_rlm_{band}", f"{pair(band, teacher, run, rollouts, student, mb)}_s{steps}"
     ckpt = rnd_base(teacher) if run == "BASE" else f"runs/{data}/rls/{run}/ckpts/r{rollouts:08d}"
     out = f"runs/{data}/opd/{name}"
     return {"run": out, "done": "COMPLETE.json", "inputs": [rnd_base(student), ckpt], "share": 1.0, "gpus": 1, "cmds": [[
-        "fastrl.py", "--base", rnd_base(student), "--teacher", ckpt, "--data", f"data/{data}", "--out", out, "--batch", str(MB),
+        "fastrl.py", "--base", rnd_base(student), "--teacher", ckpt, "--data", f"data/{data}", "--out", out, "--batch", str(mb),
         "--minibatches", "1", "--n", "1", "--micro", str(NODE_MICRO[student]), "--lr", f"{LR_X * OPD_LR[student]:g}", "--seed", "0",
-        "--steps", str(steps), "--val-rollouts", str(VAL_EVERY * MB), "--val-n", "32", "--save-val-ckpts",
+        "--steps", str(steps), "--val-rollouts", str(VAL_EVERY * mb), "--val-n", "32", "--save-val-ckpts",
         "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", str(KV_GB),
         "--distill-loss", "rkl", "--wandb-project", "synth-chess-opd", "--wandb-id", name]]}
 
@@ -94,10 +115,10 @@ def due_jobs(band, ladder, cache, launched, sync):
     jobs = []
     for teacher, students in STUDENTS.items():
         for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls, RND_FIRST[teacher], RND_LOW):
-            for student in students if final else ():
-                steps = due(opd, pair(band, teacher, run, rollouts, student), launched)
+            for student, mb in [(s, mb) for s in students if final for mb in mbs(teacher, run, s)]:
+                steps = due(opd, pair(band, teacher, run, rollouts, student, mb), launched)
                 if steps:
-                    jobs.append(job(band, teacher, run, rollouts, student, steps))
+                    jobs.append(job(band, teacher, run, rollouts, student, steps, mb))
     return jobs
 
 

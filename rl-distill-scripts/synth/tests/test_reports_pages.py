@@ -426,7 +426,7 @@ def test_band_distillation_page(tmp_path):
 
 def test_rounded_law_distillation_page(tmp_path):
     """opd_report --rnd: the teachers picked from the ladder's ledger and records, a pair shown by its latest stage, the
-    rnd page's text and a single batch size."""
+    rnd page's text and its batch sizes (128 prompts a step, and the cheap teachers' smaller batch as a run of its own)."""
     cache = tmp_path / "cache"
     rls, opd = cache / "chess_rlm_b1" / "rls", cache / "chess_rlm_b1" / "opd"
     rows = []
@@ -440,21 +440,24 @@ def test_rounded_law_distillation_page(tmp_path):
     fake_run(opd, f"{base}_s500", [[0, 0.3], [250, 0.4], [500, 0.5]], complete="max_steps")
     fake_run(opd, f"{base}_s1000", [[0, 0.3], [250, 0.4], [500, 0.5], [750, 0.55]])  # the continuation, still running
     fake_run(opd, f"{ckpt}_s500", [[0, 0.3], [250, 0.45]])
+    fake_run(opd, f"{base}_mb8_s500", [[0, 0.3], [250, 0.35]])  # the base teacher at 8 prompts a step: its own run
     fake_run(opd, "opd_b3_50m5B_base_to_20m5B_mb32", [[0, 0.3]])  # another experiment's run in the same dir: not this page's
     out = str(tmp_path / "rnd_opd_b1.html")
     opd_report.main(["b1", "--rnd", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
     data, html = curves.page_data(out), open(out).read()
     assert "<title>Rounded-law RL vs distillation B1</title>" in html and "chess_rlm_b1" in html and "%% " not in html and "__BAND" not in html
-    assert "reverse KL" in html and "PG-k1" not in html and '$("mbSeg").hidden = true' in html
+    assert "reverse KL" in html and "PG-k1" not in html and '$("mbSeg").hidden = MBS.length < 2' in html and "mb 32 + 128" not in html
     runs = {r["name"]: r for r in data["runs"]}
-    assert set(runs) == {f"{base}_s1000", f"{ckpt}_s500"}
+    assert set(runs) == {f"{base}_s1000", f"{ckpt}_s500", f"{base}_mb8_s500"}
+    assert (runs[f"{base}_mb8_s500"]["mb"], runs[f"{base}_mb8_s500"]["target"], runs[f"{base}_mb8_s500"]["lr"]) == (8, 500, 4 * opd_plan.OPD_LR["20m"])
     one = runs[f"{base}_s1000"]
     assert (one["teacher"], one["student"], one["mb"], one["lr"], one["target"], one["done"], one["tr"], one["ttf"]) == (
         "50m", "20m", 128, 4 * opd_plan.OPD_LR["20m"], 1000, False, 0, 0.0) and one["curve"][-1][0] == 750
     two = runs[f"{ckpt}_s500"]  # the teacher's point: the pick at 8,192 rollouts of the 50m's run
     assert (two["tB"], two["tlr"], two["tr"], two["ttf"]) == (64, 8e-05, 8192, 3.0 * 8192)
     table = T.picks([rows[1]["run"]], rls, P.RND_FIRST["50m"], P.RND_LOW)
-    assert data["planned"] == sum(p[-1] for p in table) * 1 and data["rl"]["20m"] and data["rl"]["100m"] == []
+    # planned: a run per final pick and batch (the base at 128 and 8; this run's checkpoints, at 64 rollouts an update, at 128)
+    assert data["planned"] == sum(p[-1] for p in table) + 1 and data["rl"]["20m"] and data["rl"]["100m"] == []
 
 
 def test_start_matched_page(tmp_path):

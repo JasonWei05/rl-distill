@@ -201,7 +201,8 @@ td.neg{color:light-dark(#c2342f,#eb6263)}
       <p><b>Caveats.</b> Teachers and RL frontiers fill in as the __BAND__ ladder finishes; the latest bins open last. Each RL frontier point is the best of 16 settings; each distillation point is one setting.</p>
 %% if rnd
       <p><b>RL.</b> The rounded-law ladder on __BAND__: the 20M, 50M, 100M and 200M pretrained on 100 tokens of games per non-embedding parameter at the rounded law of step size and rate and SFT'd on the search traces of the 410M of that recipe, then GRPO on the 1M-puzzle __BAND__ (chess_rlm___BANDL__: 2<sup>20</sup> training puzzles, so no run repeats a puzzle), two rates × eight batch sizes per size to the standard budgets (8M, 4M, 2M, 1M rollouts). Reward: strict format (the puzzle solved, the think block closed once, exactly one complete move before every environment call). A size's line is its frontier: the best smoothed validation pass@1 among its runs using at most that much training compute.</p>
-      <p><b>Distillation.</b> The standard recipe of the redone B1 to B3 comparisons: on-policy distillation with the exact full-vocabulary reverse KL to the teacher, one sample per prompt, no reward; 128 prompts and one update a step, 4× the earlier distillation rate (20M 6.4e-4, 50M and 100M 4.52e-4), 10-update warmup; students start from their own fine-tuned bases. Stages of 500 steps: a run whose best validation falls in a stage's last 200 steps continues for 500 more, up to 2,000. Teachers per size: its base with no RL, its first saved checkpoint (4,096 rollouts), and the best __BAND__ checkpoint in every 2× bin of RL compute, each once no run can still change it.</p>
+      <p><b>Distillation.</b> The standard recipe of the redone B1 to B3 comparisons: on-policy distillation with the exact full-vocabulary reverse KL to the teacher, one sample per prompt, no reward; 128 prompts and one update a step, 4× the earlier distillation rate (20M 6.4e-4, 50M and 100M 4.52e-4), 10-update warmup; students start from their own fine-tuned bases. Stages of 500 steps: a run whose best validation falls in a stage's last 200 steps continues for 500 more, up to 2,000. Teachers per size: its base with no RL, its first saved checkpoint (4,096 rollouts of the 50M, 2,048 of the 100M, 1,024 of the 200M), and the best __BAND__ checkpoint in every 2× bin of RL compute, each once no run can still change it.</p>
+      <p><b>Smaller batches for the cheap teachers.</b> A second run next to the 128-prompt one, the same recipe otherwise, so that a distilled student has points where its own RL's smallest batches do. From a base teacher: 8 prompts a step. From a teacher trained at its size's two smallest RL batches (the 50M at 16 or 32 rollouts per update, the 100M at 8 or 16, the 200M at 4 or 8: each equal in compute to the 20M at 32 or 64): the student's own smallest RL batch, 32 prompts into the 20M, 16 into the 50M, 8 into the 100M.</p>
       <p><b>Compute.</b> Training TFLOPs as fastrl counts them (sampling, update and, for distillation, the teacher's forward). Total puts a distilled student at its teacher's RL TFLOPs plus the distillation's; distillation-only treats the teacher as already paid for. Pretraining and SFT are left out of both. Validation is the dataset's 300 puzzles × 32 samples, every 25 steps for distillation.</p>
       <p><b>Caveats.</b> Teachers and RL frontiers fill in as the ladder finishes; the latest bins open last. Each RL frontier point is the best of 16 settings; each distillation point is one setting.</p>
 %% end
@@ -217,6 +218,7 @@ const PAIRS = [{t:"100m",s:"20m",n:"100M → 20M",dash:"d"},{t:"50m",s:"20m",n:"
   {t:"200m",s:"20m",n:"200M → 20M",dash:"dd"},{t:"200m",s:"50m",n:"200M → 50M",dash:"dd"},{t:"200m",s:"100m",n:"200M → 100M",dash:"dd"}];
 const col = s => SIZES.find(z => z.k === s).c;
 const st = {acc:"total", mb:"both", pairs:new Set(PAIRS.map(p => p.t + p.s)), runs:false, pts:true, fit:true};
+const MBS = [...new Set(D.runs.map(r => r.mb))].sort((a, b) => a - b);  // the distillation batches (prompts a step) on the page
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const fmtT = v => v >= 1e6 ? (v/1e6).toFixed(v >= 1e7 ? 0 : 1) + "e6" : v >= 1e3 ? (v/1e3).toFixed(v >= 1e4 ? 0 : 1) + "e3" : v.toFixed(0);
@@ -307,7 +309,11 @@ function controls() {
     $(id).onclick = e => { const b = e.target.closest("button"); if (b) { st.mb = b.dataset.k; render(); } }; });
 %% if b1 band rnd
   $("accSeg").innerHTML = [["total", "Total FLOPs (teacher RL + distillation)"], ["opd", "Distillation FLOPs only"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
+%% if b1 band
   $("mbSeg").innerHTML = [["both", "mb 32 + 128"], ["32", "mb 32"], ["128", "mb 128"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
+%% if rnd
+  $("mbSeg").innerHTML = [["both", "Every batch"], ...MBS.map(m => [String(m), m + " prompts a step"])].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
+  $("mbSeg").hidden = MBS.length < 2;
 %% end
   $("pairChips").innerHTML = PAIRS.map(p => `<button type="button" class="chip" data-p="${p.t + p.s}" aria-pressed="${st.pairs.has(p.t + p.s)}">${sw(col(p.s), p.dash)}${p.n}</button>`).join("");
   $("runsTog").setAttribute("aria-pressed", st.runs); $("ptsTog").setAttribute("aria-pressed", st.pts);
@@ -385,11 +391,15 @@ function mainChart() {
 
 function sideCharts() {
   const series = [];
-  PAIRS.filter(p => st.pairs.has(p.t + p.s)).forEach(p => [32, 128].forEach(mb => { if (st.mb !== "both" && +st.mb !== mb) return;
+  PAIRS.filter(p => st.pairs.has(p.t + p.s)).forEach(p => MBS.forEach(mb => { if (st.mb !== "both" && +st.mb !== mb) return;
     const rs = D.runs.filter(r => r.teacher === p.t && r.student === p.s && r.mb === mb && r.curve.length > 1).sort((a, b) => a.ttf - b.ttf);
     if (rs.length) series.push({p, mb, pts: rs.map(r => { const f = final(r); const tot = r.ttf + f[1];
       return {r, x: r.ttf > 0 ? r.ttf : NORL, gap: f[2] - rlAt(r.student, st.acc === "total" ? tot : f[1]), mult: rlCost(r.student, f[2]) / (st.acc === "total" ? tot : f[1])}; })}); }));
+%% if b1 band matched
   $("gLegend").innerHTML = PAIRS.map(p => `<span>${sw(col(p.s), p.dash)}${p.n}</span>`).join("") + `<span>● mb 128 &nbsp;○ mb 32 · x: the teacher's RL TFLOPs</span>`;
+%% if rnd
+  $("gLegend").innerHTML = PAIRS.map(p => `<span>${sw(col(p.s), p.dash)}${p.n}</span>`).join("") + `<span>● 128 prompts a step &nbsp;○ a smaller batch (8, 16 or 32) · x: the teacher's RL TFLOPs</span>`;
+%% end
   $("gCap").textContent = st.acc === "total" ? "At each teacher checkpoint: the distilled student's latest score minus the student's own RL frontier at the same total compute (teacher RL + distillation). Above zero, distillation wins." :
     "At each teacher checkpoint: the distilled student's latest score minus the student's own RL frontier at the distillation's compute alone. Above zero, distillation wins.";
   $("xCap").textContent = st.acc === "total" ? "The student's own RL compute needed to reach the distilled score, divided by the total compute (teacher RL + distillation). Above 1×, distillation is the cheaper route." :
@@ -586,7 +596,7 @@ const ro = new ResizeObserver(() => { ladderChart(); mainChart(); sameChart(); s
 const ro = new ResizeObserver(() => { mainChart(); sideCharts(); }); ro.observe($("mFig"));
 %% end
 %% if rnd
-$("mbSeg").hidden = true; $("bTbl").closest(".card").hidden = true;
+$("bTbl").closest(".card").hidden = true;
 %% end
 }
 </script>

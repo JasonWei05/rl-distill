@@ -553,6 +553,26 @@ def test_rnd_opd_job_is_the_rkl4x_recipe():
     c = base["cmds"][0]
     assert base["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl4x_s500") and base["inputs"] == ["chess/bases/cot410tpp_rnd_20m@1875", "chess/bases/cot410tpp_rnd_200m@1875"]
     assert c[c.index("--lr") + 1] == "0.00064" and c[c.index("--teacher") + 1] == "chess/bases/cot410tpp_rnd_200m@1875" and c[c.index("--micro") + 1] == "16"
+    small = RO.job("b1", "200m", "BASE", 0, "20m", 500, 8)  # the same recipe at 8 prompts a step: still a validation every 25 steps
+    c8 = small["cmds"][0]
+    assert small["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl4x_mb8_s500") and c8[c8.index("--wandb-id") + 1] == "opd_rndb1_200m_base_to_20m_rkl4x_mb8_s500"
+    assert (c8[c8.index("--batch") + 1], c8[c8.index("--val-rollouts") + 1]) == ("8", "200")
+    assert [x for x, y in zip(c, c8) if x != y] == [base["run"], "128", "3200", "opd_rndb1_200m_base_to_20m_rkl4x_s500"]  # nothing else differs
+
+
+def test_rnd_opd_batches():
+    """mbs: 128 prompts a step for every pair; 8 as well from a base teacher; from a teacher of its size's two smallest
+    RL batches (in compute the 20m's RL at 32 or 64 rollouts an update) the student's own smallest RL batch as well."""
+    cell = lambda size, p, n=16: RSP.rnd_name(size, "b1", p, 8e-5).replace("_n16_", f"_n{n}_")
+    assert all(RO.mbs(t, "BASE", s) == (128, 8) for t, students in RO.STUDENTS.items() for s in students)
+    small = {"50m": [cell("50m", 1), cell("50m", 2)], "100m": [cell("100m", 1, 8), cell("100m", 1)], "200m": [cell("200m", 1, 4), cell("200m", 1, 8)]}
+    for t, runs in small.items():  # the 50m at 16 or 32 rollouts an update, the 100m at 8 or 16, the 200m at 4 or 8
+        assert [RO.mbs(t, run, s) for run in runs for s in RO.STUDENTS[t]] == [(128, {"20m": 32, "50m": 16, "100m": 8}[s]) for _ in runs for s in RO.STUDENTS[t]]
+    large = [("50m", cell("50m", 4)), ("100m", cell("100m", 2)), ("200m", cell("200m", 1)), ("200m", cell("200m", 256))]  # the next batch up, and the largest
+    assert all(RO.mbs(t, run, s) == (128,) for t, run in large for s in RO.STUDENTS[t])
+    assert cell("200m", 1, 4) == RSP.rnd_small_name("200m", "b1", 4, 8e-5) and cell("50m", 1) == RSP.rnd_small_name("50m", "b1", 16, 8e-5)
+    assert RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m", 8) == "opd_rndb1_200m_b1x4n4_lr8e-05_r00001024_to_100m_rkl4x_mb8"
+    assert RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m", 128) == RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m")
 
 
 def test_rnd_opd_stages(tmp_path):
@@ -581,7 +601,11 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
     rls = tmp_path / "cache" / "chess_rlm_b1" / "rls"
     final = {t: [(run, r) for run, r, *_, ok in T.picks([name(t)], rls, RSP.RND_FIRST[t], RSP.RND_LOW) if ok] for t in RO.STUDENTS}
     assert [r for _, r in final["50m"]] == [r for _, r in final["100m"]] == [0, 4096, 8192, 16384] and [r for _, r in final["200m"]] == [0, 4096, 8192]
-    want = {f"{RO.pair('b1', t, run, r, s)}_s500" for t, students in RO.STUDENTS.items() for run, r in final[t] for s in students}
+    # every pair at 128 prompts a step; the base teachers at 8 as well; the 50m's run is at 32 rollouts an update, one of
+    # its two smallest batches, so its checkpoints go into the 20m at 32 as well (the 100m's and 200m's at 32 are not small)
+    want = {f"{RO.pair('b1', t, run, r, s, mb)}_s500" for t, students in RO.STUDENTS.items() for run, r in final[t] for s in students
+            for mb in RO.mbs(t, run, s)}
+    assert len(want) == (4 + 4) + (8 + 2) + (9 + 3) and sum("_mb32_" in w for w in want) == 3 and sum("_mb8_" in w for w in want) == 6
     world.sessions.add("rl-chess-rnd-b1-p0")  # the ladder's pod holds 4 GPUs: with a cap of 6, two one-GPU pods
     RO.main(args + ["--cap", "6", "--launch"])
     ledger = json.load(open(f"{d}/rnd_opd.json"))
