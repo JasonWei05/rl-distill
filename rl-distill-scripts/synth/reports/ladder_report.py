@@ -20,6 +20,11 @@ A fit that does not converge, or whose start lies outside its bounds, is recorde
 
     python reports/ladder_report.py b2 --runs runs_b2.json --cache CACHE --html b2.html \
         [--compare b1.html] [--supervisors DIR] [--no-sync]
+    python reports/ladder_report.py b1 --rnd --runs rnd_ladder.json --cache CACHE --html rnd_b1.html [--supervisors DIR]
+
+--rnd: the band's rounded-law ladder instead (rl_scale_plan.rnd_plans, launched by drivers/rnd_ladder.py, whose ledger
+--runs then is): the rounded-law bases on the 2^20-puzzle band chess_rlm_<band>, the strict format reward; a band page
+without the B1 comparison.
 """
 import argparse
 import glob
@@ -181,8 +186,19 @@ def state_of(finished, s, pod, c):
     return "queued"
 
 
-def collect(band, ledger, root, sup=None):
-    """The page's data from the ledger and the mirror dir root (runs/chess_rlb_<band>full/rls)."""
+def rnd_ledger(ledger, band):
+    """drivers/rnd_ladder.py's ledger as this page's: the band's runs, each with its pod's tag, all on borrowed capacity;
+    launched: when the band's first pod was."""
+    mine = [pod for pod in ledger["pods"] if pod["band"] == band]
+    times = sorted(pod["launched"] for pod in mine if pod["launched"] and pod["launched"] != "before")
+    return {"launched": times[0].replace(" UTC", "Z") if times else "not yet", "code": ledger["code"],  # the page turns a T into a space
+            "runs": [{**row, "tag": pod["tag"], "borrow": True} for pod in mine for row in pod["rows"]]}
+
+
+def collect(band, ledger, root, sup=None, rnd=False):
+    """The page's data from the ledger and the mirror dir root (runs/chess_rlb_<band>full/rls; rnd: the rounded-law
+    ladder's, runs/chess_rlm_<band>/rls)."""
+    five_b = band == "b1" and not rnd  # the 5B ladder's page: the 20m is its reference grid
     ph = pods({r["tag"] for r in ledger["runs"]}) if sup else {}
     runs = []
     for r in ledger["runs"]:
@@ -191,14 +207,14 @@ def collect(band, ledger, root, sup=None):
                      "state": state_of(done(root, r["run"]), s, pod, c), "sup": s["state"], "job": s["job"],
                      "attempts": s["attempts"], "pod": pod or "-", "problems": s["problems"], "curve": c})
     ref = []  # b1: the 20m-5B reference grid (the REF_LRS runs: its curves, frontier, fits, best batch)
-    for f in sorted(glob.glob(os.path.join(root, "20m_5B_noinj_b*x4_n16_lr*_wu10"))) if band == "b1" else []:
+    for f in sorted(glob.glob(os.path.join(root, "20m_5B_noinj_b*x4_n16_lr*_wu10"))) if five_b else []:
         m = re.search(r"_b(\d+)x4_n16_lr([0-9.e-]+)_wu10$", f)
         B, lr = int(m.group(1)) * 16, float(m.group(2))
         if lr in REF_LRS:
             ref.append({"size": "20m", "B": B, "lr": lr, "curve": curve(root, os.path.basename(f), B), "state": "done", "shown": True})
     sizes = {}
     for size in SIZES:
-        rs = [x for x in (ref if band == "b1" and size == "20m" else runs) if x["size"] == size and x["curve"]]
+        rs = [x for x in (ref if five_b and size == "20m" else runs) if x["size"] == size and x["curve"]]
         front, bb = [], {}
         for x in F_AT:
             v = [(value_at(r["curve"], x, r["B"]), r) for r in rs]
@@ -216,7 +232,7 @@ def collect(band, ledger, root, sup=None):
         sizes[size] = {"frontier": front, "best_batch": bb, "s0": s0,
                        "fits": fit_all([[p[0], p[1]] for p in front], s0) if s0 is not None else {}}
     return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "launched": ledger["launched"], "code": ledger["code"],
-            **({} if band == "b1" else {"band": band.upper()}), "runs": runs, "ref": ref, "sizes": sizes}
+            **({} if five_b else {"band": band.upper()}), "runs": runs, "ref": ref, "sizes": sizes}
 
 
 def status(data):
@@ -244,11 +260,17 @@ def main(argv=None):
     ap.add_argument("--compare", help="b1: the page rls_report.py wrote; a band: this script's b1 page")
     ap.add_argument("--supervisors", help="the ScaleTrain supervisors' state dir: adds each run's live state")
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
+    ap.add_argument("--rnd", action="store_true", help="the band's rounded-law ladder (b1, b2): --runs is drivers/rnd_ladder.py's ledger")
     a = ap.parse_args(argv)
-    runs = "*_5B_noinj*" if a.band == "b1" else f"*_5B_{a.band.upper()}_*"
-    root = mirror(a.cache, f"chess_rlb_{a.band}full", "rls", [runs], sync=not a.no_sync)
-    data = {**collect(a.band, json.load(open(a.runs)), root, a.supervisors), "old": compared(a.band, a.compare)}
-    write_page("ladder_report.html", a.html, data, "b1" if a.band == "b1" else "band", BANDL=a.band, BAND=a.band.upper())
+    ledger = json.load(open(a.runs))
+    if a.rnd:
+        root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", [f"*_rnd_{a.band.upper()}_*"], sync=not a.no_sync)
+        data = {**collect(a.band, rnd_ledger(ledger, a.band), root, a.supervisors, rnd=True), "old": {}}
+    else:
+        runs = "*_5B_noinj*" if a.band == "b1" else f"*_5B_{a.band.upper()}_*"
+        root = mirror(a.cache, f"chess_rlb_{a.band}full", "rls", [runs], sync=not a.no_sync)
+        data = {**collect(a.band, ledger, root, a.supervisors), "old": compared(a.band, a.compare)}
+    write_page("ladder_report.html", a.html, data, "rnd" if a.rnd else "b1" if a.band == "b1" else "band", BANDL=a.band, BAND=a.band.upper())
     print("\n".join(status(data)))
 
 

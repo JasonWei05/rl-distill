@@ -305,6 +305,30 @@ def test_band_ladder_page_with_supervisors(tmp_path, monkeypatch, capsys):
                         "  queued: chess-b3-p11(B)"]
 
 
+def test_rounded_law_ladder_page(tmp_path):
+    """ladder_report --rnd: a band's runs of drivers/rnd_ladder.py's ledger from runs/chess_rlm_<band>/rls, the page's rnd
+    text and no B1 comparison; a pod not launched yet is queued."""
+    root = tmp_path / "cache" / "chess_rlm_b2" / "rls"
+    for p in (2, 4, 8):
+        rl_run(root, P.rnd_name("20m", "b2", p, 8e-5), p, loglin(16 * p), 2 ** 21)
+    row = lambda size, p: {"run": P.rnd_name(size, "b2", p, 8e-5), "size": size, "B": 16 * p, "lr": 8e-5, "budget": 2 ** 21, "share": 0.5}
+    ledger = write_json(tmp_path / "rnd_ladder.json", {"code": "0123abcd", "bands": ["b1", "b2"], "pods": [
+        {"tag": "chess-rnd-b1-p0", "band": "b1", "gpus": 4, "rows": [row("20m", 2)], "launched": "2026-12-14 06:32 UTC"},
+        {"tag": "chess-rnd-b2-p0", "band": "b2", "gpus": 4, "rows": [row("20m", p) for p in (2, 4, 8)], "launched": "2026-12-14 06:33 UTC"},
+        {"tag": "chess-rnd-b2-p1", "band": "b2", "gpus": 4, "rows": [row("50m", 2)], "launched": None}]})
+    out = str(tmp_path / "rnd_b2.html")
+    ladder_report.main(["b2", "--rnd", "--runs", ledger, "--cache", str(tmp_path / "cache"), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>Rounded-law RL B2</title>" in html and "chess_rlm_b2" in html and "%% " not in html and "__BAND" not in html
+    assert "strict format reward" in html and "pretrained on 5B" not in html and "24,800" not in html
+    assert (data["band"], data["old"], data["ref"], data["launched"], data["code"]) == ("B2", {}, [], "2026-12-14 06:33Z", "0123abcd")
+    assert [(r["tag"], r["size"], r["B"], r["state"], r["borrow"]) for r in data["runs"]] == [
+        ("chess-rnd-b2-p0", "20m", 32, "done", True), ("chess-rnd-b2-p0", "20m", 64, "done", True), ("chess-rnd-b2-p0", "20m", 128, "done", True),
+        ("chess-rnd-b2-p1", "50m", 32, "queued", True)]
+    assert data["sizes"]["20m"]["frontier"][4] == [2 ** 16, pytest.approx(line(2 ** 16), abs=0.011), 64, 8e-05]
+    assert ladder_report.rnd_ledger(json.load(open(ledger)), "b1")["launched"] == "2026-12-14 06:32Z"
+
+
 def test_a_fit_that_fails_is_recorded_and_the_page_built(tmp_path, monkeypatch):
     """A form whose start lies outside its bounds (the free sigmoid's floor on a frontier under 1%), or that does not
     converge, is recorded as not ok; the other forms are fitted and the page is written."""
