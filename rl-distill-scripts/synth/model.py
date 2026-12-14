@@ -638,19 +638,20 @@ def half(weights):
 
 
 @torch.no_grad()
-def judged(task, decoder, w, prompts, parsed, n, rows=16384):
+def judged(task, decoder, w, prompts, parsed, n, rows=16384, extra=None):
     """Every judge outcome of n samples of each prompt ((len(prompts) n,) each; prompts parsed by task.parse, whose
     "script", if any, drives the decoder); prompts are sampled and judged about `rows` samples at a time (the judges'
-    intermediates grow with the number of samples)."""
+    intermediates grow with the number of samples). extra(prompts, tok, script): more per-sample outcomes of each
+    chunk's samples (a dict like the judge's; script: the chunk's, or None)."""
     outs, c, script = [], max(1, rows // n), parsed.get("script")
     for i in range(0, len(prompts), c):
         kw = {} if script is None else {"script": {k: v[i:i + c] for k, v in script.items()}}
         tok = decoder.generate(w, prompts[i:i + c], n, **kw)[0]
         idx = torch.arange(i, i + len(tok) // n, device=prompts.device).repeat_interleave(n)
-        outs.append(task.judge(tok, parsed, idx))
+        outs.append({**task.judge(tok, parsed, idx), **(extra(prompts[i:i + c], tok, kw.get("script")) if extra else {})})
     return {k: torch.cat([o[k] for o in outs]) for k in outs[0]}
 
 
-def evaluate(task, decoder, w, prompts, parsed, n, rows=16384):
-    """Mean of every judge outcome over n samples of each prompt (see judged)."""
-    return {k: v.mean().item() for k, v in judged(task, decoder, w, prompts, parsed, n, rows).items()}
+def evaluate(task, decoder, w, prompts, parsed, n, rows=16384, extra=None):
+    """Mean of every judge outcome (and extra one) over n samples of each prompt (see judged)."""
+    return {k: v.mean().item() for k, v in judged(task, decoder, w, prompts, parsed, n, rows, extra).items()}

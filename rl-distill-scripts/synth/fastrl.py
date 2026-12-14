@@ -56,6 +56,8 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
   distribution read in the update's micro-batches; the states are the sampled ones, not differentiated), token-meaned
   over the mini-batch like the RL loss; no clip, no TIS. Logged as distill/rkl (the same token mean, before the update).
   --distill-loss fkl: the same with the exact forward KL, sum_v pi_teacher(v) (log pi_teacher(v) - log pi(v)); distill/fkl.
+  Every validation with a teacher also logs val/rkl: the exact reverse KL of the student to its teacher, token-meaned
+  over the response tokens of the same samples val/score judges (whatever the loss), so it compares across recipes.
   --off-policy-steps N: off-policy distillation first: steps 1..N sample their rollouts from the teacher (its own
   model.Decoder) and minimise the exact forward KL on the teacher's sequences (distill/fkl); later steps sample from the
   student and use --distill-loss. With --warmup-updates W the lr ramps again over the first W updates after the switch
@@ -304,16 +306,38 @@ class Trainer:
         return {k: p.half() for k, p in self.params.items()}
 
     def validate(self):
-        out = evaluate(self.task, self.decoder, half(self.params), self.val, self.val_parsed, self.r["val_n"])
-        means = all_mean(torch.tensor(list(out.values()), device="cuda")).tolist()
-        return {f"val/{k}": x for k, x in zip(out, means)}
+        out = evaluate(self.task, self.decoder, half(self.params), self.val, self.val_parsed, self.r["val_n"],
+                       extra=None if self.teacher is None else self.val_kl)
+        means = dict(zip(out, all_mean(torch.tensor(list(out.values()), device="cuda")).tolist()))
+        if self.teacher is not None:
+            means["rkl"] = means.pop("rkl_sum") / means.pop("rkl_tokens")
+        return {f"val/{k}": x for k, x in means.items()}
 
-    def micro_batches(self, bounds, lens, Lp, R):
+    @torch.no_grad()
+    def val_kl(self, prompts, tok, script):
+        """Per validation sample (val_n per prompt): the exact reverse KL of the student to its teacher summed over its
+        response tokens, and their number (validate takes the token mean)."""
+        torch.cuda.empty_cache()  # the sampler's caches go back to the GPU
+        n, w = self.r["val_n"], half(self.params)
+        mask = response_mask(tok) if script is None else (tok != self.hf["pad_token_id"]) & (tok < ENV)
+        plen = None if script is None else script["plen"]
+        lens = (mask.shape[1] - first_true(mask.flip(1))).clamp(min=2).tolist()
+        Lp = prompts.shape[1] if plen is None else int(plen.max())
+        kl = torch.zeros(len(tok), device=tok.device)
+        for s in self.micro_batches([(0, len(tok))], lens, Lp, mask.shape[1], n)[0]:
+            g, r = slice(s.start // n, s.stop // n), max(lens[s])
+            inputs = (prompts[g], tok[s, :r] % ENV, n, None if plen is None else plen[g])
+            logp = self.model.train_logprobs(w, *inputs, full=True)
+            teacher_logp = self.teacher.train_logprobs(self.teacher_w, *inputs, full=True)
+            kl[s] = ((logp.exp() * (logp - teacher_logp)).sum(-1) * mask[s, :logp.shape[1]]).sum(1)
+        return {"rkl_sum": kl, "rkl_tokens": mask.sum(1).float()}
+
+    def micro_batches(self, bounds, lens, Lp, R, n=None):
         """Each mini-batch's (rows [start, stop) of bounds; none if empty) micro-batches: consecutive whole prompts (n
-        rows each) while their rows, at the longest response among them, hold no more context than self.micro rows of
+        rows each, default --n) while their rows, at the longest response among them, hold no more context than self.micro rows of
         full-length responses (Lp + R tokens each), the configured micro-batch's memory (train_logprobs holds every row's
         prompt and response)."""
-        n, cap, out = self.n, self.micro * (Lp + R), []
+        n, cap, out = n or self.n, self.micro * (Lp + R), []
         for start, stop in bounds:
             mb, a, top = [], start, 0
             for g in range(start, stop, n):

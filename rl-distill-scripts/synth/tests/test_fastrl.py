@@ -125,6 +125,17 @@ def test_opd_rkl_moves_the_student_to_the_teacher(base, teacher, sudoku_data, tm
 
 
 @gpus(1)
+def test_validation_logs_the_reverse_kl(base, teacher, sudoku_data, tmp_path):
+    """With a teacher, validate() also returns val/rkl, the exact reverse KL on the validation samples: about 0 against the
+    student itself, positive against another model; without one, no val/rkl."""
+    make = lambda t: fastrl.Trainer(argparse.Namespace(**{**vars(args(base, sudoku_data, tmp_path, 1)), "teacher": t}))
+    assert abs(make(base).validate()["val/rkl"]) < 1e-3
+    v = make(teacher).validate()
+    assert v["val/rkl"] > 1e-3 and "val/score" in v and not {"val/rkl_sum", "val/rkl_tokens"} & set(v), v
+    assert "val/rkl" not in make(None).validate()
+
+
+@gpus(1)
 def test_off_policy_steps_sample_from_the_teacher(base, teacher, sudoku_data, tmp_path):
     """--off-policy-steps 10 --distill-loss rkl: steps 1-10 sample from the teacher's decoder and minimise the forward KL
     on them (it falls), 11-12 sample from the student's and minimise the reverse KL; --warmup-updates 2 ramps the lr at
