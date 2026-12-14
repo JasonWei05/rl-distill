@@ -41,7 +41,7 @@ def families(tmp):
             **{f"five_a_{s}": P.five_a_plans(s) for s in P.FIVE_B_MICRO},
             **{f"five_b_{s}": P.five_b_plans(s, P.BAND_LRS[s]) for s in P.FIVE_B_MICRO},  # the rates phase A picked
             "ext": P.ext_plans(), **{f"band_{b}": P.band_plans(b) for b in ("b2", "b3", "b4")},
-            **{f"rnd_{b}": P.rnd_plans(b) for b in P.RND_BANDS},
+            **{f"rnd_{b}": P.rnd_plans(b) for b in P.RND_BANDS}, **{f"rnd_small_{b}": P.rnd_small_plans(b) for b in P.RND_BANDS},
             "ev_s0": one(P.ev_jobs(0)), "ev_s1": one(P.ev_jobs(1)),
             "opd": O.opd_plans(), "opd_node": {"node": O.node_plan()[0]}, "opd_node1": {"node1": O.node1_plan()},
             "opd_node2": {"node2": O.node2_plan(f"{tmp}/teachers.json")[0]},
@@ -74,6 +74,8 @@ EXPECT = {
     "band_b4": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "4cab738bd263"),
     "rnd_b1": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "c7296f08f8d3"),
     "rnd_b2": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "cb64a207febd"),
+    "rnd_small_b1": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "84e7637e851c"),
+    "rnd_small_b2": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "685ab864bdbe"),
     "ev_s0": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "18084626421e"),
     "ev_s1": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "9cc35e94e2eb"),
     "opd": (52, 52, 1, 1.0, {8000: 26, 32000: 26}, "9b07353b843c"),
@@ -116,7 +118,7 @@ def test_every_family_is_covered(fam):
     assert set(fam) == set(EXPECT)
     builders = {n for n in vars(P) if n.endswith("_plans") or n in ("plans", "ev_jobs")}
     assert builders == {"plans", "redo_plans", "cont_plans", "mid_plans", "wide_plans", "b5_plans", "big_plans", "big_extra_plans",
-                        "lv_plans", "giant_a_plans", "giant_b_plans", "five_a_plans", "five_b_plans", "ext_plans", "band_plans", "rnd_plans", "ev_jobs"}
+                        "lv_plans", "giant_a_plans", "giant_b_plans", "five_a_plans", "five_b_plans", "ext_plans", "band_plans", "rnd_plans", "rnd_small_plans", "ev_jobs"}
 
 
 @pytest.mark.parametrize("name", sorted(EXPECT))
@@ -290,6 +292,21 @@ def test_rnd_plans():
             assert value(c, "--data") == f"data/chess_rlm_{band}" and value(c, "--out") == j["run"] == f"runs/chess_rlm_{band}/rls/{name}"
             assert value(c, "--wandb-id") == f"rls-{name}"
     assert P.rnd_name("100m", "b1", 32, 5.66e-5) == "100m_rnd_B1_b32x4_n16_lr5.66e-05_lv"
+
+
+def test_rnd_small_plans():
+    """The small-batch cells: one prompt per update; the 50m at 16 rollouts, the 100m at 16 and 8, the 200m at 16, 8 and 4, the
+    group below 16 being the batch; 4,096 steps; the 16-rollout cell is rnd_job's at one prompt."""
+    for band in P.RND_BANDS:
+        plans = P.rnd_small_plans(band)
+        assert list(plans) == [P.rnd_small_name(s, band, n, lr) for s, ns in P.RND_SMALL.items() for lr in P.BAND_LRS[s] for n in ns]
+        for name, pl in plans.items():
+            c, n = pl["jobs"][0]["cmds"][1], int(name.split("_n")[1].split("_")[0])
+            assert (value(c, "--batch"), value(c, "--minibatches"), value(c, "--n"), value(c, "--steps")) == ("4", "4", str(n), "4096")
+            assert rollouts(c) == int(value(c, "--val-rollouts")) == 2 ** 14 * n and c[-2:] == ["--reward", "strict"]
+            assert val_at(c) == [x for x in P.F_AT if x < 2 ** 14 * n] and pl["data"] == [f"chess_rlm_{band}"]
+    assert P.RND_SMALL == {"50m": (16,), "100m": (16, 8), "200m": (16, 8, 4)} and P.rnd_small_job("50m", "b2", 16, 8e-5) == P.rnd_job("50m", "b2", 1, 8e-5)
+    assert P.rnd_small_name("200m", "b1", 4, 4e-5) == "200m_rnd_B1_b1x4_n4_lr4e-05_lv"
 
 
 def test_band_plans():

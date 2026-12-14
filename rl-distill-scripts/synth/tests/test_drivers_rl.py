@@ -1016,11 +1016,11 @@ def test_rnd_ladder_passes_keep_to_the_cap_and_wait_for_bases(d, world, tmp_path
     L.main(args)
     ledger = json.load(open(f"{d}/rnd_ladder.json"))
     small = [p for p in ledger["pods"] if {r["size"] for r in p["rows"]} <= {"20m", "50m"}]
-    assert ledger["code"] == CODE and [p["tag"] for p in ledger["pods"]] == [p["tag"] for p in L.ladders(d, ["b1", "b2"])]
+    assert ledger["code"] == CODE and [p["tag"] for p in ledger["pods"]] == [p["tag"] for p in L.small(d, ["b1", "b2"]) + L.ladders(d, ["b1", "b2"])]
     assert [x["TAG"] for x in world.launched] == [p["tag"] for p in small[:3]] == [p["tag"] for p in ledger["pods"] if p["launched"]]
     assert sum(p["gpus"] for p in small[:3]) == 12  # 8 + 12 = the cap
     assert all((x["ALLOW_BORROWING"], x["CODE_REF"], x["DEADLINE_HOURS"], x["GPUS"]) == ("true", CODE, "120", "4") for x in world.launched)
-    for p in L.ladders(d, ["b1", "b2"]):
+    for p in L.small(d, ["b1", "b2"]) + L.ladders(d, ["b1", "b2"]):
         assert json.load(open(p["path"])) == p["plan"]
     L.main(args)  # the cap is full: nothing more
     assert len(world.launched) == 3
@@ -1028,7 +1028,7 @@ def test_rnd_ladder_passes_keep_to_the_cap_and_wait_for_bases(d, world, tmp_path
     world.s3 |= set(base.values())
     L.main(args)
     left = [p["tag"] for p in ledger["pods"] if not p["launched"]]
-    assert [x["TAG"] for x in world.launched[3:]] == left[:1] and json.load(open(f"{d}/rnd_ladder.json"))["pods"][0]["launched"]
+    assert [x["TAG"] for x in world.launched[3:]] == left[:1] == ["chess-rnd-b1-s0"]  # the small-batch pods lead the ledger
     world.fail.add(left[1])  # the launcher refuses a pod: the pass says so and the next one tries it again
     world.sessions.discard("rl-chess-tpp-x")
     with pytest.raises(SystemExit, match=f"not submitted: {left[1]}"):
@@ -1037,4 +1037,27 @@ def test_rnd_ladder_passes_keep_to_the_cap_and_wait_for_bases(d, world, tmp_path
     assert not after[left[1]] and after[left[2]] and after[left[3]] and [x["TAG"] for x in world.launched[4:]] == left[1:4]  # 12 + 8 GPUs
     with pytest.raises(SystemExit, match="was launched at code"):
         L.main(["--state-dir", d, "--code-ref", "ffff0000", "--launch"])
+
+
+def test_rnd_small_pods_and_an_older_ledger(d, world, capsys):
+    """A band's small-batch pod: its 12 runs three to a GPU with a third-GPU memory setting, no startup tests. A ledger
+    written before these pods existed gets them on the next pass, ahead of its pods not launched yet."""
+    pods_ = L.small(d, ["b1", "b2"])
+    assert [(p["tag"], p["gpus"], len(p["rows"])) for p in pods_] == [("chess-rnd-b1-s0", 4, 12), ("chess-rnd-b2-s0", 4, 12)]
+    for p in pods_:
+        assert [j["run"].rsplit("/", 1)[1] for j in p["plan"]["jobs"]] == list(P.rnd_small_plans(p["band"])) == [r["run"] for r in p["rows"]]
+        assert len(S.gpu_groups(p["plan"])) == 4 and all(j["share"] == 1 / 3 and len(j["cmds"]) == 1 for j in p["plan"]["jobs"])
+        assert sorted({r["B"] for r in p["rows"]}) == [4, 8, 16] and {(r["size"], r["B"]) for r in p["rows"]} == {(s, n) for s, ns in P.RND_SMALL.items() for n in ns}
+        for j, r in zip(p["plan"]["jobs"], p["rows"]):
+            c = j["cmds"][0]
+            assert (int(c[c.index("--micro") + 1]), int(c[c.index("--decode-mem-gb") + 1])) == L.SMALL_MEM[r["size"]] and int(c[c.index("--n") + 1]) == r["B"]
+    old = L.ladders(d, ["b1", "b2"])
+    ledger = {"code": CODE, "bands": ["b1", "b2"], "pods": [{**{k: v for k, v in p.items() if k != "plan"}, "launched": "t" if i < 2 else None} for i, p in enumerate(old)]}
+    with open(f"{d}/rnd_ladder.json", "w") as f:
+        json.dump(ledger, f)
+    world.s3 |= {f"{paths.S3}/{P.rnd_base(size)}/config.json" for size in P.BAND_LRS}
+    L.main(["--state-dir", d, "--code-ref", CODE, "--cap", "8", "--launch"])
+    new = json.load(open(f"{d}/rnd_ladder.json"))["pods"]
+    assert [p["tag"] for p in new] == [p["tag"] for p in old[:2]] + ["chess-rnd-b1-s0", "chess-rnd-b2-s0"] + [p["tag"] for p in old[2:]]
+    assert [x["TAG"] for x in world.launched] == ["chess-rnd-b1-s0", "chess-rnd-b2-s0"] and os.path.exists(f"{d}/plans/chess-rnd-b2-s0.json")
 

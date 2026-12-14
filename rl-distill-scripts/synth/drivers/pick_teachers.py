@@ -42,7 +42,8 @@ def picks(planned, root):
     the names of every planned run of the size; root: the dir of their run dirs."""
     pts, first, base, reach, early = [], [], [], [], []
     for name in sorted(planned):
-        per = 64 * int(re.search(r"_b(\d+)x4_", name).group(1))  # rollouts per step: 4 updates of <prompts> prompts x 16 samples
+        prompts, n = map(int, re.search(r"_b(\d+)x4_n(\d+)_", name).groups())
+        per = 4 * prompts * n  # rollouts per step: 4 updates of <prompts> prompts x <n> samples
         b, done = curves.best(root, name), curves.done(root, name)
         if not b:  # queued, or running and not validated yet: holds every bin open
             reach.append(0.0)

@@ -110,6 +110,7 @@ def test_distilled_and_teacher_cell(tmp_path):
     fake_run(tmp_path, "opd_y", [[0, 0.1], [25, 0.2]])
     assert curves.distilled(str(tmp_path), "opd_y")["s250"] is None and not curves.distilled(str(tmp_path), "opd_y")["done"]
     assert curves.teacher_cell("100m_5B_noinj_b2x4_n16_lr8e-05_lv") == "b2x4_lr8e-05"
+    assert curves.teacher_cell("200m_rnd_B1_b1x4_n4_lr4e-05_lv") == "b1x4n4_lr4e-05"  # a group of 4 samples is named
     assert curves.teacher_cell("50m_fkl_B3_b32x4_n16_lr5.66e-05_lv") == "b32x4_lr5.66e-05" and curves.teacher_cell("BASE") == "base"
 
 

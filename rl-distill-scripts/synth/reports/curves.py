@@ -17,7 +17,7 @@ import numpy as np
 from drivers.paths import S3
 
 SIZES = ("20m", "50m", "100m", "200m")
-RL_RUN = re.compile(r"_b(\d+)x4_n16_lr([0-9.e-]+)_(wu10|lv)$")  # an RL run dir: prompts per update, rate, 10-update warmup or log validations
+RL_RUN = re.compile(r"_b(\d+)x4_n(\d+)_lr([0-9.e-]+)_(wu10|lv)$")  # an RL run dir: prompts per update, samples per prompt, rate, 10-update warmup or log validations
 
 
 def mirror(cache, data, kind, runs, sync=True):
@@ -71,20 +71,20 @@ def octave(n):
 
 
 def frontier(root, prefix, rates=None, from_step=0):
-    """The RL runs root/<prefix>_b<prompts>x4_n16_lr<rate>_<wu10|lv> against training TFLOPs (rates: only these rates, as
+    """The RL runs root/<prefix>_b<prompts>x4_n<samples>_lr<rate>_<wu10|lv> against training TFLOPs (rates: only these rates, as
     the run names spell them), from their smoothed validations after step 0 and from step from_step on:
     (frontier, grid, start). frontier: [[TFLOPs, best pass@1 so far, rollouts per update, rate]], one point per new best;
     grid: [[TFLOPs, best pass@1 using at most that compute]] at every quarter-doubling of TFLOPs that holds a validation
     (it never dips: a window holding only a size's longest runs, one of them crashed, would otherwise show a fall);
     start: the least TFLOPs at which a run has reached 16k rollouts (where the fits start), 0 if none has."""
     pts, early = [], []
-    for f in glob.glob(os.path.join(root, f"{prefix}_b*x4_n16_lr*", "best.json")):
+    for f in glob.glob(os.path.join(root, f"{prefix}_b*x4_n*_lr*", "best.json")):
         m = RL_RUN.search(os.path.basename(os.path.dirname(f)))
-        if not m or (rates and m.group(2) not in rates):
+        if not m or (rates and m.group(3) not in rates):
             continue
-        B, b = int(m.group(1)) * 16, merged(json.load(open(f)))
+        B, b = int(m.group(1)) * int(m.group(2)), merged(json.load(open(f)))
         tf = dict(map(tuple, b.get("tflops", [])))
-        pts += [(tf[s], v, B, float(m.group(2))) for s, v in smoothed(b["history"]) if s in tf and s > 0 and s >= from_step]
+        pts += [(tf[s], v, B, float(m.group(3))) for s, v in smoothed(b["history"]) if s in tf and s > 0 and s >= from_step]
         early += [tf[s] for s, _ in smoothed(b["history"]) if s in tf and s * 4 * B >= 2 ** 14]
     pts.sort()
     front, top = [], -1.0
@@ -111,8 +111,12 @@ def distilled(root, name):
 
 
 def teacher_cell(run):
-    """A teacher RL run's cell as distillation run names spell it: <...>_b4x4_n16_lr8e-05_lv -> b4x4_lr8e-05; BASE -> base."""
-    return "base" if run == "BASE" else "{}x4_lr{}".format(*re.search(r"_(b\d+)x4_n16_lr([0-9.e-]+)_lv$", run).groups())
+    """A teacher RL run's cell as distillation run names spell it: <...>_b4x4_n16_lr8e-05_lv -> b4x4_lr8e-05, a group of
+    8 or 4 samples named (<...>_b1x4_n8_lr4e-05_lv -> b1x4n8_lr4e-05); BASE -> base."""
+    if run == "BASE":
+        return "base"
+    b, n, lr = re.search(r"_(b\d+)x4_n(\d+)_lr([0-9.e-]+)_lv$", run).groups()
+    return f"{b}x4{'' if n == '16' else 'n' + n}_lr{lr}"
 
 
 def page_data(page):

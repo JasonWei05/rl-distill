@@ -34,7 +34,7 @@ B1_RATES = {"20m": {"8e-05", "0.000113"}}  # the 20m-5B grid has five rates: its
 STUDENTS = {"50m": 1, "100m": 2, "200m": 3}  # students per teacher size (every smaller size), each at mb 32 and 128
 RATING = {"b2": "1200–1600", "b3": "1600–2000", "b4": "2000–2400"}
 # a teacher in a distillation run's name: its RL cell and rollouts, or the base
-CELL = r"(?:(?P<cell>b(?P<p>\d+)x4_lr(?P<lr>[0-9.e-]+))_r(?P<r>\d+)|base)"
+CELL = r"(?:(?P<cell>b(?P<p>\d+)x4(?:n(?P<n>\d+))?_lr(?P<lr>[0-9.e-]+))_r(?P<r>\d+)|base)"
 
 
 def rl_prefix(band, size):
@@ -59,9 +59,9 @@ def rl_frontiers(band, rls, prefix=rl_prefix):
 def teacher_point(band, rls, t, cell, rollouts, prefix=rl_prefix):
     """(TFLOPs, smoothed score) of an RL checkpoint the picker no longer lists: it was picked from a bin called final
     before every run had started, and a later-starting run then beat it."""
-    p, lr = re.match(r"b(\d+)x4_lr([0-9.e-]+)$", cell).groups()
-    b = best(rls, f"{prefix(band, t)}_b{p}x4_n16_lr{lr}_lv")
-    step, tf = rollouts // (4 * int(p) * 16), dict(map(tuple, b.get("tflops", [])))
+    p, n, lr = re.match(r"b(\d+)x4(?:n(\d+))?_lr([0-9.e-]+)$", cell).groups()
+    b = best(rls, f"{prefix(band, t)}_b{p}x4_n{n or 16}_lr{lr}_lv")
+    step, tf = rollouts // (4 * int(p) * int(n or 16)), dict(map(tuple, b.get("tflops", [])))
     return round(tf[step], 1), round(dict(smoothed(b["history"]))[step], 1)
 
 
@@ -82,7 +82,7 @@ def opd_runs(opd, name, point, more):
         cell, r = m["cell"] or "base", int(m["r"] or 0)
         ttf, tsc = point(m, cell, r)
         runs.append({"name": d, "teacher": m["t"], "student": m["s"], "mb": int(m.groupdict().get("mb") or 128), "lr": OPD_LR[m["s"]],
-                     "tB": int(m["p"]) * 16 if m["p"] else 0, "tlr": float(m["lr"]) if m["lr"] else 0, "tr": r, "ttf": ttf, "tscore": tsc,
+                     "tB": int(m["p"]) * int(m["n"] or 16) if m["p"] else 0, "tlr": float(m["lr"]) if m["lr"] else 0, "tr": r, "ttf": ttf, "tscore": tsc,
                      **distilled(opd, d), **more(m)})
     return runs
 

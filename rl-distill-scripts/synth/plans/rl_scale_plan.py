@@ -40,6 +40,8 @@ Families (builder: model, grid, budget -> run name; <cell> = b<prompts>x4_n16_lr
                         the 5B ladder's flags                                                -> <size>_5B_<BAND>_<cell>_lv
   rnd_plans             the rounded-law ladders on the 2^20-puzzle bands B1 and B2: band_plans' grid and budgets from the
                         rounded-law bases, --reward strict (drivers/rnd_ladder.py)          -> <size>_rnd_<BAND>_<cell>_lv
+  rnd_small_plans       their small-batch cells: one prompt per update for the 50m (16 rollouts), the 100m (16, 8) and
+                        the 200m (16, 8, 4), the group below 16 being the batch            -> <size>_rnd_<BAND>_b1x4_n<n>_lr<lr>_lv
   ev_jobs, ev_job       the even-validation sweep: the 20m and 50m 5B on B1, 9 batch sizes x 6 rates (EV_LRS) to 2^21 (one
                         prompt per update: 2^18), every run validated at the same 37 log-even budgets (EV_AT), seeds 0
                         and 1 (drivers/ev_sweep.py)                                          -> <size>_5B_B1_<cell>_s<seed>_ev
@@ -408,13 +410,14 @@ def g_job(prompts, lr, budget):
     return lv_job(GIANT_BASE, GIANT_MICRO, g_name(prompts, lr), prompts, lr, budget)
 
 
-def lv_job(base, micro, name, prompts, lr, budget, at=G_AT, data=DATA):
+def lv_job(base, micro, name, prompts, lr, budget, at=G_AT, data=DATA, n=N):
     """g_job's run for any base: `name` from `base` to `budget` rollouts with `micro`-row micro-batches, validated at the
-    `at` budgets below it (those on a step boundary) and at the budget, on `data` (default the B1 RL data)."""
-    per_step, run = MINIBATCHES * prompts * N, f"runs/{data}/rls/{name}"
+    `at` budgets below it (those on a step boundary) and at the budget, on `data` (default the B1 RL data); n: the
+    samples per prompt, the group."""
+    per_step, run = MINIBATCHES * prompts * n, f"runs/{data}/rls/{name}"
     return {"run": run, "done": "COMPLETE.json", "inputs": [base], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
         "fastrl.py", "--base", base, "--data", f"data/{data}", "--out", run, "--batch", str(MINIBATCHES * prompts),
-        "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(micro), "--lr", f"{lr:g}", "--seed", "0",
+        "--minibatches", str(MINIBATCHES), "--n", str(n), "--micro", str(micro), "--lr", f"{lr:g}", "--seed", "0",
         "--steps", str(budget // per_step), "--val-rollouts", str(budget),
         "--val-at", *[str(x) for x in at if x % per_step == 0 and x < budget], "--val-n", "32", "--save-val-ckpts",
         "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", "60",
@@ -592,6 +595,31 @@ def rnd_job(size, band, prompts, lr):
 def rnd_plans(band):
     """tag suffix -> plan: every size x rate x batch size of a band's rounded-law ladder, one run per one-GPU pod."""
     jobs = [rnd_job(size, band, p, lr) for size, lrs in BAND_LRS.items() for lr in lrs for p in sorted(MID)]
+    return {j["run"].rsplit("/", 1)[1]: {"data": [f"chess_rlm_{band.lower()}"], "jobs": [j]} for j in jobs}
+
+
+# The rounded-law ladders' small-batch cells (user 2026-12-14: so the larger sizes have RL checkpoints, and teachers to
+# distil, at small compute). One prompt per update, below the ladders' smallest batch of two prompts: the 50m at 16
+# rollouts per update, the 100m at 16 and 8, the 200m at 16, 8 and 4 (a rollout of the 50m / 100m / 200m costs about
+# 2 / 4 / 6 times the 20m's, whose smallest batch is 32). Under 16 the group is the batch: 8 or 4 samples of the one
+# prompt (fastrl --n), so the advantage is over that group. Both rates of the size, 4,096 steps (2^14 x the group's
+# rollouts: 262k, 131k, 66k), rnd_job's flags and validations.
+RND_SMALL = {"50m": (16,), "100m": (16, 8), "200m": (16, 8, 4)}  # size: the rollouts per update, one prompt's group each
+
+
+def rnd_small_name(size, band, n, lr):
+    return f"{size}_rnd_{band.upper()}_b1x{MINIBATCHES}_n{n}_lr{lr:g}_lv"
+
+
+def rnd_small_job(size, band, n, lr):
+    j = lv_job(rnd_base(size), BAND_MICRO[size], rnd_small_name(size, band, n, lr), 1, lr, 2 ** 14 * n, F_AT,
+               data=f"chess_rlm_{band.lower()}", n=n)
+    return {**j, "cmds": [j["cmds"][0], [*j["cmds"][1], "--reward", "strict"]]}
+
+
+def rnd_small_plans(band):
+    """tag suffix -> plan: the band's small-batch cells, one run per one-GPU pod."""
+    jobs = [rnd_small_job(size, band, n, lr) for size, ns in RND_SMALL.items() for lr in BAND_LRS[size] for n in ns]
     return {j["run"].rsplit("/", 1)[1]: {"data": [f"chess_rlm_{band.lower()}"], "jobs": [j]} for j in jobs}
 
 

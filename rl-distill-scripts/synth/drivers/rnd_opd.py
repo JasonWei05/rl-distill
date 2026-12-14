@@ -54,7 +54,7 @@ STUDENTS = {"50m": ("20m",), "100m": ("20m", "50m"), "200m": ("20m", "50m", "100
 def pair(band, teacher, run, rollouts, student):
     """A pair's run-name stem: the teacher size's checkpoint at `rollouts` of its RL run `run` (its base when run is
     BASE) into the student size's base."""
-    cell = "base" if run == "BASE" else "{}_lr{}_r{:08d}".format(*re.search(r"_(b\d+x4)_n16_lr([0-9.e-]+)_lv$", run).groups(), rollouts)
+    cell = "base" if run == "BASE" else f"{curves.teacher_cell(run)}_r{rollouts:08d}"
     return f"opd_rnd{band}_{teacher}_{cell}_to_{student}_rkl4x"
 
 

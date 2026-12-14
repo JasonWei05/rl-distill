@@ -1,14 +1,17 @@
 """The rounded-law RL ladders under a GPU cap: rl_scale_plan.rnd_plans' runs of bands B1 and B2 (4 sizes x 2 rates x 8
 batch sizes from the rounded-law bases on the 2^20-puzzle bands, fastrl --reward strict), packed as pack_ladder.py packs
-a ladder (GPU groups by memory, 4-GPU pods of like duration, no startup tests), every pod on borrowed capacity.
+a ladder (GPU groups by memory, 4-GPU pods of like duration, no startup tests), every pod on borrowed capacity; and a
+band's small-batch cells (rl_scale_plan.rnd_small_plans: one prompt per update for the 50m, 100m and 200m), its 12 runs
+three to a GPU on one 4-GPU pod, chess-rnd-<band>-s0.
 
     python drivers/rnd_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2] [--cap 32] [--also LEDGER.jsonl] [--launch]
 
 A call is one pass. Without --launch it prints the pods and what a pass would launch, and writes nothing. With it, the
 first pass writes the pod plans to DIR/plans/ and the ledger DIR/rnd_ladder.json (the code ref and every pod: tag
-chess-rnd-<band>-p<k>, plan, GPUs, runs, when launched); every pass then launches, in ledger order (the bands in turn, a
-band's pods longest first), the pods not launched yet whose bases are all on S3, while the GPUs in use stay within
---cap. In use: the GPUs of the ledger's pods and of the pods in --also (lines of {"tag", "gpus"}: this study's
+chess-rnd-<band>-p<k>, plan, GPUs, runs, when launched); every pass then launches, in ledger order (the small-batch
+pods, then the bands in turn, a band's pods longest first), the pods not launched yet whose bases are all on S3, while
+the GPUs in use stay within --cap. A ledger written before the small-batch cells existed gets their pods on its next
+pass, ahead of its pods not launched yet. In use: the GPUs of the ledger's pods and of the pods in --also (lines of {"tag", "gpus"}: this study's
 pretraining and SFT pods) whose supervisor is up. A pod is launched once: a tag with a supervisor state dir is taken as
 launched. Run it again (a cron) until the ledger's pods are all launched; it exits 0 with nothing to do.
 """
@@ -44,6 +47,27 @@ def ladders(d, bands):
     return [pod for turn in itertools.zip_longest(*per_band) for pod in turn if pod]
 
 
+SMALL_MEM = {"50m": (16, 16), "100m": (12, 16), "200m": (8, 16)}  # size: (micro-batch rows, sampler GB) of a run on a third of a GPU
+
+
+def small(d, bands):
+    """A band's small-batch pod: rnd_small_plans' runs without their startup tests, three to a GPU."""
+    packed = []
+    for band in bands:
+        jobs, rows = [], []
+        for name, plan in P.rnd_small_plans(band).items():
+            j, size = plan["jobs"][0], name.split("_")[0]
+            c, n = list(j["cmds"][1]), int(name.split("_n")[1].split("_")[0])
+            c[c.index("--micro") + 1], c[c.index("--decode-mem-gb") + 1] = map(str, SMALL_MEM[size])
+            jobs.append({**j, "share": 1 / 3, "cmds": [c]})
+            rows.append({"run": name, "size": size, "B": n, "lr": float(c[c.index("--lr") + 1]), "budget": int(c[c.index("--val-rollouts") + 1]),
+                         "share": 0.333})
+        tag = f"chess-rnd-{band}-s0"
+        packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": 4, "h": 12.0,
+                       "plan": {"data": [f"chess_rlm_{band}"], "jobs": jobs}, "rows": rows})
+    return packed
+
+
 def on_s3(path):
     return subprocess.run(["aws", "s3", "ls", f"{paths.S3}/{path}"], capture_output=True, env=pods.env()).returncode == 0
 
@@ -67,18 +91,23 @@ def main(argv=None):
         ap.error(f"--state-dir {a.state_dir} is not a directory")
     d = os.path.abspath(a.state_dir)
     path = f"{d}/rnd_ladder.json"
+    entry = lambda pod: {**{k: v for k, v in pod.items() if k != "plan"}, "launched": None}
     if os.path.exists(path):
         ledger = read_json(path)
         if ledger["code"] != a.code_ref:
             sys.exit(f"{path} was launched at code {ledger['code']}, not {a.code_ref}")
+        tags = {pod["tag"] for pod in ledger["pods"]}
+        packed = [pod for pod in small(d, ledger["bands"]) if pod["tag"] not in tags]  # a ledger from before the small-batch cells
+        first = next((i for i, pod in enumerate(ledger["pods"]) if not pod["launched"]), len(ledger["pods"]))
+        ledger["pods"][first:first] = map(entry, packed)
     else:
-        packed = ladders(d, a.bands)
-        ledger = {"code": a.code_ref, "bands": a.bands, "pods": [{**{k: v for k, v in pod.items() if k != "plan"}, "launched": None} for pod in packed]}
-        if a.launch:
-            os.makedirs(f"{d}/plans", exist_ok=True)
-            for pod in packed:
-                write_json(pod["path"], pod["plan"])
-            write_json(path, ledger)
+        packed = small(d, a.bands) + ladders(d, a.bands)
+        ledger = {"code": a.code_ref, "bands": a.bands, "pods": list(map(entry, packed))}
+    if a.launch and packed:
+        os.makedirs(f"{d}/plans", exist_ok=True)
+        for pod in packed:
+            write_json(pod["path"], pod["plan"])
+        write_json(path, ledger)
     also = [(row["tag"], row["gpus"]) for name in a.also for row in map(json.loads, open(name))]
     used, failed = in_use(ledger, also), []
     print(f"{sum(len(pod['rows']) for pod in ledger['pods'])} runs in {len(ledger['pods'])} pods, "

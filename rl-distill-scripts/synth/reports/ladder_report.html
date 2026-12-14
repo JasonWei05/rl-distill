@@ -56,6 +56,10 @@ svg text{font:12px Overpass,sans-serif;fill:var(--ink2);paint-order:stroke;strok
 .board h3{font-size:15px;font-weight:800;margin:0 0 6px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .board h3 span{font-weight:400;font-size:13px;color:var(--ink2)}
 .bgrid{display:grid;grid-template-columns:3.6em repeat(8,minmax(0,1fr));gap:3px;font-size:12px}
+%% if rnd
+.bgrid{grid-template-columns:3.6em repeat(11,minmax(0,1fr))}
+.boards{grid-template-columns:repeat(2,minmax(0,1fr))}
+%% end
 .bgrid .h{color:var(--ink2);text-align:center;font-variant-numeric:tabular-nums}
 .bgrid .lr{color:var(--ink2);align-self:center;font-variant-numeric:tabular-nums}
 .cell{border-radius:5px;padding:4px 3px 5px;text-align:center;background:color-mix(in srgb,var(--st) 16%,var(--panel));border:1px solid color-mix(in srgb,var(--st) 55%,transparent);position:relative;min-height:44px}
@@ -149,9 +153,12 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
 %% if b1
     <h2>The 48 runs</h2>
     <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget (512k at batch 32, 1M at 64, 2M from 128). D: dedicated GPUs, B: borrowed.</p>
-%% if band rnd
+%% if band
     <h2>The 64 runs</h2>
     <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget (512k rollouts at 32 rollouts per update, doubling with the batch up to the size's standard budget: 8M for 20M, 4M for 50M, 2M for 100M, 1M for 200M). D: dedicated GPUs, B: borrowed.</p>
+%% if rnd
+    <h2>The runs</h2>
+    <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget (512k rollouts at 32 rollouts per update, doubling with the batch up to the size's standard budget: 8M for 20M, 4M for 50M, 2M for 100M, 1M for 200M). The 50M, 100M and 200M also run below 32 with one puzzle per update: 16 rollouts, and for the 100M and 200M 8 and 4, where the group is the batch (4,096 steps each). B: borrowed GPUs.</p>
 %% end
     <div class="boards" id="boards"></div>
     <div class="key" id="stKey"></div>
@@ -210,14 +217,22 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
 {
 const D = __DATA__;
 const SIZES = [{k:"20m",n:"20M",c:"--z20"},{k:"50m",n:"50M",c:"--z50"},{k:"100m",n:"100M",c:"--z100"},{k:"200m",n:"200M",c:"--z200"}];
+%% if b1 band
 const BS = [32,64,128,256,512,1024,2048,4096];
+%% if rnd
+const BS = [4,8,16,32,64,128,256,512,1024,2048,4096];  // with the small-batch cells: one prompt per update, groups of 16, 8 and 4
+%% end
 const ST = {training:["Training","--train"],starting:["Starting","--start"],queued:["Queued","--queue"],done:["Done","--done"],problem:["Problem","--bad"],stopped:["Stopped","--queue"]};
 const st = {old:true};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const fmtR = n => n >= 2**20 ? (n/2**20).toFixed(n % 2**20 ? 2 : 0).replace(/0$/,"").replace(/\.$/,"") + "M" : Math.round(n/1024) + "k";
 const lrs = size => [...new Set(D.runs.filter(r => r.size === size).map(r => r.lr))].sort((a,b) => a-b);
+%% if b1 band
 const bcol = B => `var(--b${BS.indexOf(B)})`;
+%% if rnd
+const bcol = B => `color-mix(in oklab, var(--b7) ${(100 * BS.indexOf(B) / (BS.length - 1)).toFixed(0)}%, var(--b0))`;  // 11 batch sizes on the same light-to-dark ramp
+%% end
 
 function header() {
   const c = {}; D.runs.forEach(r => c[r.state] = (c[r.state] || 0) + 1);
