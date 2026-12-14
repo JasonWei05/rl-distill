@@ -106,8 +106,9 @@ def due(root, stem, launched):
     return last + STAGE if late and last < MAX_STEPS else None
 
 
-def due_jobs(band, ladder, cache, launched, sync):
-    """The band's runs to launch now, from the ladder's ledger and the mirrors of its RL and distillation records."""
+def due_jobs(band, ladder, cache, launched, sync, only=None):
+    """The band's runs to launch now, from the ladder's ledger and the mirrors of its RL and distillation records; of the
+    batches `only` (prompts a step) when given: the other batches' runs are held back."""
     data = f"chess_rlm_{band}"
     rls = curves.mirror(cache, data, "rls", [f"*_rnd_{band.upper()}_*"], sync)
     opd = curves.mirror(cache, data, "opd", [f"opd_rnd{band}_*"], sync)
@@ -115,7 +116,7 @@ def due_jobs(band, ladder, cache, launched, sync):
     jobs = []
     for teacher, students in STUDENTS.items():
         for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls, RND_FIRST[teacher], RND_LOW):
-            for student, mb in [(s, mb) for s in students if final for mb in mbs(teacher, run, s)]:
+            for student, mb in [(s, mb) for s in students if final for mb in mbs(teacher, run, s) if not only or mb in only]:
                 steps = due(opd, pair(band, teacher, run, rollouts, student, mb), launched)
                 if steps:
                     jobs.append(job(band, teacher, run, rollouts, student, steps, mb))
@@ -143,6 +144,7 @@ def main(argv=None):
     ap.add_argument("--ladder", required=True, help="drivers/rnd_ladder.py's ledger: the teachers' runs")
     ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/ (the pages' --cache)")
     ap.add_argument("--bands", nargs="+", default=list(RND_BANDS), choices=RND_BANDS)
+    ap.add_argument("--batches", nargs="+", type=int, help="launch only the runs at these prompts a step (default: every batch of a pair)")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the ladder's and the --also pods")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--no-sync", action="store_true", help="read the mirror as it is")
@@ -158,7 +160,7 @@ def main(argv=None):
     also = [(row["tag"], row["gpus"]) for name in a.also for row in map(json.loads, open(name))]
     used, failed = in_use(ladder, ledger, also), []
     for band in a.bands:
-        jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync)
+        jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync, a.batches)
         print(f"{band}: {len(jobs)} runs due ({sum('_s500' not in j['run'] for j in jobs)} continuations); {used} of {a.cap} GPUs in use")
         for g in groups(jobs, PER):
             tag, names = f"chess-rndopd-{band}-g{sum(pod['band'] == band for pod in ledger['pods'])}", [j["run"].rsplit("/", 1)[1] for j in g]

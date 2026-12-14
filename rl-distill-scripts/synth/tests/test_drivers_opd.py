@@ -606,6 +606,9 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
     want = {f"{RO.pair('b1', t, run, r, s, mb)}_s500" for t, students in RO.STUDENTS.items() for run, r in final[t] for s in students
             for mb in RO.mbs(t, run, s)}
     assert len(want) == (4 + 4) + (8 + 2) + (9 + 3) and sum("_mb32_" in w for w in want) == 3 and sum("_mb8_" in w for w in want) == 6
+    RO.main(args + ["--no-sync", "--batches", "128"])  # --batches holds the other batches' runs back
+    out = capsys.readouterr().out
+    assert "b1: 21 runs due" in out and "_mb" not in out
     world.sessions.add("rl-chess-rnd-b1-p0")  # the ladder's pod holds 4 GPUs: with a cap of 6, two one-GPU pods
     RO.main(args + ["--cap", "6", "--launch"])
     ledger = json.load(open(f"{d}/rnd_opd.json"))

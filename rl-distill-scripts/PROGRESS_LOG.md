@@ -59,6 +59,72 @@ where they live), results (numbers with units) and status. Dates and times are U
   88.5 (1.3M), 200m 84.0 -> 91.1 (one run); B2 20m 26.3 -> 49.5, 50m 51.0 -> 71.5, 200m 66.7 -> 75.2. The runs at 128
   and 256 rollouts per update drift 5-12 points below an early peak with the format intact (all_calls and closed_think
   ~0.999, length ~1,200): a small-batch decline, not the format collapse.
+- **Earlier first teacher checkpoint (user 12-14 ~15:32Z: "should we even start distilling even earlier than just 4096
+  rollouts for larger models. for example 2048 for 100M and 1024 for 200M?"; commit fbb41059):** `rl_scale_plan.RND_FIRST`
+  (50m 4,096, 100m 2,048, 200m 1,024 rollouts: about 1.5-1.8k TFLOPs each), `RND_LOW = 1250` (the teacher bins start at
+  1.25k TFLOPs), `rnd_at(size)` (the small-batch cells of the 100m and 200m validate four times a doubling from
+  RND_FIRST), `pick_teachers.picks(planned, root, first, low)`. The small-batch pods were cancelled by job ID at 15:36Z
+  and relaunched as `chess-rnd-<band>-s1` at 15:48Z (W&B ids `rls-<name>-r2` for the 100m / 200m cells); the two run dirs
+  already past 2,048 rollouts (`100m_rnd_B{1,2}_b1x4_n16_lr8e-05_lv`) were removed on S3 first.
+- **Distillation started 12-14 15:49Z:** the fastrl GPU tests passed on the pod at 46b8ec62 (35 passed, 5 skipped; the
+  DONE marker written by hand, test jobs write none). Base teachers into every smaller base first, then the first RL
+  checkpoints; by 18:47Z 26 runs (18 first stages, 6 continued to 1,000 steps, 2 to 1,500) on 12 one-GPU pods. B1, best
+  validation pass@1: 200m base -> 20m 66.6 at step 1,025 (rising), 100m base -> 20m 64.2 at 1,000, 50m base -> 20m 60.0;
+  200m base -> 50m 78.9, -> 100m 83.9; the 200m's first RL checkpoint (1,024 rollouts, batch 8) -> 100m 85.2, -> 50m 79.9.
+  B2: 200m base -> 20m 39.9, -> 50m 60.3, -> 100m 65.3. Pages: https://claude.ai/artifact/GzC8XRFBf7wU4aPdXZifid (B1),
+  https://claude.ai/artifact/Jg4HS4njrXYKxS1vtmNuvu (B2).
+- **Incident 12-14 15:43Z:** `200m_rnd_B2_b128x4_n16_lr5.66e-05_lv` (pod chess-rnd-b2-p6, GPU 3 of node
+  i-0ca885379fd84c18b): CUDA "unspecified launch failure" in `model._replay`; the packer retried it once and it has run
+  since.
+- **Loop fix 12-14 18:53Z (`figs/rnd/pass_loop4.sh`, `figs/rnd/shares.py`):** loop 3's distillation pass refilled to 80
+  GPUs every pass, so the 8 ladder pods still waiting (p7-p10 of both bands) could never get under the RL pass's 72.
+  Loop 4 gives the RL side (with the chess-tpp pods) 72 GPUs first and holds the distillations to 8 while ladder pods
+  wait, then lets them take whatever is free within 80.
+- **RL at 12-14 18:47Z (best smoothed validation pass@1; 7 of 152 runs done, 105 training, 40 waiting):** B1 20m 81.3
+  (4.2M rollouts), 50m 89.5, 100m 88.3, 200m 95.1 (327k rollouts, batch 512); B2 53.5 / 73.9 / 72.9 / 79.9. The
+  small-batch cells lead only at the first budgets (B1 200m at 4,096 rollouts: batch 8 88.5, 16 87.6, 32 and up at most
+  86.7) and then fall: the 50m at batch 16 to 54.8 by 65k rollouts (67.6 before RL), the 100m at batch 16 to 62.3.
+- **Old against new (12-14 17:55Z; `figs/rnd/oldnew_rl.py`, `oldnew_fit.py`):** against the 5B-token bases on the
+  24,800-puzzle bands the new bases start 3-8 points higher except the 50m on B1 (level), and training no longer runs
+  ahead of validation (old: up to +18 points by the end of a ladder, each puzzle seen 2.6 times per 1M rollouts; new: 0
+  to 3 points below, no puzzle repeated).
+- **Smaller distillation batches for the cheap teachers (user 12-14 ~20:40Z; commit 8f8121e2, `rnd_opd.mbs`):** "let's
+  do 32 when we are comparing against 20M RL of 32 or 64 batch size, meaning that would be 50M at 16 or 32, 100M at 8 or
+  16, etc. We can do similar rules for 50M RL comparison ... 8 for base model". Each is a run of its own next to the
+  128-prompt one, the same recipe (4x rate, 500-step stages to 2,000, a validation every 25 steps): 8 prompts a step from
+  a base teacher; from a teacher of its size's two smallest RL batches (50m at 16 or 32 rollouts per update, 100m at 8 or
+  16, 200m at 4 or 8: in compute the 20m's RL at 32 or 64) the student's own smallest RL batch, 32 into the 20m, 16 into
+  the 50m, 8 into the 100m (my extrapolation of the 20m rule, the user's request). Runs `..._rkl4x_mb<prompts>_s<steps>`;
+  the page's batch control and gap chart show every batch. A 500-step stage costs 35k-146k TFLOPs at 128 prompts, about
+  2k-9k at 8. Launched from 21:01Z: 33 first stages were due at once (the 12 base pairs at 8; the 200m's 4- and 8-rollout
+  checkpoints at 32 / 16 / 8). The math line's rule is the same idea (32 prompts, and 8 for the students of the smallest
+  teacher rung; `docs/COMPARISON_STANDARDS.md` on main).
+- **Loop 5 (12-14 20:39Z, `figs/rnd/pass_loop5.sh`, `band_order.py`):** loop 4 served b1 first in every distillation pass,
+  so b2 had 16 runs due and no new pod since 18:30Z; loop 5 serves the band with fewer live distillation GPUs first.
+- **Collapses (12-14 19:30Z, correcting the note above):** 7 of the first 8 finished RL runs were stopped by the collapse
+  rule, all at 8 to 128 rollouts per update, six at the higher rate. `figs/rnd/format_check.py` (W&B val/all_calls and
+  closed_think of 294 old and new ladder runs): the old lenient B1 / B2 ladders never drifted in format (one total
+  collapse in 172 runs, the 20m at batch 4,096 and 1.13e-4); the new strict runs keep the format at 32 rollouts per
+  update and above, and strict and lenient scores differ by at most 1.8 points; six of the 4- to 16-rollout cells lost
+  their environment calls anyway (the 100m on B1 at batch 16 at both rates and at batch 8 at 8e-5; the 50m on B1 and the
+  100m on B2 at batch 16; the 200m on B2 at batch 4). Small-batch RL is less stable than on the old bases at the same
+  batch and rate in every size (median gain at 32-128 rollouts per update, old -> new: 20m +20.1 -> -13.8, 50m +12.2 ->
+  +5.7, 100m +15.2 -> +6.1, 200m +7.1 -> +5.2; equal at 1,024 and above), the higher rate the one that falls. Proposed
+  to the user, not run: the 20m on B2 at batch 128 with the lenient reward, with half the rate, and from the old 5B base.
+- **Exact-law 410m finished 12-14 19:09Z:** loss 0.3986 (rounded-law 410m 0.3995), no-trace puzzles 27.9% pass@1 (27.8%).
+- **ETA (12-14 19:30Z, `figs/rnd/eta_wb.py` from each run's pace in W&B):** the last RL pod (the 50m on B2) ends about
+  20:20Z on 15 Dec; the six waiting pods start between 23:00Z and 05:45Z; a distillation stage takes 1.3-1.5 h into the
+  20m and about 3 h into the 50m or 100m.
+- **The small distillation batches fail at the 4x rate (12-14 22:30Z); held.** The first four runs (B2, validation
+  pass@1, start -> latest): 200m base at 8 prompts a step into the 20m 26.3 -> 18.0 (step 250), into the 50m 51.1 -> 45.9
+  (step 75), into the 100m 58.9 -> 53.5 (step 125); the 200m at 1,024 rollouts at 32 prompts a step into the 20m 26.3 ->
+  25.4 (step 450, never above 29.0), where the 128-prompt run of the same pair is at 30.6 after 25 steps and 38.9 at its
+  best. The earlier distillations at 32 prompts a step ran at 1x OPD_LR (`plans/opd_plan.py`; old models, B1 and B2, 134
+  pairs): none ended below its start, and at equal prompts they were 1-4 points above the 128-prompt runs. So the rate,
+  not the batch, is what fails. `rnd_opd.py --batches` (launch only the runs at these prompts a step) and
+  `figs/rnd/pass_loop6.sh` (`--batches 128`; loop 5 stopped 22:37Z) hold the 35 smaller-batch runs not yet launched; the
+  four launched ones run out their stage. Proposed to the user: the rate in proportion to the batch (32 prompts 1x
+  OPD_LR, 16 prompts 0.5x, 8 prompts 0.25x: the 128-prompt recipe's rate per prompt), new run names; not launched.
 - **Then (as the teachers finish):** distillation with the standard recipe of the redone B1-B3 comparisons (exact
   full-vocabulary reverse KL at 4x lr, batch 128, 500-step stages to 2,000 while the best is in a stage's last 200
   steps) from the larger sizes' RL checkpoints into the smaller bases, compared with direct RL at equal total compute.
