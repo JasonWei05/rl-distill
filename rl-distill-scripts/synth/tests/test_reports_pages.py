@@ -440,7 +440,9 @@ def test_rounded_law_distillation_page(tmp_path):
     fake_run(opd, f"{base}_s500", [[0, 0.3], [250, 0.4], [500, 0.5]], complete="max_steps")
     fake_run(opd, f"{base}_s1000", [[0, 0.3], [250, 0.4], [500, 0.5], [750, 0.55]])  # the continuation, still running
     fake_run(opd, f"{ckpt}_s500", [[0, 0.3], [250, 0.45]])
-    fake_run(opd, f"{base}_mb8_s500", [[0, 0.3], [250, 0.35]])  # the base teacher at 8 prompts a step: its own run
+    small = "opd_rndb1_50m_base_to_20m_rkl0.25x_mb8_s500"
+    fake_run(opd, small, [[0, 0.3], [250, 0.35]])  # the base teacher at 8 prompts a step: its own run, at a sixteenth of the rate
+    fake_run(opd, f"{base}_mb8_s500", [[0, 0.3], [250, 0.2]])  # the first run at 8 prompts, at the 4x rate: not shown
     fake_run(opd, "opd_b3_50m5B_base_to_20m5B_mb32", [[0, 0.3]])  # another experiment's run in the same dir: not this page's
     out = str(tmp_path / "rnd_opd_b1.html")
     opd_report.main(["b1", "--rnd", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
@@ -448,8 +450,8 @@ def test_rounded_law_distillation_page(tmp_path):
     assert "<title>Rounded-law RL vs distillation B1</title>" in html and "chess_rlm_b1" in html and "%% " not in html and "__BAND" not in html
     assert "reverse KL" in html and "PG-k1" not in html and '$("mbSeg").hidden = MBS.length < 2' in html and "mb 32 + 128" not in html
     runs = {r["name"]: r for r in data["runs"]}
-    assert set(runs) == {f"{base}_s1000", f"{ckpt}_s500", f"{base}_mb8_s500"}
-    assert (runs[f"{base}_mb8_s500"]["mb"], runs[f"{base}_mb8_s500"]["target"], runs[f"{base}_mb8_s500"]["lr"]) == (8, 500, 4 * opd_plan.OPD_LR["20m"])
+    assert set(runs) == {f"{base}_s1000", f"{ckpt}_s500", small}
+    assert (runs[small]["mb"], runs[small]["target"], runs[small]["lr"]) == (8, 500, 0.25 * opd_plan.OPD_LR["20m"])
     one = runs[f"{base}_s1000"]
     assert (one["teacher"], one["student"], one["mb"], one["lr"], one["target"], one["done"], one["tr"], one["ttf"]) == (
         "50m", "20m", 128, 4 * opd_plan.OPD_LR["20m"], 1000, False, 0, 0.0) and one["curve"][-1][0] == 750

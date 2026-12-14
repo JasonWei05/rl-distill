@@ -14,7 +14,9 @@ KL, at 4x the on-policy distillation rate (plans/opd_plan.py OPD_LR: 6.4e-4 for 
 (300 puzzles x 32 samples: val/score, and val/rkl from code a9c713af on) every 25 steps with the weights kept.
 
 Smaller batches for the cheap teachers (user, 2026-12-14; mbs), each a run of its own next to the 128-prompt one, the
-same recipe otherwise: 8 prompts a step from a base teacher; and from a teacher of its size's two smallest RL batches
+same recipe at the rate in proportion to the batch (rate: 1x OPD_LR at 32 prompts a step, 0.5x at 16, 0.25x at 8; runs
+named _rkl<rate>x_mb<prompts>; the first four, at the 4x rate and named _rkl4x_mb<prompts>, fell below the student's
+start and are no pair's run): 8 prompts a step from a base teacher; and from a teacher of its size's two smallest RL batches
 (those equal in compute to the 20m's RL at 32 or 64 rollouts an update, a size costing about twice the one before: the
 50m at 16 or 32, the 100m at 8 or 16, the 200m at 4 or 8) the batch of the student's own smallest RL rung: 32 into the
 20m, 16 into the 50m, 8 into the 100m. So a distilled student has points where its own RL's smallest batches do.
@@ -74,11 +76,20 @@ def mbs(teacher, run, student):
     return (MB, SMALL[0] >> SIZES.index(student)) if small else (MB,)
 
 
+def rate(mb):
+    """The rate over OPD_LR at mb prompts a step: LR_X at MB and in proportion to the batch below it (1x at 32 prompts,
+    0.5x at 16, 0.25x at 8), the 128-prompt recipe's rate per prompt. At LR_X the smaller batches fell below the
+    student's start (B2, 2026-12-14: the 20m from the 200m's base at 8 prompts 26.3 -> 18.0 in 250 steps, at 32 prompts
+    from the 200m at 1,024 rollouts never above 29.0 where the 128-prompt run reached 38.9); the earlier distillations
+    at 32 prompts ran at 1x (plans/opd_plan.py), none of 134 ending below its start."""
+    return LR_X * mb / MB
+
+
 def pair(band, teacher, run, rollouts, student, mb=MB):
     """A pair's run-name stem: the teacher size's checkpoint at `rollouts` of its RL run `run` (its base when run is
     BASE) into the student size's base, at mb prompts a step."""
     cell = "base" if run == "BASE" else f"{curves.teacher_cell(run)}_r{rollouts:08d}"
-    return f"opd_rnd{band}_{teacher}_{cell}_to_{student}_rkl4x" + (f"_mb{mb}" if mb != MB else "")
+    return f"opd_rnd{band}_{teacher}_{cell}_to_{student}_rkl{rate(mb):g}x" + (f"_mb{mb}" if mb != MB else "")
 
 
 def job(band, teacher, run, rollouts, student, steps, mb=MB):
@@ -88,7 +99,7 @@ def job(band, teacher, run, rollouts, student, steps, mb=MB):
     out = f"runs/{data}/opd/{name}"
     return {"run": out, "done": "COMPLETE.json", "inputs": [rnd_base(student), ckpt], "share": 1.0, "gpus": 1, "cmds": [[
         "fastrl.py", "--base", rnd_base(student), "--teacher", ckpt, "--data", f"data/{data}", "--out", out, "--batch", str(mb),
-        "--minibatches", "1", "--n", "1", "--micro", str(NODE_MICRO[student]), "--lr", f"{LR_X * OPD_LR[student]:g}", "--seed", "0",
+        "--minibatches", "1", "--n", "1", "--micro", str(NODE_MICRO[student]), "--lr", f"{rate(mb) * OPD_LR[student]:g}", "--seed", "0",
         "--steps", str(steps), "--val-rollouts", str(VAL_EVERY * mb), "--val-n", "32", "--save-val-ckpts",
         "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", str(KV_GB),
         "--distill-loss", "rkl", "--wandb-project", "synth-chess-opd", "--wandb-id", name]]}

@@ -553,11 +553,13 @@ def test_rnd_opd_job_is_the_rkl4x_recipe():
     c = base["cmds"][0]
     assert base["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl4x_s500") and base["inputs"] == ["chess/bases/cot410tpp_rnd_20m@1875", "chess/bases/cot410tpp_rnd_200m@1875"]
     assert c[c.index("--lr") + 1] == "0.00064" and c[c.index("--teacher") + 1] == "chess/bases/cot410tpp_rnd_200m@1875" and c[c.index("--micro") + 1] == "16"
-    small = RO.job("b1", "200m", "BASE", 0, "20m", 500, 8)  # the same recipe at 8 prompts a step: still a validation every 25 steps
+    small = RO.job("b1", "200m", "BASE", 0, "20m", 500, 8)  # at 8 prompts a step: the rate in proportion (0.25 x 1.6e-4), still a validation every 25 steps
     c8 = small["cmds"][0]
-    assert small["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl4x_mb8_s500") and c8[c8.index("--wandb-id") + 1] == "opd_rndb1_200m_base_to_20m_rkl4x_mb8_s500"
-    assert (c8[c8.index("--batch") + 1], c8[c8.index("--val-rollouts") + 1]) == ("8", "200")
-    assert [x for x, y in zip(c, c8) if x != y] == [base["run"], "128", "3200", "opd_rndb1_200m_base_to_20m_rkl4x_s500"]  # nothing else differs
+    assert small["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl0.25x_mb8_s500") and c8[c8.index("--wandb-id") + 1] == "opd_rndb1_200m_base_to_20m_rkl0.25x_mb8_s500"
+    assert (c8[c8.index("--batch") + 1], c8[c8.index("--val-rollouts") + 1], c8[c8.index("--lr") + 1]) == ("8", "200", "4e-05")
+    assert [x for x, y in zip(c, c8) if x != y] == [base["run"], "128", "0.00064", "3200", "opd_rndb1_200m_base_to_20m_rkl4x_s500"]  # nothing else differs
+    c16 = RO.job("b2", "200m", "BASE", 0, "50m", 500, 16)["cmds"][0]  # the 50m at 16 prompts: 0.5 x 1.13e-4
+    assert (c16[c16.index("--lr") + 1], c16[c16.index("--wandb-id") + 1]) == ("5.65e-05", "opd_rndb2_200m_base_to_50m_rkl0.5x_mb16_s500")
 
 
 def test_rnd_opd_batches():
@@ -571,7 +573,9 @@ def test_rnd_opd_batches():
     large = [("50m", cell("50m", 4)), ("100m", cell("100m", 2)), ("200m", cell("200m", 1)), ("200m", cell("200m", 256))]  # the next batch up, and the largest
     assert all(RO.mbs(t, run, s) == (128,) for t, run in large for s in RO.STUDENTS[t])
     assert cell("200m", 1, 4) == RSP.rnd_small_name("200m", "b1", 4, 8e-5) and cell("50m", 1) == RSP.rnd_small_name("50m", "b1", 16, 8e-5)
-    assert RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m", 8) == "opd_rndb1_200m_b1x4n4_lr8e-05_r00001024_to_100m_rkl4x_mb8"
+    assert RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m", 8) == "opd_rndb1_200m_b1x4n4_lr8e-05_r00001024_to_100m_rkl0.25x_mb8"
+    assert RO.pair("b1", "50m", cell("50m", 1), 4096, "20m", 32) == "opd_rndb1_50m_b1x4_lr8e-05_r00004096_to_20m_rkl1x_mb32"
+    assert [RO.rate(mb) for mb in (128, 32, 16, 8)] == [4, 1, 0.5, 0.25]  # the 128-prompt recipe's rate per prompt
     assert RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m", 128) == RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m")
 
 
