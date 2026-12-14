@@ -40,11 +40,25 @@ where they live), results (numbers with units) and status. Dates and times are U
   batches stopping at 2^18 rollouts per prompt per update), validation four times per doubling on the 300 validation
   puzzles x 32, every validation's weights kept; 64 runs a band, runs `runs/chess_rlm_<band>/rls/<size>_rnd_<BAND>_<cell>_lv`,
   W&B synth-chess-rls. Packed as pack_ladder.py packs (11 four-GPU pods a band, `chess-rnd-<band>-p<k>`), launched in
-  passes under the 32-GPU cap, the bands in turn, a pod once its bases are on S3.
+  passes under the GPU cap (32, then 80: below), the bands in turn, a pod once its bases are on S3.
 - **Strict reward:** `fastrl --reward strict` (commit bea788cb of branch jiahaoz-strict, ported): a response scores
   only if it solves the puzzle and is well-formed (`tasks.Chess.well_formed`: the think block closed once, exactly one
   complete move before every `<call_env>`, nothing after the last); validation keeps the score, val/strict is logged.
   2,000 SFT training traces and 937 / 937 validation traces are well-formed; five corruptions of each are not.
+- **Small-batch cells (user 12-14 ~15:20Z: "let's add the smaller batch sizes. if we go less than 16, then just use
+  that group size"):** one prompt per update for the 50m (16 rollouts per update), the 100m (16, 8) and the 200m (16,
+  8, 4), the group below 16 being the batch (`fastrl --n 8 | 4`); both rates, both bands, 4,096 steps (262k / 131k /
+  66k rollouts); `rl_scale_plan.rnd_small_plans`, 24 runs `<size>_rnd_<BAND>_b1x4_n<n>_lr<lr>_lv`, pods
+  `chess-rnd-<band>-s0` (4 GPUs, three runs a GPU), launched 15:22Z. The teacher picker and the pages parse `_n<k>_`.
+- **GPU cap 80 (user 12-14 ~15:25Z; was 32):** `figs/rnd/pass_loop3.sh`: RL up to 72 GPUs, the distillations up to 80.
+  At 15:25Z: 16 RL pods (64 GPUs), the exact-law 410m (8) and the fastrl GPU-test pod `chess-rnd-gate` (code 46b8ec62).
+- **Distillation code:** `drivers/rnd_opd.py` (46b8ec62; val/rkl ported in 51f08f99), pages `reports/ladder_report.py
+  --rnd`, `reports/opd_report.py --rnd`; RL pages https://claude.ai/artifact/Pg9P3AZjgjjNmgzRQQyYpz (B1) and
+  https://claude.ai/artifact/ACXYjPWkTVYpau133bMRQK (B2).
+- **RL so far (12-14 14:47Z, validation pass@1, before RL -> frontier):** B1 20m 45.7 -> 78.3 (3.1M rollouts), 50m 67.5 ->
+  88.5 (1.3M), 200m 84.0 -> 91.1 (one run); B2 20m 26.3 -> 49.5, 50m 51.0 -> 71.5, 200m 66.7 -> 75.2. The runs at 128
+  and 256 rollouts per update drift 5-12 points below an early peak with the format intact (all_calls and closed_think
+  ~0.999, length ~1,200): a small-batch decline, not the format collapse.
 - **Then (as the teachers finish):** distillation with the standard recipe of the redone B1-B3 comparisons (exact
   full-vocabulary reverse KL at 4x lr, batch 128, 500-step stages to 2,000 while the best is in a stage's last 200
   steps) from the larger sizes' RL checkpoints into the smaller bases, compared with direct RL at equal total compute.
