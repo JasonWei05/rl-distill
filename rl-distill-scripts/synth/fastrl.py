@@ -4,7 +4,8 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
 - Prompts are drawn in verl's order: a RandomSampler seeded with --seed over the train split, drop_last batches.
 - rl.n samples per prompt at temperature 1 from the fp16 policy (model.Decoder); the log-prob and entropy of every
   sampled token are kept (the behaviour policy for TIS).
-- Reward: the task's judge score (maze: a shortest path to the goal; sudoku: a valid completed grid).
+- Reward: the task's judge score (maze: a shortest path to the goal; sudoku: a valid completed grid), or with --reward another of
+  its outcomes (chess strict: only well-formed responses score).
 - GRPO advantage: (r - group mean) / (group unbiased std + 1e-6). A group whose samples all score the same has zero
   advantages and no gradient: it is sampled and judged but left out of the update's forward and backward passes
   (trained), and its tokens still count in the mini-batch's token mean. The training TFLOPs count sampling for every
@@ -437,13 +438,13 @@ class Trainer:
         out = self.task.judge(tok, parsed, torch.arange(len(prompts), device="cuda").repeat_interleave(n))
         plen = None if script is None else script["plen"]
         if self.teacher is None:
-            adv = grpo_advantage(out["score"], n)[:, None] * mask
+            adv = grpo_advantage(out[self.a.reward], n)[:, None] * mask
         elif self.loss() != "k1":  # the loss is the update's exact KL; a nonzero "advantage" only marks every row trained
             adv = mask.float()
         else:
             k1 = (logp - self.teacher_logprobs(prompts, tok, mask, plen)) * mask
             adv = -k1.clamp(-K1_CLIP, K1_CLIP)
-        g = out["score"].view(-1, n)
+        g = out[self.a.reward].view(-1, n)
         groups = torch.stack([(g.min(1).values == g.max(1).values) & (g.max(1).values <= 0),
                               (g.min(1).values == g.max(1).values) & (g.min(1).values >= 1),
                               g.min(1).values != g.max(1).values]).float().mean(1)  # all zero, all one, mixed
@@ -585,6 +586,8 @@ def parser():
                     "fraction of it at --steps (module docstring)")
     ap.add_argument("--val-n", type=int, help="instead of rl.val_n: samples per validation puzzle")
     ap.add_argument("--save-val-ckpts", action="store_true", help="keep the weights of every validation in ckpts/r<rollouts>/")
+    ap.add_argument("--reward", default="score", help="the judge's outcome to train on (chess strict: the score of "
+                    "responses in the SFT traces' layout only, tasks.Chess.well_formed); validation keeps the score")
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "
                     "of the first validation's score")
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")

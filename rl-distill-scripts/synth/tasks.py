@@ -374,7 +374,7 @@ class Chess:
 
     WORDS = ("<bos>", "<eos>", "<unk>", *"KQRBNP", *(f + r for f in FILES for r in RANKS), "x", "=", "+", "#", "O-O", "O-O-O",
              ".", "...", "<T>", "</T>", "<sep>", "<call_env>")
-    OUTCOMES = ("closed_think", "first_move", "all_calls")
+    OUTCOMES = ("closed_think", "first_move", "all_calls", "strict")
     PAD, EOS, MAX_CALLS, MAX_PROMPT, BLOCK = 0, 1, 6, 512, 3072  # their max_env_calls, prompt filter, SFT block
     HF_FILES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chess_hf")
     SPLITS, STEP = ("test", "dev", "val", "train", "rl"), 10 ** 7  # example seeds: split k's i-th example is k * STEP + i
@@ -520,7 +520,17 @@ class Chess:
             out["closed_think"].append("</T>" in text)
             out["first_move"].append(bool(uci) and uci[0] == gt[0])
             out["all_calls"].append(len(moves) == len(gt))
+            out["strict"].append(out["score"][-1] and self.well_formed(row))
         return {k: torch.tensor(v, dtype=torch.float32, device=resp.device) for k, v in out.items()}
+
+    def well_formed(self, row):
+        """The SFT traces' layout in the model's own tokens: the think block closed once, then exactly one complete move
+        before every <call_env> and nothing after the last one (the score's fallback to a segment's last move not needed)."""
+        *segments, tail = (self.decode(part).split() for part in _split([t for t in row if t < ENV], self.CALL))
+        if not segments or tail or segments[0].count("</T>") != 1 or any("<T>" in seg for seg in segments):
+            return False
+        answers = [segments[0][segments[0].index("</T>") + 1:], *segments[1:]]
+        return all(len(words) == 1 and _complete(words[0]) for words in answers)
 
     def decode(self, ids):
         """Their LanTokenizerSFT.decode: <bos> / <eos> dropped, the pieces of each move glued greedily into one word."""

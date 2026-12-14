@@ -8,10 +8,13 @@ rlval = its val puzzles. Rows are built with the base config's task exactly as d
 
     python datagen/rl_band_data.py --base-data /tmp/synth/data/chess_cot410_noinj --bands /tmp/jw_chess/rl_bands --band B1 \
         --out /tmp/synth/data/chess_rlb_b1
+    python datagen/rl_band_data.py --base-data /tmp/synth/data/chess_cot410tpp_noinj --bands /tmp/jw_chess_1m/B1 --band B1 \
+        --out /tmp/synth/data/chess_rlm_b1   # rl_bands_1m.py's 2^20 train / 300 val puzzles of a band
 
 An --out that holds meta.json is left as it is: the script exits.
 """
 import argparse
+import multiprocessing
 import os
 import shutil
 import sys
@@ -37,6 +40,14 @@ def rows(task, df, split, R):
     return np.stack(out), infos
 
 
+def rows_in_parallel(task, df, split, R, workers, chunk=2000):
+    """rows() over `workers` processes, the rows in df's order (a 2^20-puzzle band takes hours in one process)."""
+    parts = [(task, df.iloc[i:i + chunk], split, R) for i in range(0, len(df), chunk)]
+    with multiprocessing.get_context("fork").Pool(workers) as pool:
+        done = pool.starmap(rows, parts)
+    return np.concatenate([arr for arr, _ in done]), [info for _, infos in done for info in infos]
+
+
 def band_config(cfg, name, n_val):
     """The base config cfg renamed, its rl section on the band's splits: validation on all n_val val puzzles (stride 1),
     16 samples each, every 10 steps; early stop after 15 validations in a row below the best, a tie resetting the count;
@@ -49,9 +60,11 @@ def band_config(cfg, name, n_val):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base-data", required=True)
-    ap.add_argument("--bands", required=True, help="rl_bands.py's or rl_bands_eq.py's output dir (train.csv, val.csv)")
+    ap.add_argument("--bands", required=True, help="rl_bands.py's or rl_bands_eq.py's output dir (train.csv, val.csv), or a band's "
+                    "dir of rl_bands_1m.py (train.parquet, val.parquet)")
     ap.add_argument("--band", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--workers", type=int, default=1, help="processes building the rows")
     a = ap.parse_args()
     if os.path.exists(os.path.join(a.out, "meta.json")):
         sys.exit(f"{a.out}/meta.json exists: a data dir is not rebuilt in place, give another --out")
@@ -62,13 +75,15 @@ def main():
     splits = {"test": meta["splits"]["test"]}
     shutil.copy(os.path.join(a.base_data, "test.npy"), os.path.join(a.out, "test.npy"))
     n = {}
-    for split, csv in (("rl", "train.csv"), ("rlval", "val.csv")):
-        df = pd.read_csv(os.path.join(a.bands, csv))
-        df = df[df._bin == a.band]
-        arr, infos = rows(task, df, split, R)
+    for split, name in (("rl", "train"), ("rlval", "val")):
+        path = os.path.join(a.bands, name)
+        path += ".parquet" if os.path.exists(path + ".parquet") else ".csv"  # rl_bands_1m.py's <band>/ dir: parquet, a band column
+        df = pd.read_parquet(path) if path.endswith(".parquet") else pd.read_csv(path)
+        df = df[(df._bin if "_bin" in df else df.band) == a.band]
+        arr, infos = rows(task, df, split, R) if a.workers == 1 else rows_in_parallel(task, df, split, R, a.workers)
         assert arr.shape[1] == meta["width"], (arr.shape, meta["width"])
         np.save(os.path.join(a.out, f"{split}.npy"), arr)
-        splits[split] = {"n": len(arr), "band": a.band, "source": os.path.join(a.bands, csv), "stats": summary(infos)}
+        splits[split] = {"n": len(arr), "band": a.band, "source": path, "stats": summary(infos)}
         n[split] = len(arr)
     cfg = band_config(cfg, os.path.basename(a.out.rstrip("/")), n["rlval"])
     write_json(os.path.join(a.out, "meta.json"), {**meta, "config": cfg, "splits": splits, "base_data": a.base_data})

@@ -1,4 +1,4 @@
-"""The RL launch drivers (drivers/: pods, ev_sweep, racer, pack_ladder, split_pods) against fakes. subprocess is stubbed for
+"""The RL launch drivers (drivers/: pods, ev_sweep, racer, pack_ladder, split_pods, rnd_ladder) against fakes. subprocess is stubbed for
 every test, so no launcher, aws, kubectl, tmux or scale-train command leaves it; state and supervisor dirs are tmp dirs
 (the sweep's cache is in its state dir). No GPU: pytest --noconftest tests/test_drivers_rl.py runs it on a machine
 without one."""
@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SYNTH = os.path.dirname(HERE)
 sys.path.insert(0, SYNTH)
 
-from drivers import ev_sweep as E, pack_ladder as K, paths, pods, racer as R, split_pods as S  # noqa: E402
+from drivers import ev_sweep as E, pack_ladder as K, paths, pods, racer as R, rnd_ladder as L, split_pods as S  # noqa: E402
 from plans import rl_scale_plan as P  # noqa: E402
 
 LAUNCH_ENV = ("CODE_REF", "TAG", "GPUS", "PLAN", "ALLOW_BORROWING", "DEADLINE_HOURS")
@@ -186,7 +186,7 @@ def test_the_launcher_is_read_on_demand(tmp_path, monkeypatch):
         m.supervisors()
 
 
-@pytest.mark.parametrize("mod", ["paths", "pods", "ev_sweep", "racer", "pack_ladder", "split_pods"])
+@pytest.mark.parametrize("mod", ["paths", "pods", "ev_sweep", "racer", "pack_ladder", "split_pods", "rnd_ladder"])
 def test_import_does_nothing(mod, world, tmp_path, monkeypatch):
     """Importing a driver runs no command and writes nothing, the scripts only run under __main__, and none names a
     checkout: the synth dir is the file's own."""
@@ -975,3 +975,66 @@ def test_split_pods_launches_nothing_twice(d, world):
     world.fail = set()
     S.main(args)
     assert len(world.launched) == 16 and len(world.spawned) == 1 and len(os.listdir(f"{d}/plans")) == 4
+
+
+# ---- rnd_ladder ----
+
+def test_rnd_runs_are_the_band_ladders_from_the_rounded_law_bases():
+    for band in P.RND_BANDS:
+        new, old = K.runs(band, rnd=True), K.runs("b2")
+        assert len(new) == len(old) == 64
+        for r, o in zip(new, old):
+            c, w = r["job"]["cmds"][0], o["job"]["cmds"][0]
+            assert r["name"] == P.rnd_name(r["size"], band, r["p"], r["lr"]) and c[-2:] == ["--reward", "strict"] and len(c) == len(w) + 2
+            assert {k: r[k] for k in ("size", "p", "lr", "budget", "share", "h")} == {k: o[k] for k in ("size", "p", "lr", "budget", "share", "h")}
+            assert {w[i - 1] for i, (x, y) in enumerate(zip(c, w)) if x != y} == {"--base", "--data", "--out", "--wandb-id"}
+            assert r["job"]["inputs"] == [c[c.index("--base") + 1]] == [P.rnd_base(r["size"])] and r["job"]["run"] == c[c.index("--out") + 1]
+            assert c[c.index("--data") + 1] == f"data/chess_rlm_{band}" and r["job"]["run"] == f"runs/chess_rlm_{band}/rls/{r['name']}"
+
+
+def test_rnd_ladders_take_the_bands_in_turn():
+    packed = L.ladders("/state", ["b1", "b2"])
+    assert [p["tag"] for p in packed] == [f"chess-rnd-{b}-p{k}" for k in range(11) for b in ("b1", "b2")]
+    for band in ("b1", "b2"):
+        mine = [p for p in packed if p["band"] == band]
+        assert sorted(r["run"] for p in mine for r in p["rows"]) == sorted(P.rnd_plans(band)) and [p["h"] for p in mine] == sorted((p["h"] for p in mine), reverse=True)
+        for p in mine:
+            assert p["path"] == f"/state/plans/{p['tag']}.json" and p["plan"]["data"] == [f"chess_rlm_{band}"] and len(S.gpu_groups(p["plan"])) == p["gpus"] <= 4
+            assert [j["run"].rsplit("/", 1)[1] for j in p["plan"]["jobs"]] == [r["run"] for r in p["rows"]] and all(len(j["cmds"]) == 1 for j in p["plan"]["jobs"])
+
+
+def test_rnd_ladder_passes_keep_to_the_cap_and_wait_for_bases(d, world, tmp_path, capsys):
+    args = ["--state-dir", d, "--code-ref", CODE]
+    L.main(args)  # a dry pass prints the pods and writes nothing
+    assert os.listdir(d) == [] and not world.launched and "waits for" in capsys.readouterr().out
+    base = {size: f"{paths.S3}/{P.rnd_base(size)}/config.json" for size in P.BAND_LRS}
+    world.s3 |= {base["20m"], base["50m"]}
+    world.sessions.add("rl-chess-tpp-x")  # 8 GPUs of another ledger are in use; chess-tpp-y has finished
+    also = tmp_path / "also.jsonl"
+    also.write_text('{"tag": "chess-tpp-x", "gpus": 8}\n{"tag": "chess-tpp-y", "gpus": 8}\n')
+    args += ["--also", str(also), "--cap", "20", "--launch"]
+    L.main(args)
+    ledger = json.load(open(f"{d}/rnd_ladder.json"))
+    small = [p for p in ledger["pods"] if {r["size"] for r in p["rows"]} <= {"20m", "50m"}]
+    assert ledger["code"] == CODE and [p["tag"] for p in ledger["pods"]] == [p["tag"] for p in L.ladders(d, ["b1", "b2"])]
+    assert [x["TAG"] for x in world.launched] == [p["tag"] for p in small[:3]] == [p["tag"] for p in ledger["pods"] if p["launched"]]
+    assert sum(p["gpus"] for p in small[:3]) == 12  # 8 + 12 = the cap
+    assert all((x["ALLOW_BORROWING"], x["CODE_REF"], x["DEADLINE_HOURS"], x["GPUS"]) == ("true", CODE, "120", "4") for x in world.launched)
+    for p in L.ladders(d, ["b1", "b2"]):
+        assert json.load(open(p["path"])) == p["plan"]
+    L.main(args)  # the cap is full: nothing more
+    assert len(world.launched) == 3
+    world.sessions.discard(f"rl-{small[0]['tag']}")  # a pod finishes and every base is exported: the next pod in ledger order
+    world.s3 |= set(base.values())
+    L.main(args)
+    left = [p["tag"] for p in ledger["pods"] if not p["launched"]]
+    assert [x["TAG"] for x in world.launched[3:]] == left[:1] and json.load(open(f"{d}/rnd_ladder.json"))["pods"][0]["launched"]
+    world.fail.add(left[1])  # the launcher refuses a pod: the pass says so and the next one tries it again
+    world.sessions.discard("rl-chess-tpp-x")
+    with pytest.raises(SystemExit, match=f"not submitted: {left[1]}"):
+        L.main(args)
+    after = {p["tag"]: p["launched"] for p in json.load(open(f"{d}/rnd_ladder.json"))["pods"]}
+    assert not after[left[1]] and after[left[2]] and after[left[3]] and [x["TAG"] for x in world.launched[4:]] == left[1:4]  # 12 + 8 GPUs
+    with pytest.raises(SystemExit, match="was launched at code"):
+        L.main(["--state-dir", d, "--code-ref", "ffff0000", "--launch"])
+

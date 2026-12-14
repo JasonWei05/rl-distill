@@ -223,6 +223,21 @@ def test_scripted_decoder_follows_their_rollout(d):
         assert diff.mean() < 4e-3 and diff.max() < 0.5
 
 
+def test_strict_is_the_sft_traces_layout(d):
+    """well_formed (fastrl --reward strict): every SFT trace's response is; not one whose think block is never closed or
+    closed twice, with a second move before a <call_env>, without the move, or with a move after the last <call_env>."""
+    task = d.task
+    x, plen = sft.joined(d.split("train")[:300], task.slot, d.prompt_len)
+    for row, p in zip(x, plen):
+        resp = [int(t) for t in row[p:] if t]
+        close, call = resp.index(task.T_END), resp.index(task.CALL)
+        move = resp[close + 1:call]  # the first answer: the tokens of one complete move
+        assert task.well_formed(resp) and move
+        for bad in (resp[:close] + resp[close + 1:], resp[:close] + [task.T_END] + resp[close:], resp[:call] + move + resp[call:],
+                    resp[:close + 1] + resp[call:], [t for t in resp if t > task.EOS] + move):
+            assert not task.well_formed(bad)
+
+
 @gpus(1)
 def test_released_model_scores_on_the_benchmark(d):
     """The released 20m model's pass@1 on B1 (their protocol) is in the range a CPU re-implementation of their rollout

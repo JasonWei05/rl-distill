@@ -15,6 +15,42 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-14 — rounded-law models: RL against distillation on the 2^20-puzzle B1 and B2 bands, strict format reward (RL ladders launched)
+
+- **Goal (user, /goal 12-14 ~04:50Z):** "after we get the rounded law final models, let's SFT them using traces from
+  rounded law 410M. Once that is finish look at what tmux session claude session scaling-ablation did with rl vs
+  distill. Can you start doing that same process we've been doing on the SFTed rounded law 20M, 50M, 100M, and 200M
+  using the new 1M + sized B1 and B2 dataset and do the full rl vs distill comparison scaling batch size using two
+  lrs. ... a stricter format reward ... all new rl runs only get the reward when the proper format is used with
+  closing thinking and then doing the answer and only parse between the closed think token and the env token."
+- **Bases:** the rounded-law models (entry 2026-12-12: the law of the step and the rate rounded to a factor of 2 and to
+  the sqrt-2 ladder; 20m 64k / 2e-3, 50m 128k / 2e-3, 100m 256k / 2e-3, 200m 512k / 1.41e-3, seed 0), SFT'd on the
+  cot410tpp traces of the rounded-law 410m (512k / 1.41e-3) at their pretraining rates, step 1875 exported by
+  `figs/tpp100/export_base.sh` to `chess/bases/cot410tpp_rnd_<size>@1875`.
+- **Data:** `data/chess_rlm_b1`, `data/chess_rlm_b2`: 2^20 train and 300 validation puzzles a band (B1 rating 800-1199,
+  B2 1200-1599) from the Lichess puzzle database, none in the SFT pool or the benchmark, none from a 2022 game, FENs
+  unique; quality tiers 0 and 1 (RatingDeviation <= 90). Built from the games the scaling-ablation session fetched
+  (`/tmp/jw_chess_1m/games`; its build waits on a B3 decision, and B1 and B2 do not depend on it):
+  `datagen/rl_bands_1m.py build --bands B1 B2` (that session's script, with --bands) -> parquet, also at
+  `chess/rl_bands_1m/<band>/` on S3; `datagen/rl_band_data.py --workers 96` (parquet input, parallel rows, the same
+  bytes as one process) on the `chess_cot410tpp_noinj` config. rl.npy is 3.2 GB a band.
+- **RL ladders (`plans/rl_scale_plan.py` rnd_plans, `drivers/rnd_ladder.py`):** the band ladders' protocol: 4 sizes x
+  2 rates (20m 8e-5, 1.13e-4; 50m and 100m 5.66e-5, 8e-5; 200m 4e-5, 5.66e-5) x 8 batch sizes (32 to 4,096 rollouts
+  per update; 16 rollouts a puzzle, 4 updates a step), to the standard budgets (8M / 4M / 2M / 1M rollouts, small
+  batches stopping at 2^18 rollouts per prompt per update), validation four times per doubling on the 300 validation
+  puzzles x 32, every validation's weights kept; 64 runs a band, runs `runs/chess_rlm_<band>/rls/<size>_rnd_<BAND>_<cell>_lv`,
+  W&B synth-chess-rls. Packed as pack_ladder.py packs (11 four-GPU pods a band, `chess-rnd-<band>-p<k>`), launched in
+  passes under the 32-GPU cap, the bands in turn, a pod once its bases are on S3.
+- **Strict reward:** `fastrl --reward strict` (commit bea788cb of branch jiahaoz-strict, ported): a response scores
+  only if it solves the puzzle and is well-formed (`tasks.Chess.well_formed`: the think block closed once, exactly one
+  complete move before every `<call_env>`, nothing after the last); validation keeps the score, val/strict is logged.
+  2,000 SFT training traces and 937 / 937 validation traces are well-formed; five corruptions of each are not.
+- **Then (as the teachers finish):** distillation with the standard recipe of the redone B1-B3 comparisons (exact
+  full-vocabulary reverse KL at 4x lr, batch 128, 500-step stages to 2,000 while the best is in a stage's last 200
+  steps) from the larger sizes' RL checkpoints into the smaller bases, compared with direct RL at equal total compute.
+
+---
+
 ## 2026-12-12 — chess base models at 100 tokens per non-embedding parameter: lr sweeps, 200m, 410m, new search traces, SFT (done); the step and rate law (running)
 
 - **Goal (user, /goal 12-12 ~07:00Z):** every size trains on 100 tokens per non-embedding parameter at 0.5M tokens a
@@ -177,6 +213,20 @@ where they live), results (numbers with units) and status. Dates and times are U
   `_b79` 80, `_b146` 147, `_b255` 256, `_b423` 416, `_b709` 720; the rows hold every step of the size's budget): 5m
   29k tokens at 3.11e-3, 10m 52k at 2.65e-3, 20m 79k at 2.36e-3, 50m 146k at 2.00e-3, 100m 255k at 1.71e-3, 200m 423k
   at 1.49e-3, 410m 709k at 1.30e-3; seeds 0-3 for the 5m, 10m and 20m, 0-1 for the 50m, 0 for the rest; 22 GPUs.
+  Round 16 so far (law / current, final loss): 5m seed 0 0.6088 / 0.6115, 4-seed means 0.6153 / 0.6162; 10m 0.5484 /
+  0.5492, 0.5503 / 0.5485; 20m 0.5073 / 0.5038, 0.5093 / 0.5069; 50m 0.4505 / 0.4497, 2-seed means 0.4520 / 0.4514: level
+  within seed noise. SFT of these (`figs/tpp100/launch_sft_law.sh`, TAG chess-tpp-sftlaw-<size>, bases
+  `chess/bases_pt/<run>_b<k>`), best pass@1 / pass@16: 5m 7.9 / 35.9 (current 7.2 / 35.1), 10m 12.4 / 45.0 (11.7 /
+  43.0), 20m 16.1 / 50.3 (17.7 / 52.5); 50m running.
+  **Decision (user 12-14 04:20Z): the recipe is the law rounded to a factor of 2 in the step and to the sqrt-2 ladder in
+  the rate, the seed-0 run of each such cell, all in the sweeps already:** 5m 32k / 2.83e-3 (`chess_tpp100_b32`, 0.6146;
+  the cell's 4-seed mean 0.6127 is the 5m's best), 10m 64k / 2.83e-3 (0.5492: the current model), 20m 64k / 2e-3 (0.5038:
+  the current model), 50m 128k / 2e-3 (`chess_tpp100_b128`, 0.4514; 2-seed mean 0.4522 against 0.4514 for 256k / 4e-3),
+  100m 256k / 2e-3 (`chess_tpp100_b256`, 0.4263), 200m 512k / 1.41e-3 (`chess_tpp100`, 0.4094), 410m 512k / 1.41e-3
+  (0.3995: the current model). Against the best seed-0 run of the size at any cell: +0.95%, +0.94%, 0, +0.38%, +0.09%,
+  +0.02%, 0. SFT of the four that are not the current models launched 04:24Z (`figs/tpp100/launch_sft_rnd.sh`, TAG
+  chess-tpp-sftrnd-<size>, bases `5m_0.5117B_lr0.00283_s0_b32`, `50m_4.72B_lr0.002_s0_b128`,
+  `100m_10.15B_lr0.002_s0_b256`, `200m_20.29B_lr0.00141_s0`). The exact-law 100m, 200m and 410m still pretrain.
 - **First-sweep results at the 512-row step (final validation loss; the mean over the seeds where there are several):**
 
   | size | seeds | rates | chosen rate | loss there | fitted optimum | the grid's ends | kept run's loss | its no-CoT puzzles (greedy / pass@1 / pass@16 %) |

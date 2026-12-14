@@ -43,14 +43,15 @@ def hours(size, prompts, budget, share):
     return HPM[size] * eff / 2 ** 20 * (1.5 if prompts <= 8 else 1.0) * SLOW[share]
 
 
-def runs(band, fkl=False):
+def runs(band, fkl=False, rnd=False):
     """The ladder's runs in band_plans' order, each a row: name, size, p (prompts per update), lr, budget, share, h
-    (estimated wall hours) and job (band_job's, without the startup tests, at that share and its memory settings)."""
+    (estimated wall hours) and job (band_job's, without the startup tests, at that share and its memory settings).
+    rnd: the rounded-law ladder's instead (rl_scale_plan.rnd_job; drivers/rnd_ladder.py launches it)."""
     out = []
     for size in (FKL_SIZES if fkl else P.BAND_LRS):
         for lr in P.BAND_LRS[size]:
             for p in sorted(P.MID):
-                j, budget = P.band_job(size, band, p, lr), P.band_budget(size, p)
+                j, budget = (P.rnd_job if rnd else P.band_job)(size, band, p, lr), P.band_budget(size, p)
                 c, name, full = list(j["cmds"][1]), j["run"].rsplit("/", 1)[1], budget == P.BAND_BUDGET[size]
                 share = {"20m": 0.5 if full else 1 / 3, "50m": 0.5, "100m": 1.0 if full else 0.5, "200m": 1.0 if full else 0.5}[size]
                 if fkl:

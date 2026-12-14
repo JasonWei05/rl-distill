@@ -9,8 +9,9 @@ every (batch, lr) cell has scores at the same budgets, and best.json keeps the c
 validation. With a constant lr a run's score at a smaller budget is the score of a run planned for that budget, and a
 finished run continued to a larger budget (the same run dir and W&B id, more --steps, its COMPLETE.json moved aside on S3
 first) is that budget's run. Bases: chess/bases/cot410noinj_<size>_<1B|5B>@1875 (pretrained on 1B or 5B tokens, SFT'd on
-the cot410 noinj traces). Data: chess_rlb_b1full (every B1 puzzle of the RL pool outside the 300 validation puzzles'
-games), the band ladders chess_rlb_<band>full. Runs: runs/<data>/rls/<name>, W&B synth-chess-rls, id rls-<name> (wandb_id).
+the cot410 noinj traces); the rounded-law ladders' chess/bases/cot410tpp_rnd_<size>@1875. Data: chess_rlb_b1full (every B1
+puzzle of the RL pool outside the 300 validation puzzles' games), the band ladders chess_rlb_<band>full, the rounded-law
+ladders chess_rlm_<band>. Runs: runs/<data>/rls/<name>, W&B synth-chess-rls, id rls-<name> (wandb_id).
 
 Families (builder: model, grid, budget -> run name; <cell> = b<prompts>x4_n16_lr<lr>):
   plans                 20m 1B: 8 batch sizes (2 .. 256 prompts) x LRS, the 20-step warmup, to PROMPTS' budgets (2^19 at 2
@@ -37,6 +38,8 @@ Families (builder: model, grid, budget -> run name; <cell> = b<prompts>x4_n16_lr
                         every 262,144                                                        -> the same runs
   band_plans            the band ladders B2-B4: the four 5B sizes x two rates (BAND_LRS) x 8 batch sizes to band_budget,
                         the 5B ladder's flags                                                -> <size>_5B_<BAND>_<cell>_lv
+  rnd_plans             the rounded-law ladders on the 2^20-puzzle bands B1 and B2: band_plans' grid and budgets from the
+                        rounded-law bases, --reward strict (drivers/rnd_ladder.py)          -> <size>_rnd_<BAND>_<cell>_lv
   ev_jobs, ev_job       the even-validation sweep: the 20m and 50m 5B on B1, 9 batch sizes x 6 rates (EV_LRS) to 2^21 (one
                         prompt per update: 2^18), every run validated at the same 37 log-even budgets (EV_AT), seeds 0
                         and 1 (drivers/ev_sweep.py)                                          -> <size>_5B_B1_<cell>_s<seed>_ev
@@ -558,6 +561,38 @@ def band_plans(band):
     """tag suffix -> plan: every size x rate x batch size of a band's ladder, one run per one-GPU pod."""
     jobs = [band_job(size, band, p, lr) for size, lrs in BAND_LRS.items() for lr in lrs for p in sorted(MID)]
     return {j["run"].rsplit("/", 1)[1]: {"data": [f"chess_rlb_{band.lower()}full"], "jobs": [j]} for j in jobs}
+
+
+# The rounded-law ladders (user 2026-12-14): the band ladders' runs (BAND_LRS x the eight batch sizes to band_budget,
+# lv_job's flags, F_AT) from the rounded-law bases, on the 2^20-puzzle bands, rewarding only well-formed responses.
+# Bases: each size pretrained on 100 tokens of games per non-embedding parameter at the rounded law of the step and the
+# rate (plans/pt_tpp_plan.py: the step to a factor of 2, the rate on the sqrt-2 ladder), then SFT'd on the cot410tpp
+# traces of the 410m of that recipe, final step (chess/bases/cot410tpp_rnd_<size>@1875). Data: chess_rlm_<band>
+# (datagen/rl_bands_1m.py, rl_band_data.py: 2^20 train and 300 validation puzzles of the band from the Lichess puzzle
+# database, none from a 2022 game or the SFT pool), so the largest budget, 8M rollouts of 16 a puzzle, sees half of
+# them once. fastrl --reward strict (tasks.Chess.well_formed: the think block closed once, exactly one complete move
+# before every <call_env>, nothing after the last); validation keeps the score.
+RND_BANDS = ("b1", "b2")
+
+
+def rnd_base(size):
+    return f"chess/bases/cot410tpp_rnd_{size}@1875"
+
+
+def rnd_name(size, band, prompts, lr):
+    return f"{size}_rnd_{band.upper()}_b{prompts}x{MINIBATCHES}_n{N}_lr{lr:g}_lv"
+
+
+def rnd_job(size, band, prompts, lr):
+    j = lv_job(rnd_base(size), BAND_MICRO[size], rnd_name(size, band, prompts, lr), prompts, lr, band_budget(size, prompts),
+               F_AT, data=f"chess_rlm_{band.lower()}")
+    return {**j, "cmds": [j["cmds"][0], [*j["cmds"][1], "--reward", "strict"]]}
+
+
+def rnd_plans(band):
+    """tag suffix -> plan: every size x rate x batch size of a band's rounded-law ladder, one run per one-GPU pod."""
+    jobs = [rnd_job(size, band, p, lr) for size, lrs in BAND_LRS.items() for lr in lrs for p in sorted(MID)]
+    return {j["run"].rsplit("/", 1)[1]: {"data": [f"chess_rlm_{band.lower()}"], "jobs": [j]} for j in jobs}
 
 
 

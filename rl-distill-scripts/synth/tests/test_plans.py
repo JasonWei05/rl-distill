@@ -22,7 +22,7 @@ from plans import opd_plan as O, rl_band_plan as B, rl_scale_plan as P  # noqa: 
 # first grids only
 FLAGS = set("--base --data --out --batch --minibatches --n --micro --lr --seed --steps --val-rollouts --val-at --val-n "
             "--save-val-ckpts --warmup-updates --patience --collapse --fast --decode-mem-gb --wandb-project --wandb-id "
-            "--teacher --distill-loss --off-policy-steps --lr-decay".split())
+            "--teacher --distill-loss --off-policy-steps --lr-decay --reward".split())
 # the test-name fragments the gates select by (tests/test_fastrl.py, tests/test_chess.py)
 GATE_WORDS = {"val_n_and_val_ckpts", "val_at", "val_rollouts_and_collapse", "leaves_out", "train_and_resume", "two_rank",
               "warmup_updates", "teacher", "opd"}
@@ -41,6 +41,7 @@ def families(tmp):
             **{f"five_a_{s}": P.five_a_plans(s) for s in P.FIVE_B_MICRO},
             **{f"five_b_{s}": P.five_b_plans(s, P.BAND_LRS[s]) for s in P.FIVE_B_MICRO},  # the rates phase A picked
             "ext": P.ext_plans(), **{f"band_{b}": P.band_plans(b) for b in ("b2", "b3", "b4")},
+            **{f"rnd_{b}": P.rnd_plans(b) for b in P.RND_BANDS},
             "ev_s0": one(P.ev_jobs(0)), "ev_s1": one(P.ev_jobs(1)),
             "opd": O.opd_plans(), "opd_node": {"node": O.node_plan()[0]}, "opd_node1": {"node1": O.node1_plan()},
             "opd_node2": {"node2": O.node2_plan(f"{tmp}/teachers.json")[0]},
@@ -71,6 +72,8 @@ EXPECT = {
     "band_b2": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "d4382ffddbf5"),
     "band_b3": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "44400214adda"),
     "band_b4": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "4cab738bd263"),
+    "rnd_b1": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "c7296f08f8d3"),
+    "rnd_b2": (64, 64, 1, 1.0, {2 ** 19: 8, 2 ** 20: 20, 2 ** 21: 16, 2 ** 22: 12, 2 ** 23: 8}, "cb64a207febd"),
     "ev_s0": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "18084626421e"),
     "ev_s1": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "9cc35e94e2eb"),
     "opd": (52, 52, 1, 1.0, {8000: 26, 32000: 26}, "9b07353b843c"),
@@ -113,7 +116,7 @@ def test_every_family_is_covered(fam):
     assert set(fam) == set(EXPECT)
     builders = {n for n in vars(P) if n.endswith("_plans") or n in ("plans", "ev_jobs")}
     assert builders == {"plans", "redo_plans", "cont_plans", "mid_plans", "wide_plans", "b5_plans", "big_plans", "big_extra_plans",
-                        "lv_plans", "giant_a_plans", "giant_b_plans", "five_a_plans", "five_b_plans", "ext_plans", "band_plans", "ev_jobs"}
+                        "lv_plans", "giant_a_plans", "giant_b_plans", "five_a_plans", "five_b_plans", "ext_plans", "band_plans", "rnd_plans", "ev_jobs"}
 
 
 @pytest.mark.parametrize("name", sorted(EXPECT))
@@ -271,6 +274,22 @@ def test_ev_jobs():
             assert len(j["cmds"]) == 1  # no gate
             assert (int(value(c, "--micro")), int(value(c, "--decode-mem-gb"))) == P.EV_MEM[size, round(1 / j["share"])]
     assert collections.Counter(round(1 / j["share"]) for j in P.ev_jobs(0)) == {4: 12, 3: 24, 2: 42, 1: 30}
+
+
+def test_rnd_plans():
+    """A rounded-law ladder: the band ladder's runs from the rounded-law bases on the 2^20-puzzle band, --reward strict."""
+    for band in P.RND_BANDS:
+        plans = P.rnd_plans(band)
+        assert list(plans) == [P.rnd_name(s, band, p, lr) for s, lrs in P.BAND_LRS.items() for lr in lrs for p in sorted(P.MID)]
+        for (name, pl), old in zip(plans.items(), P.band_plans("b2").values()):
+            (j,), (o,), size = pl["jobs"], old["jobs"], name.split("_")[0]
+            c, w = j["cmds"][1], o["cmds"][1]
+            assert pl["data"] == [f"chess_rlm_{band}"] and j["cmds"][0] == P.GATE_WU and c[-2:] == ["--reward", "strict"] and c[:-2] != w
+            assert {w[i - 1] for i, (x, y) in enumerate(zip(c, w)) if x != y} == {"--base", "--data", "--out", "--wandb-id"}
+            assert j["inputs"] == [value(c, "--base")] == [f"chess/bases/cot410tpp_rnd_{size}@1875"] and len(c) == len(w) + 2
+            assert value(c, "--data") == f"data/chess_rlm_{band}" and value(c, "--out") == j["run"] == f"runs/chess_rlm_{band}/rls/{name}"
+            assert value(c, "--wandb-id") == f"rls-{name}"
+    assert P.rnd_name("100m", "b1", 32, 5.66e-5) == "100m_rnd_B1_b32x4_n16_lr5.66e-05_lv"
 
 
 def test_band_plans():
