@@ -4,6 +4,8 @@
 <title>Chess B3 start-matched RL vs distillation</title>
 %% if band
 <title>Chess RL vs distillation __BAND__</title>
+%% if rnd
+<title>Rounded-law RL vs distillation __BAND__</title>
 %% end
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,7 +15,7 @@
 /* VOICE work: an experiment readout for colleagues, the companion of the 5B ladder page
 %% if matched
 /* VOICE work: an experiment readout for colleagues: figs/opd_b2's RL-vs-distillation page for the forward-KL (start-matched) students on B3
-%% if band
+%% if band rnd
 /* VOICE work: an experiment readout for colleagues, the companion of the __BAND__ ladder page
 %% end
    IDEA the same survey sheet: one route per model size climbing with compute; distilled students branch off their teacher's route
@@ -88,6 +90,8 @@ td.neg{color:light-dark(#c2342f,#eb6263)}
       <h1>Chess B3 · start-matched RL vs distillation</h1>
 %% if band
       <h1>Chess RL vs distillation · __BAND__</h1>
+%% if rnd
+      <h1>Chess RL vs distillation on the 1M-puzzle __BAND__ · rounded-law models</h1>
 %% end
       <p class="lede" id="lede"></p>
       <div class="meta" id="meta"></div>
@@ -158,7 +162,7 @@ td.neg{color:light-dark(#c2342f,#eb6263)}
     <div class="card">
 %% if b1
       <h2 id="cTitle">Continuing every run from 250 to 500 steps</h2>
-%% if band matched
+%% if band matched rnd
       <h2 id="cTitle">From step 250 to step 500</h2>
 %% end
       <p class="cap" id="cCap"></p>
@@ -195,6 +199,11 @@ td.neg{color:light-dark(#c2342f,#eb6263)}
       <p><b>Distillation.</b> B1's recipe on __BAND__ puzzles: on-policy distillation (PG-k1), one sample per prompt, each token's advantage clip(log π<sub>teacher</sub> − log π<sub>student</sub>, ±5), no reward; 500 steps of one update each, mb 32 or 128 prompts, the student's RL rate × 2 (20M 1.6e-4, 50M and 100M 1.13e-4), 10-update warmup; students start from their 5B bases. Teachers per size: its 5B base with no RL, its first saved checkpoint (4,096 rollouts), and the best __BAND__ checkpoint in every 2× bin of its RL compute, added in waves as each bin becomes final (every RL run of that size past it).</p>
       <p><b>Compute.</b> Training TFLOPs as fastrl counts them (sampling, update and, for distillation, the teacher's forward). Total puts a distilled student at its teacher's RL TFLOPs plus the distillation's; distillation-only treats the teacher as already paid for. Pretraining and SFT are left out of both. Validation is __BAND__'s 300 puzzles × 32 samples, every 25 steps for distillation.</p>
       <p><b>Caveats.</b> Teachers and RL frontiers fill in as the __BAND__ ladder finishes; the latest bins open last. Each RL frontier point is the best of 16 settings; each distillation point is one setting.</p>
+%% if rnd
+      <p><b>RL.</b> The rounded-law ladder on __BAND__: the 20M, 50M, 100M and 200M pretrained on 100 tokens of games per non-embedding parameter at the rounded law of step size and rate and SFT'd on the search traces of the 410M of that recipe, then GRPO on the 1M-puzzle __BAND__ (chess_rlm___BANDL__: 2<sup>20</sup> training puzzles, so no run repeats a puzzle), two rates × eight batch sizes per size to the standard budgets (8M, 4M, 2M, 1M rollouts). Reward: strict format (the puzzle solved, the think block closed once, exactly one complete move before every environment call). A size's line is its frontier: the best smoothed validation pass@1 among its runs using at most that much training compute.</p>
+      <p><b>Distillation.</b> The standard recipe of the redone B1 to B3 comparisons: on-policy distillation with the exact full-vocabulary reverse KL to the teacher, one sample per prompt, no reward; 128 prompts and one update a step, 4× the earlier distillation rate (20M 6.4e-4, 50M and 100M 4.52e-4), 10-update warmup; students start from their own fine-tuned bases. Stages of 500 steps: a run whose best validation falls in a stage's last 200 steps continues for 500 more, up to 2,000. Teachers per size: its base with no RL, its first saved checkpoint (4,096 rollouts), and the best __BAND__ checkpoint in every 2× bin of RL compute, each once no run can still change it.</p>
+      <p><b>Compute.</b> Training TFLOPs as fastrl counts them (sampling, update and, for distillation, the teacher's forward). Total puts a distilled student at its teacher's RL TFLOPs plus the distillation's; distillation-only treats the teacher as already paid for. Pretraining and SFT are left out of both. Validation is the dataset's 300 puzzles × 32 samples, every 25 steps for distillation.</p>
+      <p><b>Caveats.</b> Teachers and RL frontiers fill in as the ladder finishes; the latest bins open last. Each RL frontier point is the best of 16 settings; each distillation point is one setting.</p>
 %% end
     </div>
   </div>
@@ -216,7 +225,7 @@ const xOf = (r, p) => st.acc === "total" ? r.ttf + p[1] : p[1];
 %% if matched
 const SAME = [{t:"50m",s:"50m",n:"50M original → 50M start-matched"},{t:"100m",s:"100m",n:"100M original → 100M start-matched"}];
 const runsOf = (pr, runs = D.runs) => runs.filter(r => r.teacher === pr.t && r.student === pr.s && (st.mb === "both" || r.mb === +st.mb));
-%% if b1 band
+%% if b1 band rnd
 const runsOf = pr => D.runs.filter(r => r.teacher === pr.t && r.student === pr.s && (st.mb === "both" || r.mb === +st.mb));
 %% end
 const rlAt = (size, T) => { let v = NaN; for (const p of D.rl[size]) { if (p[0] <= T) v = p[1]; else break; } return v; };
@@ -253,13 +262,13 @@ const gridBest = pts => {  // at each quarter-doubling of x holding a point, the
 
 %% if matched
 function distFrontier(pr, runs = D.runs) {
-%% if b1 band
+%% if b1 band rnd
 function distFrontier(pr) {
 %% end
   const pts = [];
 %% if matched
   runsOf(pr, runs).forEach(r => r.curve.forEach(p => { const x = xOf(r, p); if (x > 0 && p[0] > 0) pts.push([x, p[2], r]); }));
-%% if b1 band
+%% if b1 band rnd
   runsOf(pr).forEach(r => r.curve.forEach(p => { const x = xOf(r, p); if (x > 0 && p[0] > 0) pts.push([x, p[2], r]); }));
 %% end
   pts.sort((a, b) => a[0] - b[0]);
@@ -278,11 +287,13 @@ function header() {
   $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs. Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and its 500 steps are worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× their compute in the student's own RL.` : `The forward-KL students' B3 RL ladder: ${lstart} of ${ltot} runs have validated, ${ldone} finished. Distillation waves start as teacher checkpoints become final.`;
 %% if b1 band
   $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs (within a point in ${close}, all from the cheapest teachers). Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and its 250 steps are worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× their compute in the student's own RL.` : "Distillation runs are starting; no validations yet.";
+%% if rnd
+  $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs (within a point in ${close}). Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and a distillation is worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× its compute in the student's own RL.` : "Distillation runs are starting; no validations yet.";
 %% end
   $("meta").textContent = `Updated ${D.built} · ${done} of ${D.planned} distillation runs finished`;
 %% if matched
   const kf = [[ldone + " / " + ltot, "RL runs done"], [done + " / " + D.planned, "distillation runs done"], [winT + " / " + rows.length, "beat own RL, total FLOPs"], [winO + " / " + rows.length, "beat own RL, distillation FLOPs"], [rows.length ? med(rows.map(x => x.gapT)).toFixed(1) : "–", "median gap, total (points)"]];
-%% if b1 band
+%% if b1 band rnd
   const kf = [[done + " / " + D.planned, "distillation runs done"], [winT + " / " + rows.length, "beat own RL, total FLOPs"], [winO + " / " + rows.length, "beat own RL, distillation FLOPs"], [rows.length ? med(rows.map(x => x.gapT)).toFixed(1) : "–", "median gap, total (points)"]];
 %% end
   $("figs").innerHTML = kf.map(([b, s]) => `<div class="kf"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("");
@@ -294,7 +305,7 @@ function controls() {
     $(id).onclick = e => { const b = e.target.closest("button"); if (b) { st.acc = b.dataset.k; render(); } }; });
   ["mbSeg", "sMbSeg"].forEach(id => { $(id).innerHTML = [["both", "mb 32 + 128"], ["32", "mb 32"], ["128", "mb 128"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
     $(id).onclick = e => { const b = e.target.closest("button"); if (b) { st.mb = b.dataset.k; render(); } }; });
-%% if b1 band
+%% if b1 band rnd
   $("accSeg").innerHTML = [["total", "Total FLOPs (teacher RL + distillation)"], ["opd", "Distillation FLOPs only"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
   $("mbSeg").innerHTML = [["both", "mb 32 + 128"], ["32", "mb 32"], ["128", "mb 128"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
 %% end
@@ -302,7 +313,7 @@ function controls() {
   $("runsTog").setAttribute("aria-pressed", st.runs); $("ptsTog").setAttribute("aria-pressed", st.pts);
   $("ptsTog").onclick = () => { st.pts = !st.pts; render(); };
   $("fitTog").setAttribute("aria-pressed", st.fit); $("fitTog").onclick = () => { st.fit = !st.fit; render(); };
-%% if b1 band
+%% if b1 band rnd
   $("accSeg").onclick = e => { const b = e.target.closest("button"); if (b) { st.acc = b.dataset.k; render(); } };
   $("mbSeg").onclick = e => { const b = e.target.closest("button"); if (b) { st.mb = b.dataset.k; render(); } };
 %% end
@@ -408,7 +419,7 @@ const pairName = r => r.orig ? `${r.teacher.toUpperCase()} original → ${r.stud
 function table(runs = D.runs, id = "tbl") {
   const rs = [...runs].sort((a, b) => a.teacher.localeCompare(b.teacher) || a.student.localeCompare(b.student) || a.mb - b.mb || a.ttf - b.ttf);
   $(id).innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
-%% if b1 band
+%% if b1 band rnd
 function table() {
   const rs = [...D.runs].sort((a, b) => a.teacher.localeCompare(b.teacher) || a.student.localeCompare(b.student) || a.mb - b.mb || a.ttf - b.ttf);
   $("tbl").innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
@@ -417,7 +428,7 @@ function table() {
       const g1 = f[2] - a, g2 = f[2] - b, m = c / f[1];
 %% if matched
       return `<tr><td>${pairName(r)}</td><td class="n">${r.tr ? `${r.tB}@${r.tlr}, ${(r.tr / 2**20).toFixed(r.tr < 2**20 ? 3 : 2)}M` : "base (no RL)"}</td><td class="n">${fmtT(r.ttf)}</td><td class="n">${r.tscore.toFixed(1)}</td><td class="n">${r.mb}</td><td class="n">${r.lr}</td><td class="n">${f[0]}${r.target > 250 ? " / " + r.target : ""}</td><td class="n"><b>${f[2].toFixed(1)}</b></td><td class="n">${r.s250 != null ? r.s250.toFixed(1) : "–"}</td><td class="n ${f[0] > 250 && r.s250 != null ? (f[2] - r.s250 >= 0 ? "pos" : "neg") : ""}">${f[0] > 250 && r.s250 != null ? sgn(f[2] - r.s250) : "–"}</td><td class="n">${fmtT(f[1])}</td>` +
-%% if b1 band
+%% if b1 band rnd
       return `<tr><td>${r.teacher.toUpperCase()} → ${r.student.toUpperCase()}</td><td class="n">${r.tr ? `${r.tB}@${r.tlr}, ${(r.tr / 2**20).toFixed(r.tr < 2**20 ? 3 : 2)}M` : "base (no RL)"}</td><td class="n">${fmtT(r.ttf)}</td><td class="n">${r.tscore.toFixed(1)}</td><td class="n">${r.mb}</td><td class="n">${r.lr}</td><td class="n">${f[0]}${r.target > 250 ? " / " + r.target : ""}</td><td class="n"><b>${f[2].toFixed(1)}</b></td><td class="n">${r.s250 != null ? r.s250.toFixed(1) : "–"}</td><td class="n ${f[0] > 250 && r.s250 != null ? (f[2] - r.s250 >= 0 ? "pos" : "neg") : ""}">${f[0] > 250 && r.s250 != null ? sgn(f[2] - r.s250) : "–"}</td><td class="n">${fmtT(f[1])}</td>` +
 %% end
         `<td class="n">${Number.isFinite(a) ? a.toFixed(1) : "–"}</td><td class="n ${g1 >= 0 ? "pos" : "neg"}">${Number.isFinite(g1) ? sgn(g1) : "–"}</td><td class="n">${Number.isFinite(b) ? b.toFixed(1) : "–"}</td><td class="n ${g2 >= 0 ? "pos" : "neg"}">${Number.isFinite(g2) ? sgn(g2) : "–"}</td>` +
@@ -431,7 +442,7 @@ function continuation() {
   const rs = D.runs.filter(r => r.target === 500), at500 = rs.filter(r => final(r)[0] >= 500), past = rs.filter(r => final(r)[0] > 250 && r.s250 != null);
 %% if b1
   $("cCap").textContent = `${at500.length} of ${rs.length} runs have reached step 500 and ${past.length} are past 250 (the 200M teacher's last 22 runs go straight to 500). Smoothed validation pass@1; the gain is from the score at step 250 to the latest validation, and the last 50 steps are 450 → 500 (a plateau is near 0).`;
-%% if band matched
+%% if band matched rnd
   $("cCap").textContent = `${at500.length} of ${rs.length} runs have reached step 500 and ${past.length} are past 250. Smoothed validation pass@1; the gain is from the score at step 250 to the latest validation, and the last 50 steps are 450 → 500 (a plateau is near 0).`;
 %% end
   $("cTbl").innerHTML = `<thead><tr><th>Student</th><th class="n">Runs at 500</th><th class="n">Gain 250 → latest</th><th class="n">Gain 250 → 500</th><th class="n">Last 50 steps</th></tr></thead><tbody>` +
@@ -558,21 +569,24 @@ function render() {
   $("mCap").textContent = (st.acc === "total" ? "x: training TFLOPs, with each distilled student placed at its teacher's RL TFLOPs plus the distillation's. " : "x: training TFLOPs, with each distilled student placed at the distillation's TFLOPs alone (the teacher treated as already paid for). ") +
 %% if matched
     "Dots, joined by thin lines: each size's own RL frontier (filled: at each quarter-doubling of compute, the best smoothed pass@1 using at most that compute) and each teacher → student pair's distillation frontier (hollow); thick lines: the error power law with a floor, 100 − S = E + k·C^−α (ceiling 100 − E), fitted to them (RL from 16k rollouts on) (solid: RL, dashed / dotted: distillation). ‘Show each run’ adds every distillation run's curve. Hover for the fitted values.";
-%% if b1 band
+%% if b1 band rnd
     "Dots, joined by thin lines: each size's own RL frontier (filled: at each quarter-doubling of compute, the best smoothed pass@1 using at most that compute) and each teacher → student pair's distillation frontier (hollow); thick lines: the error power law with a floor, 100 − S = E + k·C^−α (ceiling 100 − E), fitted to them (RL from 16k rollouts on, as the 5B page) (solid: RL, dashed / dotted: distillation). ‘Show each run’ adds every distillation run's curve. Hover for the fitted values.";
 %% end
   $("mLegend").innerHTML = SIZES.map(z => `<span>${sw(z.c, "")}${z.n} RL</span>`).join("") + PAIRS.map(p => `<span>${sw(col(p.s), p.dash)}distilled ${p.n}</span>`).join("");
 %% if matched
   header(); mainChart(); sameChart(); sideCharts(); continuation(); mbCompare(); table(); table(D.same, "sTbl"); ablChart();
-%% if b1 band
+%% if b1 band rnd
   header(); mainChart(); sideCharts(); continuation(); mbCompare(); table();
 %% end
 }
 render();
 %% if matched
 const ro = new ResizeObserver(() => { ladderChart(); mainChart(); sameChart(); sideCharts(); ablChart(); }); ro.observe($("mFig")); ro.observe($("lFig")); ro.observe($("sFig"));
-%% if b1 band
+%% if b1 band rnd
 const ro = new ResizeObserver(() => { mainChart(); sideCharts(); }); ro.observe($("mFig"));
+%% end
+%% if rnd
+$("mbSeg").hidden = true; $("bTbl").closest(".card").hidden = true;
 %% end
 }
 </script>

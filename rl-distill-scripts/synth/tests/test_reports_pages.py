@@ -18,6 +18,7 @@ from plans import rl_scale_plan as P
 from reports import (ablation_report, chess_pretrain_report, curves, ev_sweep_report, fkl_report, ladder_report, matched_report, opd_report,
                      rlb_report, rls_report)
 from test_reports_curves import NoWandb, fake_run
+from drivers import pick_teachers as T  # noqa: E402
 from test_reports_fits import grid
 
 
@@ -421,6 +422,39 @@ def test_band_distillation_page(tmp_path):
     assert (second["ttf"], second["tscore"], second["done"], second["s250"]) == (3.0 * 32768, round(line(32768), 1), False, None)
     assert (third["tr"], third["ttf"], third["tscore"], third["curve"]) == (0, 0.0, 61.5, [[0, 0.0, 50.0]])
     assert [p[0] for p in data["rl"]["50m"]] == [3.0 * 2 ** e for e in range(12, 17)] and data["rl"]["20m"] == []
+
+
+def test_rounded_law_distillation_page(tmp_path):
+    """opd_report --rnd: the teachers picked from the ladder's ledger and records, a pair shown by its latest stage, the
+    rnd page's text and a single batch size."""
+    cache = tmp_path / "cache"
+    rls, opd = cache / "chess_rlm_b1" / "rls", cache / "chess_rlm_b1" / "opd"
+    rows = []
+    for size in ("20m", "50m"):
+        name = P.rnd_name(size, "b1", 4, 8e-5)
+        rl_run(rls, name, 4, loglin(64), 2 ** 16)
+        rows.append({"run": name, "size": size, "B": 64, "lr": 8e-5, "budget": 2 ** 16, "share": 0.5})
+    ledger = write_json(tmp_path / "rnd_ladder.json", {"code": "0123abcd", "bands": ["b1"], "pods": [
+        {"tag": "chess-rnd-b1-p0", "band": "b1", "gpus": 4, "rows": rows, "launched": "2026-12-14 06:32 UTC"}]})
+    base, ckpt = "opd_rndb1_50m_base_to_20m_rkl4x", "opd_rndb1_50m_b4x4_lr8e-05_r00008192_to_20m_rkl4x"
+    fake_run(opd, f"{base}_s500", [[0, 0.3], [250, 0.4], [500, 0.5]], complete="max_steps")
+    fake_run(opd, f"{base}_s1000", [[0, 0.3], [250, 0.4], [500, 0.5], [750, 0.55]])  # the continuation, still running
+    fake_run(opd, f"{ckpt}_s500", [[0, 0.3], [250, 0.45]])
+    fake_run(opd, "opd_b3_50m5B_base_to_20m5B_mb32", [[0, 0.3]])  # another experiment's run in the same dir: not this page's
+    out = str(tmp_path / "rnd_opd_b1.html")
+    opd_report.main(["b1", "--rnd", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>Rounded-law RL vs distillation B1</title>" in html and "chess_rlm_b1" in html and "%% " not in html and "__BAND" not in html
+    assert "reverse KL" in html and "PG-k1" not in html and '$("mbSeg").hidden = true' in html
+    runs = {r["name"]: r for r in data["runs"]}
+    assert set(runs) == {f"{base}_s1000", f"{ckpt}_s500"}
+    one = runs[f"{base}_s1000"]
+    assert (one["teacher"], one["student"], one["mb"], one["lr"], one["target"], one["done"], one["tr"], one["ttf"]) == (
+        "50m", "20m", 128, 4 * opd_plan.OPD_LR["20m"], 1000, False, 0, 0.0) and one["curve"][-1][0] == 750
+    two = runs[f"{ckpt}_s500"]  # the teacher's point: the pick at 8,192 rollouts of the 50m's run
+    assert (two["tB"], two["tlr"], two["tr"], two["ttf"]) == (64, 8e-05, 8192, 3.0 * 8192)
+    table = T.picks([rows[1]["run"]], rls)
+    assert data["planned"] == sum(p[-1] for p in table) * 1 and data["rl"]["20m"] and data["rl"]["100m"] == []
 
 
 def test_start_matched_page(tmp_path):

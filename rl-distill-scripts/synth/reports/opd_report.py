@@ -10,6 +10,12 @@ runs to 2,000; the 20m RL counts its two ladder rates only. b2 / b3 / b4 (500 st
 table, {size: [[run | "BASE", rollouts, RL TFLOPs, smoothed pass@1, final]]}.
 
     python reports/opd_report.py b3 --teachers teachers.json --cache CACHE --html opd_b3.html [--no-sync]
+    python reports/opd_report.py b1 --rnd --ladder rnd_ladder.json --cache CACHE --html rnd_opd_b1.html [--no-sync]
+
+--rnd: the band's rounded-law comparison instead (drivers/rnd_ladder.py's ladder, whose ledger --ladder is, and
+drivers/rnd_opd.py's distillations: the exact reverse KL at 4x the rate, 128 prompts a step, 500-step stages to 2,000).
+The teachers are pick_teachers.py's picks from the mirror as it is; a pair is shown by its latest stage's run, whose
+record holds the earlier stages'.
 """
 import argparse
 import json
@@ -20,6 +26,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
+from drivers.pick_teachers import picks
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, OPD_LR, TEACHERS, opd_name
 from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
 
@@ -35,20 +42,25 @@ def rl_prefix(band, size):
     return f"{size}_5B_noinj" if band == "b1" else f"{size}_5B_{band.upper()}"
 
 
-def rl_frontiers(band, rls):
+def rnd_prefix(band, size):
+    """What the band's rounded-law ladder run names of a size start with."""
+    return f"{size}_rnd_{band.upper()}"
+
+
+def rl_frontiers(band, rls, prefix=rl_prefix):
     """size -> frontier, size_grid, size_from (curves.frontier, a run counting once it has taken 16 updates)."""
     out = {}
     for size in SIZES:
-        rates = B1_RATES.get(size) if band == "b1" else None
-        out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, rl_prefix(band, size), rates, from_step=4)
+        rates = B1_RATES.get(size) if band == "b1" and prefix is rl_prefix else None
+        out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4)
     return out
 
 
-def teacher_point(band, rls, t, cell, rollouts):
+def teacher_point(band, rls, t, cell, rollouts, prefix=rl_prefix):
     """(TFLOPs, smoothed score) of an RL checkpoint the picker no longer lists: it was picked from a bin called final
     before every run had started, and a later-starting run then beat it."""
     p, lr = re.match(r"b(\d+)x4_lr([0-9.e-]+)$", cell).groups()
-    b = best(rls, f"{rl_prefix(band, t)}_b{p}x4_n16_lr{lr}_lv")
+    b = best(rls, f"{prefix(band, t)}_b{p}x4_n16_lr{lr}_lv")
     step, tf = rollouts // (4 * int(p) * 16), dict(map(tuple, b.get("tflops", [])))
     return round(tf[step], 1), round(dict(smoothed(b["history"]))[step], 1)
 
@@ -69,21 +81,48 @@ def opd_runs(opd, name, point, more):
             continue
         cell, r = m["cell"] or "base", int(m["r"] or 0)
         ttf, tsc = point(m, cell, r)
-        runs.append({"name": d, "teacher": m["t"], "student": m["s"], "mb": int(m["mb"]), "lr": OPD_LR[m["s"]],
+        runs.append({"name": d, "teacher": m["t"], "student": m["s"], "mb": int(m.groupdict().get("mb") or 128), "lr": OPD_LR[m["s"]],
                      "tB": int(m["p"]) * 16 if m["p"] else 0, "tlr": float(m["lr"]) if m["lr"] else 0, "tr": r, "ttf": ttf, "tscore": tsc,
                      **distilled(opd, d), **more(m)})
     return runs
 
 
+def rnd_page(band, ladder, cache, sync):
+    """The page's data for a band's rounded-law comparison."""
+    data = f"chess_rlm_{band}"
+    opd = mirror(cache, data, "opd", [f"opd_rnd{band}_*"], sync=sync)
+    rls = mirror(cache, data, "rls", [f"*_rnd_{band.upper()}_*"], sync=sync)
+    planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
+    teachers = {t: picks([r["run"] for r in planned if r["size"] == t], rls) for t in STUDENTS}
+    teach = teacher_table(teachers)
+    point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, rnd_prefix)
+    name = re.compile(rf"opd_rnd{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl4x_s(?P<steps>\d+)$")
+    runs = opd_runs(opd, name, point, lambda m: {"target": int(m["steps"]), "lr": 4 * OPD_LR[m["s"]]})
+    latest = {}  # a pair's latest stage: its record holds the earlier stages' validations
+    for r in runs:
+        stem = r["name"].rsplit("_s", 1)[0]
+        if stem not in latest or r["target"] > latest[stem]["target"]:
+            latest[stem] = r
+    return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "rl": rl_frontiers(band, rls, rnd_prefix),
+            "runs": list(latest.values()), "planned": sum(sum(p[-1] for p in ps) * STUDENTS[t] for t, ps in teachers.items())}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("band", choices=["b1", "b2", "b3", "b4"])
+    ap.add_argument("--rnd", action="store_true", help="the band's rounded-law comparison (b1, b2); needs --ladder")
+    ap.add_argument("--ladder", help="--rnd: drivers/rnd_ladder.py's ledger")
     ap.add_argument("--teachers", help="the picked teachers (b1: the 200m's list; a band: every size's)")
     ap.add_argument("--continued", help="b1: the 500-step continuation's run ledger")
     ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/")
     ap.add_argument("--html", required=True)
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
     a = ap.parse_args(argv)
+    if a.rnd:
+        page = rnd_page(a.band, json.load(open(a.ladder)), a.cache, not a.no_sync)
+        write_page("opd_report.html", a.html, page, "rnd", BAND=a.band.upper(), BANDL=a.band, RATING="")
+        print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
+        return
     data, picked = f"chess_rlb_{a.band}full", json.load(open(a.teachers)) if a.teachers else None
     opd = mirror(a.cache, data, "opd", ["*"], sync=not a.no_sync)
     rls = mirror(a.cache, data, "rls", ["*_5B_noinj*" if a.band == "b1" else f"*_5B_{a.band.upper()}_*"], sync=not a.no_sync)
