@@ -3,7 +3,7 @@
 %% if band
 <title>Chess RL __BAND__ ladder</title>
 %% if rnd
-<title>Rounded-law RL __BAND__</title>
+<title>__TITLE__</title>
 %% end
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -114,7 +114,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
 %% if band
       <h1>Chess RL __BAND__ ladder</h1>
 %% if rnd
-      <h1>Chess RL on the 1M-puzzle __BAND__ · rounded-law models</h1>
+      <h1>Chess RL on the 1M-puzzle __BAND__ · __MODELS__</h1>
 %% end
       <p class="lede" id="lede"></p>
       <div class="meta" id="meta"></div>
@@ -129,7 +129,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
 %% if band
     <p class="cap">The frontier: at each budget, the best run's validation pass@1 (smoothed over three validations, on the band's 300 validation puzzles) among the runs that have reached it. Every size has two rates. Solid: this band. Dashed: the same size on B1 (the 5B ladder), whose puzzles are easier. Pick a fit to overlay it on every size (fitted on all the data; dotted past each size's furthest budget, out to 8M). Hover for the best run at each budget.</p>
 %% if rnd
-    <p class="cap">The frontier: at each budget, the best run's validation pass@1 (smoothed over three validations, on the dataset's 300 validation puzzles) among the runs that have reached it. Every size has two rates. Pick a fit to overlay it on every size (fitted on all the data; dotted past each size's furthest budget, out to 8M). Hover for the best run at each budget.</p>
+    <p class="cap">The frontier: at each budget, the best run's validation pass@1 (smoothed over three validations, on the dataset's 300 validation puzzles) among the runs that have reached it. Every size has two rates.__DASHED__ Pick a fit to overlay it on every size (fitted on all the data; dotted past each size's furthest budget, out to 8M). Hover for the best run at each budget.</p>
 %% end
     <div class="legend" id="fLegend"></div>
     <div class="fig" id="fFig"><svg></svg></div>
@@ -203,7 +203,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
       <p><b>Capacity.</b> B2: one run per one-GPU job, the 32 longest on dedicated GPUs and the rest borrowing. B3 and B4: 4-GPU jobs with runs packed by memory (the 20M and 50M two or three to a GPU, the small-batch 100M and 200M two to a GPU), the longer half of the jobs on dedicated GPUs and the rest borrowing. Each job has a supervisor that relaunches it after preemption or failure and resumes every run from its last checkpoint.</p>
 %% if rnd
       <p><b>Data.</b> chess_rlm___BANDL__: 2<sup>20</sup> = 1,048,576 training and 300 validation puzzles of this rating band from the public Lichess puzzle database. No puzzle shares an id, a position or a source game with the SFT pool or the benchmark, __GAMES2022__, and positions are unique. At 16 rollouts a puzzle the largest budget, 8M rollouts, sees half the puzzles once, so no run repeats a puzzle.</p>
-      <p><b>Bases.</b> The 20M, 50M, 100M and 200M pretrained on 100 tokens of games per non-embedding parameter at the rounded law of step size and rate (20M 64k tokens a step at 2e-3, 50M 128k at 2e-3, 100M 256k at 2e-3, 200M 512k at 1.41e-3), then SFT'd on the search traces of the 410M of the same recipe (chess/bases/cot410tpp_rnd_&lt;size&gt;@1875).</p>
+      <p><b>Bases.</b> The 20M, 50M, 100M and 200M pretrained on 100 tokens of games per non-embedding parameter at the rounded law of step size and rate (20M 64k tokens a step at 2e-3, 50M 128k at 2e-3, 100M 256k at 2e-3, 200M 512k at 1.41e-3), then SFT'd on the search traces of the 410M of the same recipe (chess/bases/cot410tpp_rnd_&lt;size&gt;@1875).__START__</p>
       <p><b>Reward.</b> Strict format: a rollout is rewarded only if it solves the puzzle and is laid out as the SFT traces are: the think block closed exactly once, then exactly one complete move before every environment call and nothing after the last. Validation pass@1 keeps the usual scoring.</p>
       <p><b>Rates.</b> The earlier ladders' pairs: 20M 8e-5 and 1.13e-4; 50M and 100M 5.66e-5 and 8e-5; 200M 4e-5 and 5.66e-5.</p>
       <p><b>Recipe.</b> fastrl GRPO with PPO clip and TIS, group size 16, 4 updates per step, 10-update warmup then a constant rate, the fast sampler path. Validation on 300 puzzles × 32 samples four times per doubling of rollouts, every validation's weights kept. Budgets: the standard ones (about equal training FLOPs across sizes), capped at 2^18 rollouts per prompt per update, so at most 4,096 steps.</p>
@@ -245,7 +245,7 @@ function header() {
   let lede = `${D.band} puzzles: 20M, 50M, 100M and 200M pretrained on 5B tokens, two rates × eight batch sizes each, to the standard budgets (8M, 4M, 2M, 1M rollouts). `;
 %% if rnd
   const best = SIZES.map(s => [s, fr(s.k)]).filter(x => x[1]);
-  let lede = `${D.band} puzzles, 2^20 of them: the rounded-law 20M, 50M, 100M and 200M, two rates × eight batch sizes each, to the standard budgets (8M, 4M, 2M, 1M rollouts), with the strict format reward. `;
+  let lede = `${D.band} puzzles, 2^20 of them: __LEDE__, two rates × eight batch sizes each, to the standard budgets (8M, 4M, 2M, 1M rollouts), with the strict format reward. `;
 %% end
   lede += best.length ? "Furthest frontier so far: " + best.map(([s, f]) => `${s.n} ${f[1].toFixed(1)} at ${fmtR(f[0])}`).join(", ") + "." :
     "No validations yet: the runs are passing their startup tests or waiting for GPUs.";
@@ -287,7 +287,7 @@ function frontier() {
     `<span style="--c:var(--ink2)"><i class="d"></i>B1, same size</span> <button class="tog" id="oldTog" aria-pressed="${st.old}">Show B1</button>` +
 %% if rnd
   $("fLegend").innerHTML = SIZES.map(s => `<span style="--c:var(${s.c})"><i style="background:var(${s.c})"></i>${s.n}</span>`).join("") +
-    `<button class="tog" id="oldTog" hidden>Show B1</button>` +
+    `__OWN__` +
 %% end
     ` <label for="mainFit" style="color:var(--ink2)">Fit:</label> <select id="mainFit"><option value="">None</option>${FORMS.map(f => `<option value="${f.id}"${f.id === fst.main ? " selected" : ""}>${f.name}</option>`).join("")}</select>`;
   $("oldTog").onclick = () => { st.old = !st.old; frontier(); };

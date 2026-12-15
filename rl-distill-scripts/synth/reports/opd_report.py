@@ -90,16 +90,33 @@ def opd_runs(opd, name, point, more):
     return runs
 
 
-def rnd_page(band, ladder, cache, sync):
-    """The page's data for a band's rounded-law comparison."""
-    data = f"chess_rlm_{band}"
-    opd = mirror(cache, data, "opd", [f"opd_rnd{band}_*"], sync=sync)
-    rls = mirror(cache, data, "rls", [f"*_rnd_{band.upper()}_*"], sync=sync)
+def rndfkl_prefix(band, size):
+    """What the band's start-matched ladder run names of a size start with: the 20m's are its rounded-law ladder's."""
+    return rnd_prefix(band, size) if size == "20m" else f"{size}_rndfkl_{band.upper()}"
+
+
+# The rounded-law page's wording that the start-matched comparison's page changes (index: --matched).
+RND_TEXT = {
+    "TITLE": ("Rounded-law RL vs distillation __BAND__", "Start-matched RL vs distillation __BAND__"),
+    "MODELS": ("rounded-law models", "start-matched rounded-law models"),
+    "START": ("", " <b>Start-matched:</b> the 50M, 100M and 200M start RL from students of the 20M (each fine-tuned base distilled into the "
+              "20M's behaviour with the forward KL on 320,000 samples of the 20M, so every size starts at the 20M's score); the 20M's "
+              "line is its rounded-law ladder."),
+    "STUDENTS": ("their own fine-tuned bases", "the same start-matched bases (the 20M from its fine-tuned base)"),
+}
+
+
+def rnd_page(band, ladder, cache, sync, matched=False):
+    """The page's data for a band's rounded-law comparison; matched: its start-matched one (ladder: rnd_ladder.py
+    --matched's ledger; the runs of rnd_opd.py --matched)."""
+    data, kind, prefix = f"chess_rlm_{band}", "rndfkl" if matched else "rnd", rndfkl_prefix if matched else rnd_prefix
+    opd = mirror(cache, data, "opd", [f"opd_{kind}{band}_*"], sync=sync)
+    rls = mirror(cache, data, "rls", [f"*_{kind}_{band.upper()}_*"] + ([f"20m_rnd_{band.upper()}_*"] if matched else []), sync=sync)
     planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
     teachers = {t: picks([r["run"] for r in planned if r["size"] == t], rls, RND_FIRST[t], RND_LOW) for t in STUDENTS}
     teach = teacher_table(teachers)
-    point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, rnd_prefix)
-    name = re.compile(rf"opd_rnd{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl(?P<x>[\d.]+)x(?:_mb(?P<mb>\d+))?_s(?P<steps>\d+)$")
+    point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, prefix)
+    name = re.compile(rf"opd_{kind}{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl(?P<x>[\d.]+)x(?:_mb(?P<mb>\d+))?_s(?P<steps>\d+)$")
     runs = opd_runs(opd, name, point, lambda m: {"target": int(m["steps"]), "lr": float(m["x"]) * OPD_LR[m["s"]]})
     runs = [r for r in runs if r["lr"] == rate(r["student"], r["mb"]) * OPD_LR[r["student"]]]  # not the smaller batches' runs at an earlier rate
     latest = {}  # a pair's latest stage: its record holds the earlier stages' validations
@@ -107,7 +124,7 @@ def rnd_page(band, ladder, cache, sync):
         stem = r["name"].rsplit("_s", 1)[0]
         if stem not in latest or r["target"] > latest[stem]["target"]:
             latest[stem] = r
-    return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "rl": rl_frontiers(band, rls, rnd_prefix),
+    return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "rl": rl_frontiers(band, rls, prefix),
             "runs": list(latest.values()),
             "planned": sum(len(mbs(t, run, s)) for t, ps in teachers.items() for run, *_, final in ps if final for s in RND_STUDENTS[t])}
 
@@ -117,6 +134,7 @@ def main(argv=None):
     ap.add_argument("band", choices=["b1", "b2", "b3", "b4"])
     ap.add_argument("--rnd", action="store_true", help="the band's rounded-law comparison (b1, b2); needs --ladder")
     ap.add_argument("--ladder", help="--rnd: drivers/rnd_ladder.py's ledger")
+    ap.add_argument("--matched", action="store_true", help="with --rnd: the start-matched comparison (--ladder: rnd_ladder.py --matched's ledger)")
     ap.add_argument("--teachers", help="the picked teachers (b1: the 200m's list; a band: every size's)")
     ap.add_argument("--continued", help="b1: the 500-step continuation's run ledger")
     ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/")
@@ -124,8 +142,9 @@ def main(argv=None):
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
     a = ap.parse_args(argv)
     if a.rnd:
-        page = rnd_page(a.band, json.load(open(a.ladder)), a.cache, not a.no_sync)
-        write_page("opd_report.html", a.html, page, "rnd", BAND=a.band.upper(), BANDL=a.band, RATING="")
+        page = rnd_page(a.band, json.load(open(a.ladder)), a.cache, not a.no_sync, a.matched)
+        text = {k: v[a.matched] for k, v in RND_TEXT.items()}  # before BAND: the title names the band
+        write_page("opd_report.html", a.html, page, "rnd", **text, BAND=a.band.upper(), BANDL=a.band, RATING="")
         print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
         return
     data, picked = f"chess_rlb_{a.band}full", json.load(open(a.teachers)) if a.teachers else None

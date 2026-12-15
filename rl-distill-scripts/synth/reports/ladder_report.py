@@ -195,6 +195,31 @@ def rnd_ledger(ledger, band):
             "runs": [{**row, "tag": pod["tag"], "borrow": True} for pod in mine for row in pod["rows"]]}
 
 
+def matched_ledgers(matched, own, band):
+    """--matched: the start-matched ladder's ledger (drivers/rnd_ladder.py --matched) and the band's rounded-law one as
+    this page's two: the 20m's rounded-law runs and the 50m's, 100m's and 200m's start-matched runs (the page's runs);
+    the rounded-law ledger's (the sizes' own-base frontiers, dashed)."""
+    mine, ref = rnd_ledger(matched, band), rnd_ledger(own, band)
+    return {**mine, "runs": [r for r in ref["runs"] if r["size"] == "20m"] + mine["runs"]}, ref
+
+
+# The rounded-law page's wording that the start-matched ladder's page changes (index: --matched).
+RND_TEXT = {
+    "TITLE": ("Rounded-law RL __BAND__", "Start-matched RL __BAND__"),
+    "MODELS": ("rounded-law models", "start-matched rounded-law models"),
+    "LEDE": ("the rounded-law 20M, 50M, 100M and 200M",
+             "the rounded-law 20M, and the 50M, 100M and 200M started at the 20M's level (each distilled from it before RL)"),
+    "DASHED": ("", " Dashed: the same size from its own fine-tuned base (the rounded-law ladder on this dataset)."),
+    "START": ("", " <b>Start-matched.</b> The 50M, 100M and 200M here start from students of the 20M instead: each fine-tuned base distilled "
+              "into the 20M's behaviour, off-policy, with the forward KL over the full vocabulary on 320,000 samples of the 20M (one per "
+              "distinct training puzzle of B1, B2 and B3), 5,000 steps of 64 at twice the size's pretraining rate "
+              "(chess/bases/fklrnd20m_&lt;size&gt;). The 20M's runs are its rounded-law ladder's."),
+    "OWN": ('<button class="tog" id="oldTog" hidden>Show B1</button>',
+            '<span style="--c:var(--ink2)"><i class="d"></i>Own base, same size</span> '
+            '<button class="tog" id="oldTog" aria-pressed="${st.old}">Show own bases</button>'),
+}
+
+
 def collect(band, ledger, root, sup=None, rnd=False):
     """The page's data from the ledger and the mirror dir root (runs/chess_rlb_<band>full/rls; rnd: the rounded-law
     ladder's, runs/chess_rlm_<band>/rls)."""
@@ -272,17 +297,27 @@ def main(argv=None):
     ap.add_argument("--supervisors", help="the ScaleTrain supervisors' state dir: adds each run's live state")
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
     ap.add_argument("--rnd", action="store_true", help="the band's rounded-law ladder (b1, b2): --runs is drivers/rnd_ladder.py's ledger")
+    ap.add_argument("--matched", help="with --rnd: the start-matched ladder's page; this is that ladder's ledger (rnd_ladder.py --matched) "
+                                      "and --runs the band's rounded-law one (the 20m's runs, the sizes' own-base frontiers)")
     a = ap.parse_args(argv)
     ledger = json.load(open(a.runs))
-    if a.rnd:
+    if a.rnd and a.matched:
+        globs = [f"*_rndfkl_{a.band.upper()}_*", f"*_rnd_{a.band.upper()}_*"]
+        root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", globs, sync=not a.no_sync)
+        mine, ref = matched_ledgers(json.load(open(a.matched)), ledger, a.band)
+        own = collect(a.band, ref, root, rnd=True)["sizes"]
+        data = {**collect(a.band, mine, root, a.supervisors, rnd=True),
+                "old": {s: [p[:2] for p in own[s]["frontier"]] for s in SIZES if s != "20m" and own[s]["frontier"]}}
+    elif a.rnd:
         root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", [f"*_rnd_{a.band.upper()}_*"], sync=not a.no_sync)
         data = {**collect(a.band, rnd_ledger(ledger, a.band), root, a.supervisors, rnd=True), "old": {}}
     else:
         runs = "*_5B_noinj*" if a.band == "b1" else f"*_5B_{a.band.upper()}_*"
         root = mirror(a.cache, f"chess_rlb_{a.band}full", "rls", [runs], sync=not a.no_sync)
         data = {**collect(a.band, ledger, root, a.supervisors), "old": compared(a.band, a.compare)}
-    write_page("ladder_report.html", a.html, data, "rnd" if a.rnd else "b1" if a.band == "b1" else "band", BANDL=a.band, BAND=a.band.upper(),
-               GAMES2022=RND_GAMES2022[a.band == "b3"], CAPACITY=RND_CAPACITY[a.band == "b3"])
+    text = {k: v[bool(a.matched)] for k, v in RND_TEXT.items()}  # before BAND: the title names the band
+    write_page("ladder_report.html", a.html, data, "rnd" if a.rnd else "b1" if a.band == "b1" else "band", **text, BANDL=a.band,
+               BAND=a.band.upper(), GAMES2022=RND_GAMES2022[a.band == "b3"], CAPACITY=RND_CAPACITY[a.band == "b3"])
     print("\n".join(status(data)))
 
 

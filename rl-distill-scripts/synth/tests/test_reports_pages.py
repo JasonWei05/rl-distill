@@ -463,6 +463,55 @@ def test_rounded_law_distillation_page(tmp_path):
     assert data["planned"] == sum(p[-1] for p in table) + 1 and data["rl"]["20m"] and data["rl"]["100m"] == []
 
 
+def test_rounded_law_start_matched_pages(tmp_path):
+    """ladder_report --rnd --matched and opd_report --rnd --matched: the 20m's rounded-law runs with the bigger sizes'
+    start-matched ones (<size>_rndfkl_<BAND>_...), each size's own-base frontier dashed; the distillations opd_rndfkl<band>_..."""
+    cache = tmp_path / "cache"
+    rls, opd = cache / "chess_rlm_b3" / "rls", cache / "chess_rlm_b3" / "opd"
+    fkl = lambda size, p: P.rnd_name(size, "b3", p, 8e-5).replace("_rnd_", "_rndfkl_")
+    row = lambda name, size, p: {"run": name, "size": size, "B": 16 * p, "lr": 8e-5, "budget": 2 ** 16, "share": 1.0}
+    own_rows, fkl_rows = [], []
+    for p in (2, 4, 8):
+        for size in ("20m", "50m"):
+            rl_run(rls, P.rnd_name(size, "b3", p, 8e-5), p, loglin(16 * p), 2 ** 16)
+            own_rows.append(row(P.rnd_name(size, "b3", p, 8e-5), size, p))
+        rl_run(rls, fkl("50m", p), p, loglin(16 * p), 2 ** 16)
+        fkl_rows.append(row(fkl("50m", p), "50m", p))
+    own = write_json(tmp_path / "own.json", {"code": "0123abcd", "bands": ["b3"], "solo": True, "pods": [
+        {"tag": "chess-rnd-b3-p0", "band": "b3", "gpus": 4, "rows": own_rows, "launched": "2026-12-15 07:15 UTC"}]})
+    ledger = write_json(tmp_path / "matched.json", {"code": "0123abcd", "bands": ["b3"], "solo": True, "matched": True, "pods": [
+        {"tag": "chess-rndfkl-b3-p0", "band": "b3", "gpus": 4, "rows": fkl_rows, "launched": "2026-12-15 20:00 UTC"},
+        {"tag": "chess-rndfkl-b3-p1", "band": "b3", "gpus": 4, "rows": [row(fkl("100m", 2), "100m", 2)], "launched": None}]})
+    out = str(tmp_path / "rndfkl_b3.html")
+    ladder_report.main(["b3", "--rnd", "--runs", own, "--matched", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>Start-matched RL B3</title>" in html and "start-matched rounded-law models</h1>" in html and "__" not in html.split("<script>")[0]
+    assert "Show own bases" in html and "fklrnd20m_&lt;size&gt;" in html and "Dashed: the same size from its own fine-tuned base" in html
+    assert [(r["tag"], r["size"], r["run"].split("_")[1], r["state"]) for r in data["runs"]] == [
+        *[("chess-rnd-b3-p0", "20m", "rnd", "done")] * 3, *[("chess-rndfkl-b3-p0", "50m", "rndfkl", "done")] * 3, ("chess-rndfkl-b3-p1", "100m", "rndfkl", "queued")]
+    assert data["launched"] == "2026-12-15 20:00Z" and data["sizes"]["50m"]["frontier"] and data["sizes"]["20m"]["frontier"]
+    assert set(data["old"]) == {"50m"} and data["old"]["50m"] == [p[:2] for p in data["sizes"]["50m"]["frontier"]]  # the same fake curves
+    # the rounded-law page of the same band is not changed by the new names
+    plain = str(tmp_path / "rnd_b3.html")
+    ladder_report.main(["b3", "--rnd", "--runs", own, "--cache", str(cache), "--html", plain, "--no-sync"])
+    html = open(plain).read()
+    assert "<title>Rounded-law RL B3</title>" in html and "· rounded-law models</h1>" in html and '`<button class="tog" id="oldTog" hidden>Show B1</button>` +' in html
+    assert "Start-matched" not in html and "Dashed:" not in html and "__" not in html.split("<script>")[0] and curves.page_data(plain)["old"] == {}
+    # the distillations: the 50m's start-matched base and one of its checkpoints into the 20m
+    base, ckpt = "opd_rndfklb3_50m_base_to_20m_rkl4x", "opd_rndfklb3_50m_b4x4_lr8e-05_r00008192_to_20m_rkl4x"
+    fake_run(opd, f"{base}_s500", [[0, 0.3], [250, 0.4], [500, 0.5]], complete="max_steps")
+    fake_run(opd, f"{ckpt}_s500", [[0, 0.3], [250, 0.45]])
+    fake_run(opd, "opd_rndb3_50m_base_to_20m_rkl4x_s500", [[0, 0.3], [250, 0.4]])  # the rounded-law comparison's run: not this page's
+    out = str(tmp_path / "rndfkl_opd_b3.html")
+    opd_report.main(["b3", "--rnd", "--matched", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>Start-matched RL vs distillation B3</title>" in html and "start-matched rounded-law models</h1>" in html
+    assert "students start from the same start-matched bases" in html and "<b>Start-matched:</b>" in html and "__" not in html.split("<script>")[0]
+    assert {r["name"] for r in data["runs"]} == {f"{base}_s500", f"{ckpt}_s500"} and data["rl"]["20m"] and data["rl"]["50m"] and data["rl"]["100m"] == []
+    two = {r["name"]: r for r in data["runs"]}[f"{ckpt}_s500"]
+    assert (two["teacher"], two["student"], two["tB"], two["tr"], two["ttf"]) == ("50m", "20m", 64, 8192, 3.0 * 8192)
+
+
 def test_start_matched_page(tmp_path):
     cache = tmp_path / "cache"
     rls, opd = cache / "chess_rlb_b3full" / "rls", cache / "chess_rlb_b3full" / "opd"
