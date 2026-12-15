@@ -251,6 +251,17 @@ def status(data):
     return lines
 
 
+# The rounded-law page's notes that differ for B3 (index: the band is b3): its puzzles keep the 2022 games', and its
+# ladder runs one run per GPU (drivers/rnd_ladder.py --solo).
+RND_GAMES2022 = ("none comes from a 2022 game (the pretraining year)",
+                 "puzzles from 2022 games (the pretraining year) are kept, because without them this band is about 50k puzzles short")
+RND_CAPACITY = ("4-GPU jobs on borrowed GPUs with runs packed by memory (the 20M and 50M two or three to a GPU, the small-batch 100M and 200M two "
+                "to a GPU), launched in turn for B1 and B2 while this study stays within 32 GPUs.",
+                "4-GPU jobs on borrowed GPUs, every run alone on a GPU. The 20M's and 50M's runs at the standard budget, the longest, use two "
+                "GPUs each: every GPU samples and updates on half of each mini-batch's puzzles, so the batch is unchanged. The runs with one "
+                "puzzle per update share GPUs three to one.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("band", choices=["b1", "b2", "b3", "b4"])
@@ -270,7 +281,8 @@ def main(argv=None):
         runs = "*_5B_noinj*" if a.band == "b1" else f"*_5B_{a.band.upper()}_*"
         root = mirror(a.cache, f"chess_rlb_{a.band}full", "rls", [runs], sync=not a.no_sync)
         data = {**collect(a.band, ledger, root, a.supervisors), "old": compared(a.band, a.compare)}
-    write_page("ladder_report.html", a.html, data, "rnd" if a.rnd else "b1" if a.band == "b1" else "band", BANDL=a.band, BAND=a.band.upper())
+    write_page("ladder_report.html", a.html, data, "rnd" if a.rnd else "b1" if a.band == "b1" else "band", BANDL=a.band, BAND=a.band.upper(),
+               GAMES2022=RND_GAMES2022[a.band == "b3"], CAPACITY=RND_CAPACITY[a.band == "b3"])
     print("\n".join(status(data)))
 
 
