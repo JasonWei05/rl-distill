@@ -101,7 +101,7 @@ def rnd_page(band, ladder, cache, sync):
     point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, rnd_prefix)
     name = re.compile(rf"opd_rnd{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl(?P<x>[\d.]+)x(?:_mb(?P<mb>\d+))?_s(?P<steps>\d+)$")
     runs = opd_runs(opd, name, point, lambda m: {"target": int(m["steps"]), "lr": float(m["x"]) * OPD_LR[m["s"]]})
-    runs = [r for r in runs if r["lr"] == rate(r["mb"]) * OPD_LR[r["student"]]]  # not the smaller batches' first runs, at the 4x rate
+    runs = [r for r in runs if r["lr"] == rate(r["student"], r["mb"]) * OPD_LR[r["student"]]]  # not the smaller batches' runs at an earlier rate
     latest = {}  # a pair's latest stage: its record holds the earlier stages' validations
     for r in runs:
         stem = r["name"].rsplit("_s", 1)[0]

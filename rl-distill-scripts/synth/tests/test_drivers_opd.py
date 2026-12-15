@@ -553,29 +553,33 @@ def test_rnd_opd_job_is_the_rkl4x_recipe():
     c = base["cmds"][0]
     assert base["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl4x_s500") and base["inputs"] == ["chess/bases/cot410tpp_rnd_20m@1875", "chess/bases/cot410tpp_rnd_200m@1875"]
     assert c[c.index("--lr") + 1] == "0.00064" and c[c.index("--teacher") + 1] == "chess/bases/cot410tpp_rnd_200m@1875" and c[c.index("--micro") + 1] == "16"
-    small = RO.job("b1", "200m", "BASE", 0, "20m", 500, 8)  # at 8 prompts a step: the rate in proportion (0.25 x 1.6e-4), still a validation every 25 steps
+    small = RO.job("b1", "200m", "BASE", 0, "20m", 500, 32)  # at 32 prompts a step: 2 x 1.6e-4, still a validation every 25 steps
     c8 = small["cmds"][0]
-    assert small["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl0.25x_mb8_s500") and c8[c8.index("--wandb-id") + 1] == "opd_rndb1_200m_base_to_20m_rkl0.25x_mb8_s500"
-    assert (c8[c8.index("--batch") + 1], c8[c8.index("--val-rollouts") + 1], c8[c8.index("--lr") + 1]) == ("8", "200", "4e-05")
+    assert small["run"].endswith("/opd_rndb1_200m_base_to_20m_rkl2x_mb32_s500") and c8[c8.index("--wandb-id") + 1] == "opd_rndb1_200m_base_to_20m_rkl2x_mb32_s500"
+    assert (c8[c8.index("--batch") + 1], c8[c8.index("--val-rollouts") + 1], c8[c8.index("--lr") + 1]) == ("32", "800", "0.00032")
     assert [x for x, y in zip(c, c8) if x != y] == [base["run"], "128", "0.00064", "3200", "opd_rndb1_200m_base_to_20m_rkl4x_s500"]  # nothing else differs
-    c16 = RO.job("b2", "200m", "BASE", 0, "50m", 500, 16)["cmds"][0]  # the 50m at 16 prompts: 0.5 x 1.13e-4
-    assert (c16[c16.index("--lr") + 1], c16[c16.index("--wandb-id") + 1]) == ("5.65e-05", "opd_rndb2_200m_base_to_50m_rkl0.5x_mb16_s500")
+    c16 = RO.job("b2", "200m", "BASE", 0, "50m", 500, 16)["cmds"][0]  # the 50m at 16 prompts: 2 x 1.13e-4
+    assert (c16[c16.index("--lr") + 1], c16[c16.index("--wandb-id") + 1]) == ("0.000226", "opd_rndb2_200m_base_to_50m_rkl2x_mb16_s500")
+    c100 = RO.job("b2", "200m", "BASE", 0, "100m", 500, 8)["cmds"][0]  # the 100m at 8 prompts: 0.25 x 1.13e-4
+    assert (c100[c100.index("--lr") + 1], c100[c100.index("--wandb-id") + 1]) == ("2.825e-05", "opd_rndb2_200m_base_to_100m_rkl0.25x_mb8_s500")
 
 
 def test_rnd_opd_batches():
-    """mbs: 128 prompts a step for every pair; 8 as well from a base teacher; from a teacher of its size's two smallest
-    RL batches (in compute the 20m's RL at 32 or 64 rollouts an update) the student's own smallest RL batch as well."""
+    """mbs: 128 prompts a step for every pair; from a base teacher or a teacher of its size's two smallest RL batches (in
+    compute the 20m's RL at 32 or 64 rollouts an update) the student's own smallest RL batch as well."""
     cell = lambda size, p, n=16: RSP.rnd_name(size, "b1", p, 8e-5).replace("_n16_", f"_n{n}_")
-    assert all(RO.mbs(t, "BASE", s) == (128, 8) for t, students in RO.STUDENTS.items() for s in students)
+    least = {"20m": 32, "50m": 16, "100m": 8}  # no student below its own smallest RL batch
+    assert all(RO.mbs(t, "BASE", s) == (128, least[s]) for t, students in RO.STUDENTS.items() for s in students)
     small = {"50m": [cell("50m", 1), cell("50m", 2)], "100m": [cell("100m", 1, 8), cell("100m", 1)], "200m": [cell("200m", 1, 4), cell("200m", 1, 8)]}
     for t, runs in small.items():  # the 50m at 16 or 32 rollouts an update, the 100m at 8 or 16, the 200m at 4 or 8
-        assert [RO.mbs(t, run, s) for run in runs for s in RO.STUDENTS[t]] == [(128, {"20m": 32, "50m": 16, "100m": 8}[s]) for _ in runs for s in RO.STUDENTS[t]]
+        assert [RO.mbs(t, run, s) for run in runs for s in RO.STUDENTS[t]] == [(128, least[s]) for _ in runs for s in RO.STUDENTS[t]]
     large = [("50m", cell("50m", 4)), ("100m", cell("100m", 2)), ("200m", cell("200m", 1)), ("200m", cell("200m", 256))]  # the next batch up, and the largest
     assert all(RO.mbs(t, run, s) == (128,) for t, run in large for s in RO.STUDENTS[t])
     assert cell("200m", 1, 4) == RSP.rnd_small_name("200m", "b1", 4, 8e-5) and cell("50m", 1) == RSP.rnd_small_name("50m", "b1", 16, 8e-5)
     assert RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m", 8) == "opd_rndb1_200m_b1x4n4_lr8e-05_r00001024_to_100m_rkl0.25x_mb8"
-    assert RO.pair("b1", "50m", cell("50m", 1), 4096, "20m", 32) == "opd_rndb1_50m_b1x4_lr8e-05_r00004096_to_20m_rkl1x_mb32"
-    assert [RO.rate(mb) for mb in (128, 32, 16, 8)] == [4, 1, 0.5, 0.25]  # the 128-prompt recipe's rate per prompt
+    assert RO.pair("b1", "50m", cell("50m", 1), 4096, "20m", 32) == "opd_rndb1_50m_b1x4_lr8e-05_r00004096_to_20m_rkl2x_mb32"
+    assert RO.pair("b1", "100m", "BASE", 0, "50m", 16) == "opd_rndb1_100m_base_to_50m_rkl2x_mb16"
+    assert [RO.rate(s, mb) for s, mb in (("20m", 128), ("100m", 128), ("20m", 32), ("50m", 16), ("100m", 8))] == [4, 4, 2, 2, 0.25]
     assert RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m", 128) == RO.pair("b1", "200m", cell("200m", 1, 4), 1024, "100m")
 
 
@@ -605,11 +609,12 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
     rls = tmp_path / "cache" / "chess_rlm_b1" / "rls"
     final = {t: [(run, r) for run, r, *_, ok in T.picks([name(t)], rls, RSP.RND_FIRST[t], RSP.RND_LOW) if ok] for t in RO.STUDENTS}
     assert [r for _, r in final["50m"]] == [r for _, r in final["100m"]] == [0, 4096, 8192, 16384] and [r for _, r in final["200m"]] == [0, 4096, 8192]
-    # every pair at 128 prompts a step; the base teachers at 8 as well; the 50m's run is at 32 rollouts an update, one of
-    # its two smallest batches, so its checkpoints go into the 20m at 32 as well (the 100m's and 200m's at 32 are not small)
+    # every pair at 128 prompts a step; the base teachers at the student's smallest batch as well; the 50m's run is at 32
+    # rollouts an update, one of its two smallest batches, so its checkpoints go into the 20m at 32 as well (the 100m's and
+    # 200m's at 32 are not small)
     want = {f"{RO.pair('b1', t, run, r, s, mb)}_s500" for t, students in RO.STUDENTS.items() for run, r in final[t] for s in students
             for mb in RO.mbs(t, run, s)}
-    assert len(want) == (4 + 4) + (8 + 2) + (9 + 3) and sum("_mb32_" in w for w in want) == 3 and sum("_mb8_" in w for w in want) == 6
+    assert len(want) == (4 + 4) + (8 + 2) + (9 + 3) and [sum(f"_mb{mb}_" in w for w in want) for mb in (32, 16, 8)] == [4 + 1 + 1, 1 + 1, 1]
     RO.main(args + ["--no-sync", "--batches", "128"])  # --batches holds the other batches' runs back
     out = capsys.readouterr().out
     assert "b1: 21 runs due" in out and "_mb" not in out
