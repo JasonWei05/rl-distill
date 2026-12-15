@@ -575,7 +575,10 @@ def band_plans(band):
 # database, none from a 2022 game or the SFT pool), so the largest budget, 8M rollouts of 16 a puzzle, sees half of
 # them once. fastrl --reward strict (tasks.Chess.well_formed: the think block closed once, exactly one complete move
 # before every <call_env>, nothing after the last); validation keeps the score.
-RND_BANDS = ("b1", "b2")
+# b3 (user 2026-12-15; rating 1600-1999): its 2^20 puzzles keep the 2022 games' (without them the band is ~50k short),
+# and its ladder runs one run per GPU from its own state dir (drivers/rnd_ladder.py --solo). The drivers' default bands
+# are the first two, the ladders launched together on 2026-12-14.
+RND_BANDS = ("b1", "b2", "b3")
 
 
 def rnd_base(size):

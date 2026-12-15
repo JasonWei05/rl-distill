@@ -3,6 +3,7 @@ every test, so no launcher, aws, kubectl, tmux or scale-train command leaves it;
 (the sweep's cache is in its state dir). No GPU: pytest --noconftest tests/test_drivers_rl.py runs it on a machine
 without one."""
 
+import collections
 import hashlib
 import importlib.util
 import json
@@ -1037,6 +1038,29 @@ def test_rnd_ladder_passes_keep_to_the_cap_and_wait_for_bases(d, world, tmp_path
     assert not after[left[1]] and after[left[2]] and after[left[3]] and [x["TAG"] for x in world.launched[4:]] == left[1:4]  # 12 + 8 GPUs
     with pytest.raises(SystemExit, match="was launched at code"):
         L.main(["--state-dir", d, "--code-ref", "ffff0000", "--launch"])
+
+
+def test_rnd_solo_ladder_runs_one_per_gpu_and_the_longest_on_two(d, world):
+    """--solo: every run of the band's ladder alone on a GPU with rnd_job's own flags; the 20m's and 50m's standard-budget
+    runs on two GPUs (fastrl --gpus 2), two to a pod; the first pass of a new state dir launches the small-batch pod and these."""
+    packed = L.solo(d, ["b3"])
+    jobs = [j for p in packed for j in p["plan"]["jobs"]]
+    assert sorted(j["run"].rsplit("/", 1)[1] for j in jobs) == sorted(P.rnd_plans("b3")) and [p["tag"] for p in packed] == [f"chess-rnd-b3-p{k}" for k in range(21)]
+    for p in packed:
+        assert sum(j["gpus"] for j in p["plan"]["jobs"]) == p["gpus"] <= 4 and len({j["gpus"] for j in p["plan"]["jobs"]}) == 1
+        assert [j["run"].rsplit("/", 1)[1] for j in p["plan"]["jobs"]] == [r["run"] for r in p["rows"]] and p["plan"]["data"] == ["chess_rlm_b3"]
+        for j, r in zip(p["plan"]["jobs"], p["rows"]):
+            (c,), own = j["cmds"], P.rnd_job(r["size"], "b3", r["B"] // 16, r["lr"])["cmds"][1]
+            two = r["size"] in ("20m", "50m") and r["budget"] == P.BAND_BUDGET[r["size"]]
+            assert j["share"] == r["share"] == 1.0 and j["gpus"] == r.get("gpus", 1) == 1 + two and c == own + ["--gpus", "2"] * two
+            assert int(c[c.index("--batch") + 1]) // 4 % j["gpus"] == 0  # a rank's share of a mini-batch's prompts
+    assert collections.Counter(j["gpus"] for j in jobs) == {2: 18, 1: 46} and sum(p["gpus"] for p in packed) == 82
+    world.s3 |= {f"{paths.S3}/{P.rnd_base(size)}/config.json" for size in P.BAND_LRS}
+    L.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b3", "--solo", "--cap", "86", "--launch"])
+    ledger = json.load(open(f"{d}/rnd_ladder.json"))
+    assert ledger["solo"] and ledger["bands"] == ["b3"] and [p["tag"] for p in ledger["pods"]] == ["chess-rnd-b3-s1"] + [p["tag"] for p in packed]
+    assert [(x["TAG"], x["GPUS"]) for x in world.launched] == [(p["tag"], str(p["gpus"])) for p in ledger["pods"]] and all(p["launched"] for p in ledger["pods"])
+    assert sum(int(x["GPUS"]) for x in world.launched) == 86 and json.load(open(f"{d}/plans/chess-rnd-b3-p0.json")) == packed[0]["plan"]
 
 
 def test_rnd_small_pods_and_an_older_ledger(d, world, capsys):

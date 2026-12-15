@@ -4,7 +4,11 @@ a ladder (GPU groups by memory, 4-GPU pods of like duration, no startup tests), 
 band's small-batch cells (rl_scale_plan.rnd_small_plans: one prompt per update for the 50m, 100m and 200m), its 12 runs
 three to a GPU on one 4-GPU pod, chess-rnd-<band>-s1.
 
-    python drivers/rnd_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2] [--cap 32] [--also LEDGER.jsonl] [--launch]
+    python drivers/rnd_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo] [--cap 32] [--also LEDGER.jsonl] [--launch]
+
+--solo (user 2026-12-15, for B3; a new state dir's first pass): every ladder run alone on a GPU with rnd_job's own
+memory settings, and the 20m's and 50m's standard-budget runs, the longest, data-parallel on two GPUs (fastrl --gpus 2:
+each rank half of every mini-batch's prompts); 4-GPU pods of like duration. The small-batch pod is unchanged.
 
 A call is one pass. Without --launch it prints the pods and what a pass would launch, and writes nothing. With it, the
 first pass writes the pod plans to DIR/plans/ and the ledger DIR/rnd_ladder.json (the code ref and every pod: tag
@@ -47,6 +51,36 @@ def ladders(d, bands):
     return [pod for turn in itertools.zip_longest(*per_band) for pod in turn if pod]
 
 
+TWO = ("20m", "50m")  # --solo: the sizes whose standard-budget runs take two GPUs
+TWO_SPEED = 1.7  # the wall-time gain assumed of the second GPU, for the pods' estimated hours
+
+
+def solo(d, bands):
+    """--solo's pods in launch order, as ladders(): a band's two-GPU runs two to a pod, then its other runs four to a
+    pod, each kind longest first. A two-GPU run's ledger row says so ("gpus": 2)."""
+    per_band = []
+    for band in bands:
+        rows = []
+        for size, lrs in P.BAND_LRS.items():
+            for lr in lrs:
+                for p in sorted(P.MID):
+                    j, budget = P.rnd_job(size, band, p, lr), P.band_budget(size, p)
+                    gpus = 2 if size in TWO and budget == P.BAND_BUDGET[size] else 1
+                    c = [*j["cmds"][1], *(["--gpus", "2"] if gpus == 2 else [])]  # without the startup test, as pack_ladder.runs
+                    rows.append({"run": j["run"].rsplit("/", 1)[1], "size": size, "B": p * 16, "lr": lr, "budget": budget, "share": 1.0, "gpus": gpus,
+                                 "h": K.hours(size, p, budget, 1.0) / (TWO_SPEED if gpus == 2 else 1), "job": {**j, "share": 1.0, "gpus": gpus, "cmds": [c]}})
+        packed = []
+        for gpus in (2, 1):
+            rs = sorted((r for r in rows if r["gpus"] == gpus), key=lambda r: -r["h"])
+            for i in range(0, len(rs), K.GPUS // gpus):
+                g, tag = rs[i:i + K.GPUS // gpus], f"chess-rnd-{band}-p{len(packed)}"
+                ledger = [{k: v for k, v in r.items() if k not in ("h", "job") and (k != "gpus" or v == 2)} for r in g]
+                packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": sum(r["gpus"] for r in g),
+                               "h": round(max(r["h"] for r in g), 1), "plan": {"data": [f"chess_rlm_{band}"], "jobs": [r["job"] for r in g]}, "rows": ledger})
+        per_band.append(packed)
+    return [pod for turn in itertools.zip_longest(*per_band) for pod in turn if pod]
+
+
 SMALL_MEM = {"50m": (16, 16), "100m": (12, 16), "200m": (8, 16)}  # size: (micro-batch rows, sampler GB) of a run on a third of a GPU
 
 
@@ -82,7 +116,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--state-dir", required=True, help="where the plans and the ledger go; must exist")
     ap.add_argument("--code-ref", required=True, help="the commit of the main checkout the pods run")
-    ap.add_argument("--bands", nargs="+", default=list(P.RND_BANDS), choices=P.RND_BANDS)
+    ap.add_argument("--bands", nargs="+", default=list(P.RND_BANDS[:2]), choices=P.RND_BANDS)
+    ap.add_argument("--solo", action="store_true", help="a new ledger's ladder runs one per GPU, the 20m's and 50m's standard-budget runs on two")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the --also pods")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--launch", action="store_true")
@@ -101,8 +136,8 @@ def main(argv=None):
         first = next((i for i, pod in enumerate(ledger["pods"]) if not pod["launched"]), len(ledger["pods"]))
         ledger["pods"][first:first] = map(entry, packed)
     else:
-        packed = small(d, a.bands) + ladders(d, a.bands)
-        ledger = {"code": a.code_ref, "bands": a.bands, "pods": list(map(entry, packed))}
+        packed = small(d, a.bands) + (solo if a.solo else ladders)(d, a.bands)
+        ledger = {"code": a.code_ref, "bands": a.bands, **({"solo": True} if a.solo else {}), "pods": list(map(entry, packed))}
     if a.launch and packed:
         os.makedirs(f"{d}/plans", exist_ok=True)
         for pod in packed:

@@ -165,7 +165,7 @@ def main(argv=None):
     ap.add_argument("--code-ref", required=True, help="the commit of the main checkout the pods run")
     ap.add_argument("--ladder", required=True, help="drivers/rnd_ladder.py's ledger: the teachers' runs")
     ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/ (the pages' --cache)")
-    ap.add_argument("--bands", nargs="+", default=list(RND_BANDS), choices=RND_BANDS)
+    ap.add_argument("--bands", nargs="+", default=list(RND_BANDS[:2]), choices=RND_BANDS)
     ap.add_argument("--batches", nargs="+", type=int, help="launch only the runs at these prompts a step (default: every batch of a pair)")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the ladder's and the --also pods")
     ap.add_argument("--dedicated", type=int, default=0, help="GPUs of dedicated capacity (no borrowing) for the pods past --cap")
