@@ -627,6 +627,16 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
     assert all(pl["data"] == ["chess_rlm_b1"] and sum(j["share"] for j in pl["jobs"]) == pytest.approx(1) for pl in plans)
     first = {j["run"].rsplit("/", 1)[1] for pl in plans for j in pl["jobs"]}
     assert first == set(ledger["runs"]) < want and [json.loads(l) for l in open(f"{d}/rnd_opd_pods.jsonl")] == [{"tag": p["tag"], "gpus": 1} for p in ledger["pods"]]
+    world.sessions |= {"rl-chess-rndopd-b1-g0", "rl-chess-rndopd-b1-g1"}  # both up: the cap of 6 is reached
+    RO.main(args + ["--cap", "6", "--dedicated", "1", "--launch"])  # so one more pod, on dedicated capacity: no borrowing, not in the borrowed pods' file
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    assert [(x["TAG"], x["ALLOW_BORROWING"]) for x in world.launched[2:]] == [("chess-rndopd-b1-g2", "false")]
+    assert [p.get("borrow", True) for p in ledger["pods"]] == [True, True, False] and len(open(f"{d}/rnd_opd_pods.jsonl").readlines()) == 2
+    world.sessions.add("rl-chess-rndopd-b1-g2")
+    capsys.readouterr()
+    RO.main(args + ["--cap", "6", "--dedicated", "1", "--launch"])  # both pools are full
+    assert len(world.launched) == 3 and "6 of 6 GPUs in use, 1 of 1 dedicated" in capsys.readouterr().out
+    world.sessions -= {"rl-chess-rndopd-b1-g0", "rl-chess-rndopd-b1-g1", "rl-chess-rndopd-b1-g2"}
     RO.main(args + ["--launch"])  # no cap in the way: the rest, and nothing twice
     ledger = json.load(open(f"{d}/rnd_opd.json"))
     assert set(ledger["runs"]) == want and len(ledger["runs"]) == sum(len(json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]) for p in ledger["pods"])

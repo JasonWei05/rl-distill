@@ -29,11 +29,11 @@ the completion marker, W&B files, log and validation checkpoints), up to 2,000 s
 runs/chess_rlm_<band>/opd/opd_rnd<band>_<teacher>_<base | cell_r<rollouts>>_to_<student>_rkl4x[_mb<prompts>] (_mb for a
 batch other than 128).
 
-Packing: one-GPU pods on borrowed capacity, chess-rndopd-<band>-g<k>, a band's new runs dealt as opd_waves.py deals them
+Packing: one-GPU pods on borrowed capacity (or dedicated: --dedicated), chess-rndopd-<band>-g<k>, a band's new runs dealt as opd_waves.py deals them
 (five to a GPU, three with a 200m teacher, at most one 100m student).
 
     python drivers/rnd_opd.py --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32]
-        [--also LEDGER.jsonl] [--no-sync] [--launch]
+        [--dedicated 0] [--also LEDGER.jsonl] [--no-sync] [--launch]
 
 A call is one pass: it mirrors the ladders' and the distillations' records into --cache (not with --no-sync), and lists
 the runs that are due: the first stage of every final pick's pairs and the continuations. Without --launch it prints
@@ -41,6 +41,9 @@ them and writes nothing. With it, it launches their pods while the GPUs in use s
 --ladder, of this driver's ledger and of the --also ledgers whose supervisor is up), writing each pod's plan to
 DIR/plans/ and recording it in the ledger DIR/rnd_opd.json (the code ref, the pods, every launched run) and in
 DIR/rnd_opd_pods.jsonl (lines of {"tag", "gpus"}: rnd_ladder.py's --also). A run in the ledger is never launched again.
+--dedicated N (user, 2026-12-15): once --cap is reached, pods launch on dedicated capacity instead (no borrowing), up to
+N GPUs of them in use; the ledger marks them ("borrow": false) and they are not in rnd_opd_pods.jsonl, so neither
+--cap nor rnd_ladder.py's cap counts them.
 """
 import argparse
 import json
@@ -138,9 +141,14 @@ def due_jobs(band, ladder, cache, launched, sync, only=None):
 
 
 def in_use(ladder, ledger, also):
-    """GPUs of the pods whose supervisor is up: the ladder's, this ledger's and `also`'s."""
-    mine = [(pod["tag"], pod["gpus"]) for pod in ladder["pods"] + ledger["pods"] if pod["launched"]]
+    """GPUs of the borrowed pods whose supervisor is up: the ladder's, this ledger's and `also`'s."""
+    mine = [(pod["tag"], pod["gpus"]) for pod in ladder["pods"] + ledger["pods"] if pod["launched"] and pod.get("borrow", True)]
     return sum(gpus for tag, gpus in mine + also if pods.alive(tag))
+
+
+def dedicated(ledger):
+    """GPUs of this ledger's pods on dedicated capacity whose supervisor is up."""
+    return sum(pod["gpus"] for pod in ledger["pods"] if not pod.get("borrow", True) and pods.alive(pod["tag"]))
 
 
 def continue_from(run):
@@ -160,6 +168,7 @@ def main(argv=None):
     ap.add_argument("--bands", nargs="+", default=list(RND_BANDS), choices=RND_BANDS)
     ap.add_argument("--batches", nargs="+", type=int, help="launch only the runs at these prompts a step (default: every batch of a pair)")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the ladder's and the --also pods")
+    ap.add_argument("--dedicated", type=int, default=0, help="GPUs of dedicated capacity (no borrowing) for the pods past --cap")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--no-sync", action="store_true", help="read the mirror as it is")
     ap.add_argument("--launch", action="store_true")
@@ -172,15 +181,18 @@ def main(argv=None):
     if ledger["code"] != a.code_ref:
         sys.exit(f"{path} was launched at code {ledger['code']}, not {a.code_ref}")
     also = [(row["tag"], row["gpus"]) for name in a.also for row in map(json.loads, open(name))]
-    used, failed = in_use(ladder, ledger, also), []
+    used, ded, failed = in_use(ladder, ledger, also), dedicated(ledger), []
     for band in a.bands:
         jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync, a.batches)
-        print(f"{band}: {len(jobs)} runs due ({sum('_s500' not in j['run'] for j in jobs)} continuations); {used} of {a.cap} GPUs in use")
+        print(f"{band}: {len(jobs)} runs due ({sum('_s500' not in j['run'] for j in jobs)} continuations); {used} of {a.cap} GPUs in use"
+              + (f", {ded} of {a.dedicated} dedicated" if a.dedicated else ""))
         for g in groups(jobs, PER):
             tag, names = f"chess-rndopd-{band}-g{sum(pod['band'] == band for pod in ledger['pods'])}", [j["run"].rsplit("/", 1)[1] for j in g]
-            if used + 1 > a.cap or not a.launch:
-                print(f"  {'would launch' if used < a.cap else 'waits for a GPU'}: " + " ".join(names))
-                used += used < a.cap
+            borrow = used < a.cap  # the borrowed pool first; past its cap, dedicated capacity
+            fits = borrow or ded < a.dedicated
+            if not fits or not a.launch:
+                print(f"  {'would launch' if fits else 'waits for a GPU'}: " + " ".join(names))
+                used, ded = used + borrow, ded + (fits and not borrow)
                 continue
             for name in names:
                 if not name.endswith(f"_s{STAGE}"):
@@ -188,18 +200,19 @@ def main(argv=None):
             plan = f"{d}/plans/{tag}.json"
             os.makedirs(f"{d}/plans", exist_ok=True)
             write_json(plan, {"data": [f"chess_rlm_{band}"], "jobs": g})
-            rc, line = pods.launch(tag, plan, 1, True, a.code_ref)
+            rc, line = pods.launch(tag, plan, 1, borrow, a.code_ref)
             print(f"  {tag}: {line[:100]}")
             if rc:
                 failed.append(tag)
                 continue
-            used += 1
+            used, ded = used + borrow, ded + (not borrow)
             now = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
-            ledger["pods"].append({"tag": tag, "band": band, "gpus": 1, "launched": now})
+            ledger["pods"].append({"tag": tag, "band": band, "gpus": 1, "launched": now, **({} if borrow else {"borrow": False})})
             ledger["runs"].update({name: tag for name in names})
             write_json(path, ledger)
-            with open(f"{d}/rnd_opd_pods.jsonl", "a") as f:
-                f.write(json.dumps({"tag": tag, "gpus": 1}) + "\n")
+            if borrow:
+                with open(f"{d}/rnd_opd_pods.jsonl", "a") as f:
+                    f.write(json.dumps({"tag": tag, "gpus": 1}) + "\n")
     if failed:
         sys.exit(f"not submitted: {' '.join(failed)}: the next pass tries their runs again")
 
