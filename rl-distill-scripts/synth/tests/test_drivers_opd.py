@@ -564,6 +564,43 @@ def test_rnd_opd_job_is_the_rkl4x_recipe():
     assert (c100[c100.index("--lr") + 1], c100[c100.index("--wandb-id") + 1]) == ("2.825e-05", "opd_rndb2_200m_base_to_100m_rkl0.25x_mb8_s500")
 
 
+def test_rnd_opd_matched_pairs_use_the_start_matched_bases(d, world, tmp_path, capsys):
+    """--matched: the teachers are the start-matched ladder's runs and bases, the students the start-matched bases (the
+    20m's its rounded-law base); pairs opd_rndfkl<band>_..., pods chess-rndfklopd-<band>-g<k>; the recipe is unchanged."""
+    run = "100m_rndfkl_B3_b32x4_n16_lr5.66e-05_lv"
+    j, own = RO.job("b3", "100m", run, 524288, "50m", 1000, kind="rndfkl"), RO.job("b3", "100m", run.replace("_rndfkl_", "_rnd_"), 524288, "50m", 1000)
+    name, ckpt = "opd_rndfklb3_100m_b32x4_lr5.66e-05_r00524288_to_50m_rkl4x_s1000", f"runs/chess_rlm_b3/rls/{run}/ckpts/r00524288"
+    assert j["run"] == f"runs/chess_rlm_b3/opd/{name}" and j["inputs"] == ["chess/bases/fklrnd20m_50m", ckpt]
+    assert [x for x, y in zip(j["cmds"][0], own["cmds"][0]) if x != y] == ["chess/bases/fklrnd20m_50m", ckpt, j["run"], name]  # nothing else differs
+    base = RO.job("b3", "200m", "BASE", 0, "20m", 500, 32, kind="rndfkl")  # the 200m's student of the 20m into the 20m's own base
+    assert base["run"].endswith("/opd_rndfklb3_200m_base_to_20m_rkl2x_mb32_s500") and base["inputs"] == ["chess/bases/cot410tpp_rnd_20m@1875", "chess/bases/fklrnd20m_200m"]
+    # a pass: the matched ladder's ledger (one run per teacher size, all complete) and its own state dir
+    name = lambda size: f"{size}_rndfkl_B3_b2x4_n16_lr8e-05_lv"
+    rows = [{"run": name(size), "size": size, "B": 32, "lr": 8e-5, "budget": 2 ** 14, "share": 1.0} for size in RSP.RNDFKL_SIZES]
+    ladder = tmp_path / "rnd_ladder.json"
+    ladder.write_text(json.dumps({"code": CODE, "bands": ["b3"], "solo": True, "matched": True, "pods": [
+        {"tag": "chess-rndfkl-b3-p0", "band": "b3", "gpus": 3, "rows": rows, "launched": "2026-12-15 20:00 UTC"}]}))
+    for size in RSP.RNDFKL_SIZES:
+        fake_run(tmp_path / "cache" / "chess_rlm_b3" / "rls", name(size), [[0, 0.1], [32, 0.2], [64, 0.3], [128, 0.4]],
+                 [[0, 0.0], [32, 3000.0], [64, 6000.0], [128, 12000.0]], "max_steps")
+    args = ["--state-dir", d, "--code-ref", CODE, "--ladder", str(ladder), "--cache", str(tmp_path / "cache"), "--bands", "b3"]
+    with pytest.raises(SystemExit):
+        RO.main(args)  # a start-matched ladder's ledger needs --matched (and a rounded-law ladder's refuses it)
+    capsys.readouterr()
+    RO.main(args + ["--matched", "--launch"])
+    assert [(src, more[-1]) for src, _, more, _ in world.synced[:2]] == [
+        (f"{paths.S3}/runs/chess_rlm_b3/rls", "*_rndfkl_B3_*/COMPLETE.json"), (f"{paths.S3}/runs/chess_rlm_b3/opd", "opd_rndfklb3_*/COMPLETE.json")]
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    rls = tmp_path / "cache" / "chess_rlm_b3" / "rls"
+    want = {f"{RO.pair('b3', t, r_, r, s, mb, 'rndfkl')}_s500" for t, students in RO.STUDENTS.items()
+            for r_, r, *_, ok in T.picks([name(t)], rls, RSP.RND_FIRST[t], RSP.RND_LOW) if ok for s in students for mb in RO.mbs(t, r_, s)}
+    assert set(ledger["runs"]) == want and all(w.startswith("opd_rndfklb3_") for w in want)
+    assert [x["TAG"] for x in world.launched] == [f"chess-rndfklopd-b3-g{k}" for k in range(len(ledger["pods"]))]
+    inputs = {i for p in ledger["pods"] for j_ in json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"] for i in j_["inputs"]}
+    assert {i for i in inputs if i.startswith("chess/bases/")} == {"chess/bases/cot410tpp_rnd_20m@1875", *(f"chess/bases/fklrnd20m_{s}" for s in RSP.RNDFKL_SIZES)}
+    assert all("_rndfkl_B3_" in i for i in inputs if i.startswith("runs/"))
+
+
 def test_rnd_opd_batches():
     """mbs: 128 prompts a step for every pair; from a base teacher or a teacher of its size's two smallest RL batches (in
     compute the 20m's RL at 32 or 64 rollouts an update) the student's own smallest RL batch as well."""

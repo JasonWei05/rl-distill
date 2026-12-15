@@ -32,8 +32,14 @@ batch other than 128).
 Packing: one-GPU pods on borrowed capacity (or dedicated: --dedicated), chess-rndopd-<band>-g<k>, a band's new runs dealt as opd_waves.py deals them
 (five to a GPU, three with a 200m teacher, at most one 100m student).
 
+--matched (user 2026-12-15): the start-matched comparison instead. --ladder is the start-matched ladder's ledger
+(drivers/rnd_ladder.py --matched): the teachers are the picks of its 50m, 100m and 200m runs (<size>_rndfkl_<BAND>_...)
+and, as each size's base teacher, its start-matched base (rl_scale_plan.rndfkl_base: the forward-KL student of the
+20m); the students are the start-matched bases of the smaller sizes (the 20m's is its rounded-law base). The same
+recipe, batches and stages; pairs opd_rndfkl<band>_..., pods chess-rndfklopd-<band>-g<k>. Its state dir is its own.
+
     python drivers/rnd_opd.py --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32]
-        [--dedicated 0] [--also LEDGER.jsonl] [--no-sync] [--launch]
+        [--dedicated 0] [--also LEDGER.jsonl] [--no-sync] [--matched] [--launch]
 
 A call is one pass: it mirrors the ladders' and the distillations' records into --cache (not with --no-sync), and lists
 the runs that are due: the first stage of every final pick's pairs and the continuations. Without --launch it prints
@@ -59,7 +65,7 @@ from drivers.opd_waves import groups  # noqa: E402
 from drivers.pick_teachers import picks  # noqa: E402
 from files import read_json, write_json  # noqa: E402
 from plans.opd_plan import KV_GB, NODE_MICRO, OPD_LR, VAL_EVERY  # noqa: E402
-from plans.rl_scale_plan import RND_BANDS, RND_FIRST, RND_LOW, WU, rnd_base  # noqa: E402
+from plans.rl_scale_plan import RND_BANDS, RND_FIRST, RND_LOW, WU, rnd_base, rndfkl_base  # noqa: E402
 from reports import curves  # noqa: E402
 
 STAGE, MAX_STEPS, LATE = 500, 2000, 200  # steps of a stage, of a run at most; a best this late continues the run
@@ -68,6 +74,7 @@ STUDENTS = {"50m": ("20m",), "100m": ("20m", "50m"), "200m": ("20m", "50m", "100
 SIZES = ("20m", "50m", "100m", "200m")  # a size costs about twice the one before per rollout
 SMALL = (32, 64)  # the 20m's two smallest RL batches (rollouts an update)
 SMALL_X = {"20m": 2, "50m": 2, "100m": 0.25}  # the rate over OPD_LR at the student's smaller batch (rate)
+BASES = {"rnd": rnd_base, "rndfkl": rndfkl_base}  # kind (the ladder's run-name word): a size's base; rndfkl: --matched
 
 
 def mbs(teacher, run, student):
@@ -91,20 +98,20 @@ def rate(student, mb):
     return LR_X if mb == MB else SMALL_X[student]
 
 
-def pair(band, teacher, run, rollouts, student, mb=MB):
+def pair(band, teacher, run, rollouts, student, mb=MB, kind="rnd"):
     """A pair's run-name stem: the teacher size's checkpoint at `rollouts` of its RL run `run` (its base when run is
-    BASE) into the student size's base, at mb prompts a step."""
+    BASE) into the student size's base, at mb prompts a step. kind: the ladder's (BASES)."""
     cell = "base" if run == "BASE" else f"{curves.teacher_cell(run)}_r{rollouts:08d}"
-    return f"opd_rnd{band}_{teacher}_{cell}_to_{student}_rkl{rate(student, mb):g}x" + (f"_mb{mb}" if mb != MB else "")
+    return f"opd_{kind}{band}_{teacher}_{cell}_to_{student}_rkl{rate(student, mb):g}x" + (f"_mb{mb}" if mb != MB else "")
 
 
-def job(band, teacher, run, rollouts, student, steps, mb=MB):
+def job(band, teacher, run, rollouts, student, steps, mb=MB, kind="rnd"):
     """The pair's run to `steps` steps (past the first stage: the earlier stage's run dir, copied, resumed)."""
-    data, name = f"chess_rlm_{band}", f"{pair(band, teacher, run, rollouts, student, mb)}_s{steps}"
-    ckpt = rnd_base(teacher) if run == "BASE" else f"runs/{data}/rls/{run}/ckpts/r{rollouts:08d}"
+    data, name, base = f"chess_rlm_{band}", f"{pair(band, teacher, run, rollouts, student, mb, kind)}_s{steps}", BASES[kind]
+    ckpt = base(teacher) if run == "BASE" else f"runs/{data}/rls/{run}/ckpts/r{rollouts:08d}"
     out = f"runs/{data}/opd/{name}"
-    return {"run": out, "done": "COMPLETE.json", "inputs": [rnd_base(student), ckpt], "share": 1.0, "gpus": 1, "cmds": [[
-        "fastrl.py", "--base", rnd_base(student), "--teacher", ckpt, "--data", f"data/{data}", "--out", out, "--batch", str(mb),
+    return {"run": out, "done": "COMPLETE.json", "inputs": [base(student), ckpt], "share": 1.0, "gpus": 1, "cmds": [[
+        "fastrl.py", "--base", base(student), "--teacher", ckpt, "--data", f"data/{data}", "--out", out, "--batch", str(mb),
         "--minibatches", "1", "--n", "1", "--micro", str(NODE_MICRO[student]), "--lr", f"{rate(student, mb) * OPD_LR[student]:g}", "--seed", "0",
         "--steps", str(steps), "--val-rollouts", str(VAL_EVERY * mb), "--val-n", "32", "--save-val-ckpts",
         "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", str(KV_GB),
@@ -123,20 +130,20 @@ def due(root, stem, launched):
     return last + STAGE if late and last < MAX_STEPS else None
 
 
-def due_jobs(band, ladder, cache, launched, sync, only=None):
+def due_jobs(band, ladder, cache, launched, sync, only=None, kind="rnd"):
     """The band's runs to launch now, from the ladder's ledger and the mirrors of its RL and distillation records; of the
-    batches `only` (prompts a step) when given: the other batches' runs are held back."""
+    batches `only` (prompts a step) when given: the other batches' runs are held back. kind: the ladder's (BASES)."""
     data = f"chess_rlm_{band}"
-    rls = curves.mirror(cache, data, "rls", [f"*_rnd_{band.upper()}_*"], sync)
-    opd = curves.mirror(cache, data, "opd", [f"opd_rnd{band}_*"], sync)
+    rls = curves.mirror(cache, data, "rls", [f"*_{kind}_{band.upper()}_*"], sync)
+    opd = curves.mirror(cache, data, "opd", [f"opd_{kind}{band}_*"], sync)
     planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
     jobs = []
     for teacher, students in STUDENTS.items():
         for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls, RND_FIRST[teacher], RND_LOW):
             for student, mb in [(s, mb) for s in students if final for mb in mbs(teacher, run, s) if not only or mb in only]:
-                steps = due(opd, pair(band, teacher, run, rollouts, student, mb), launched)
+                steps = due(opd, pair(band, teacher, run, rollouts, student, mb, kind), launched)
                 if steps:
-                    jobs.append(job(band, teacher, run, rollouts, student, steps, mb))
+                    jobs.append(job(band, teacher, run, rollouts, student, steps, mb, kind))
     return jobs
 
 
@@ -171,23 +178,27 @@ def main(argv=None):
     ap.add_argument("--dedicated", type=int, default=0, help="GPUs of dedicated capacity (no borrowing) for the pods past --cap")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--no-sync", action="store_true", help="read the mirror as it is")
+    ap.add_argument("--matched", action="store_true", help="the start-matched comparison: --ladder is the start-matched ladder's ledger")
     ap.add_argument("--launch", action="store_true")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.state_dir):
         ap.error(f"--state-dir {a.state_dir} is not a directory")
     d = os.path.abspath(a.state_dir)
     path, ladder = f"{d}/rnd_opd.json", read_json(a.ladder)
+    if a.matched != bool(ladder.get("matched")):
+        ap.error(f"--ladder {a.ladder} is {'' if ladder.get('matched') else 'not '}a start-matched ladder's ledger")
+    kind = "rndfkl" if a.matched else "rnd"
     ledger = read_json(path) if os.path.exists(path) else {"code": a.code_ref, "pods": [], "runs": {}}
     if ledger["code"] != a.code_ref:
         sys.exit(f"{path} was launched at code {ledger['code']}, not {a.code_ref}")
     also = [(row["tag"], row["gpus"]) for name in a.also for row in map(json.loads, open(name))]
     used, ded, failed = in_use(ladder, ledger, also), dedicated(ledger), []
     for band in a.bands:
-        jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync, a.batches)
+        jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync, a.batches, kind)
         print(f"{band}: {len(jobs)} runs due ({sum('_s500' not in j['run'] for j in jobs)} continuations); {used} of {a.cap} GPUs in use"
               + (f", {ded} of {a.dedicated} dedicated" if a.dedicated else ""))
         for g in groups(jobs, PER):
-            tag, names = f"chess-rndopd-{band}-g{sum(pod['band'] == band for pod in ledger['pods'])}", [j["run"].rsplit("/", 1)[1] for j in g]
+            tag, names = f"chess-{kind}opd-{band}-g{sum(pod['band'] == band for pod in ledger['pods'])}", [j["run"].rsplit("/", 1)[1] for j in g]
             borrow = used < a.cap  # the borrowed pool first; past its cap, dedicated capacity
             fits = borrow or ded < a.dedicated
             if not fits or not a.launch:

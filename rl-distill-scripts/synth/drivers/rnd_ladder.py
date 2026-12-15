@@ -10,6 +10,11 @@ three to a GPU on one 4-GPU pod, chess-rnd-<band>-s1.
 memory settings, and the 20m's and 50m's standard-budget runs, the longest, data-parallel on two GPUs (fastrl --gpus 2:
 each rank half of every mini-batch's prompts); 4-GPU pods of like duration. The small-batch pod is unchanged.
 
+--matched (user 2026-12-15; with --solo, a new state dir's first pass): the start-matched ladder instead: the 50m's,
+100m's and 200m's runs, the small-batch cells included, from their start-matched bases (rl_scale_plan.rndfkl: the
+forward-KL students of the 20m), runs named <size>_rndfkl_<BAND>_..., pods chess-rndfkl-<band>-p<k> and -s1. The 20m's
+ladder is the rounded-law one. The ledger records it ("matched": true); later passes need not repeat the flag.
+
 A call is one pass. Without --launch it prints the pods and what a pass would launch, and writes nothing. With it, the
 first pass writes the pod plans to DIR/plans/ and the ledger DIR/rnd_ladder.json (the code ref and every pod: tag
 chess-rnd-<band>-p<k>, plan, GPUs, runs, when launched); every pass then launches, in ledger order (the small-batch
@@ -55,16 +60,25 @@ TWO = ("20m", "50m")  # --solo: the sizes whose standard-budget runs take two GP
 TWO_SPEED = 1.7  # the wall-time gain assumed of the second GPU, for the pods' estimated hours
 
 
-def solo(d, bands):
+def tag_of(matched):
+    """What the ladder's pod tags start with."""
+    return "chess-rndfkl" if matched else "chess-rnd"
+
+
+def solo(d, bands, matched=False):
     """--solo's pods in launch order, as ladders(): a band's two-GPU runs two to a pod, then its other runs four to a
-    pod, each kind longest first. A two-GPU run's ledger row says so ("gpus": 2)."""
+    pod, each kind longest first. A two-GPU run's ledger row says so ("gpus": 2). matched: the start-matched ladder's
+    sizes, each run from its size's start-matched base (rl_scale_plan.rndfkl)."""
     per_band = []
     for band in bands:
         rows = []
         for size, lrs in P.BAND_LRS.items():
+            if matched and size not in P.RNDFKL_SIZES:
+                continue
             for lr in lrs:
                 for p in sorted(P.MID):
                     j, budget = P.rnd_job(size, band, p, lr), P.band_budget(size, p)
+                    j = P.rndfkl(j, size, band) if matched else j
                     gpus = 2 if size in TWO and budget == P.BAND_BUDGET[size] else 1
                     c = [*j["cmds"][1], *(["--gpus", "2"] if gpus == 2 else [])]  # without the startup test, as pack_ladder.runs
                     rows.append({"run": j["run"].rsplit("/", 1)[1], "size": size, "B": p * 16, "lr": lr, "budget": budget, "share": 1.0, "gpus": gpus,
@@ -73,7 +87,7 @@ def solo(d, bands):
         for gpus in (2, 1):
             rs = sorted((r for r in rows if r["gpus"] == gpus), key=lambda r: -r["h"])
             for i in range(0, len(rs), K.GPUS // gpus):
-                g, tag = rs[i:i + K.GPUS // gpus], f"chess-rnd-{band}-p{len(packed)}"
+                g, tag = rs[i:i + K.GPUS // gpus], f"{tag_of(matched)}-{band}-p{len(packed)}"
                 ledger = [{k: v for k, v in r.items() if k not in ("h", "job") and (k != "gpus" or v == 2)} for r in g]
                 packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": sum(r["gpus"] for r in g),
                                "h": round(max(r["h"] for r in g), 1), "plan": {"data": [f"chess_rlm_{band}"], "jobs": [r["job"] for r in g]}, "rows": ledger})
@@ -84,19 +98,23 @@ def solo(d, bands):
 SMALL_MEM = {"50m": (16, 16), "100m": (12, 16), "200m": (8, 16)}  # size: (micro-batch rows, sampler GB) of a run on a third of a GPU
 
 
-def small(d, bands):
-    """A band's small-batch pod: rnd_small_plans' runs without their startup tests, three to a GPU."""
+def small(d, bands, matched=False):
+    """A band's small-batch pod: rnd_small_plans' runs without their startup tests, three to a GPU. matched: each from
+    its size's start-matched base (rl_scale_plan.rndfkl)."""
     packed = []
     for band in bands:
         jobs, rows = [], []
         for name, plan in P.rnd_small_plans(band).items():
             j, size = plan["jobs"][0], name.split("_")[0]
+            if matched:
+                j = P.rndfkl(j, size, band)
+                name = j["run"].rsplit("/", 1)[1]
             c, n = list(j["cmds"][1]), int(name.split("_n")[1].split("_")[0])
             c[c.index("--micro") + 1], c[c.index("--decode-mem-gb") + 1] = map(str, SMALL_MEM[size])
             jobs.append({**j, "share": 1 / 3, "cmds": [c]})
             rows.append({"run": name, "size": size, "B": n, "lr": float(c[c.index("--lr") + 1]), "budget": int(c[c.index("--val-rollouts") + 1]),
                          "share": 0.333})
-        tag = f"chess-rnd-{band}-s1"  # s0: the first start, without the early validations, cancelled after 15 minutes
+        tag = f"{tag_of(matched)}-{band}-s1"  # chess-rnd-<band>-s0: the first start, without the early validations, cancelled after 15 minutes
         packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": 4, "h": 12.0,
                        "plan": {"data": [f"chess_rlm_{band}"], "jobs": jobs}, "rows": rows})
     return packed
@@ -118,12 +136,15 @@ def main(argv=None):
     ap.add_argument("--code-ref", required=True, help="the commit of the main checkout the pods run")
     ap.add_argument("--bands", nargs="+", default=list(P.RND_BANDS[:2]), choices=P.RND_BANDS)
     ap.add_argument("--solo", action="store_true", help="a new ledger's ladder runs one per GPU, the 20m's and 50m's standard-budget runs on two")
+    ap.add_argument("--matched", action="store_true", help="a new ledger's ladder is the start-matched one (with --solo): the 50m, 100m and 200m from the 20m's forward-KL students")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the --also pods")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--launch", action="store_true")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.state_dir):
         ap.error(f"--state-dir {a.state_dir} is not a directory")
+    if a.matched and not a.solo:
+        ap.error("--matched packs as --solo does: give both")
     d = os.path.abspath(a.state_dir)
     path = f"{d}/rnd_ladder.json"
     entry = lambda pod: {**{k: v for k, v in pod.items() if k != "plan"}, "launched": None}
@@ -132,12 +153,14 @@ def main(argv=None):
         if ledger["code"] != a.code_ref:
             sys.exit(f"{path} was launched at code {ledger['code']}, not {a.code_ref}")
         tags = {pod["tag"] for pod in ledger["pods"]}
-        packed = [pod for pod in small(d, ledger["bands"]) if pod["tag"] not in tags]  # a ledger from before the small-batch cells
+        packed = [pod for pod in small(d, ledger["bands"], ledger.get("matched", False)) if pod["tag"] not in tags]  # a ledger from before the small-batch cells
         first = next((i for i, pod in enumerate(ledger["pods"]) if not pod["launched"]), len(ledger["pods"]))
         ledger["pods"][first:first] = map(entry, packed)
     else:
-        packed = small(d, a.bands) + (solo if a.solo else ladders)(d, a.bands)
-        ledger = {"code": a.code_ref, "bands": a.bands, **({"solo": True} if a.solo else {}), "pods": list(map(entry, packed))}
+        packed = small(d, a.bands, a.matched) + (solo(d, a.bands, a.matched) if a.solo else ladders(d, a.bands))
+        ledger = {"code": a.code_ref, "bands": a.bands, **({"solo": True} if a.solo else {}), **({"matched": True} if a.matched else {}),
+                  "pods": list(map(entry, packed))}
+    base = P.rndfkl_base if ledger.get("matched") else P.rnd_base
     if a.launch and packed:
         os.makedirs(f"{d}/plans", exist_ok=True)
         for pod in packed:
@@ -153,7 +176,7 @@ def main(argv=None):
         if a.launch and pods.known([pod["tag"]]):  # launched by an earlier pass that did not get to write the ledger
             pod["launched"] = "before"
             continue
-        bases = sorted({P.rnd_base(row["size"]) for row in pod["rows"]})
+        bases = sorted({base(row["size"]) for row in pod["rows"]})
         missing = [b for b in bases if not on_s3(f"{b}/config.json")]
         if missing or used + pod["gpus"] > a.cap:
             print(f"  {pod['tag']}: {pod['gpus']} GPUs, {len(pod['rows'])} runs, ~{pod['h']:.0f} h: waits for "

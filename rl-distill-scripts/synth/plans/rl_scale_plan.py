@@ -42,6 +42,8 @@ Families (builder: model, grid, budget -> run name; <cell> = b<prompts>x4_n16_lr
                         rounded-law bases, --reward strict (drivers/rnd_ladder.py)          -> <size>_rnd_<BAND>_<cell>_lv
   rnd_small_plans       their small-batch cells: one prompt per update for the 50m (16 rollouts), the 100m (16, 8) and
                         the 200m (16, 8, 4), the group below 16 being the batch            -> <size>_rnd_<BAND>_b1x4_n<n>_lr<lr>_lv
+  rndfkl                a rounded-law ladder job of the 50m, 100m or 200m from its start-matched base (the forward-KL
+                        student of the rounded-law 20m; drivers/rnd_ladder.py --matched)   -> <size>_rndfkl_<BAND>_<cell>_lv
   ev_jobs, ev_job       the even-validation sweep: the 20m and 50m 5B on B1, 9 batch sizes x 6 rates (EV_LRS) to 2^21 (one
                         prompt per update: 2^18), every run validated at the same 37 log-even budgets (EV_AT), seeds 0
                         and 1 (drivers/ev_sweep.py)                                          -> <size>_5B_B1_<cell>_s<seed>_ev
@@ -641,6 +643,28 @@ def rnd_small_plans(band):
     """tag suffix -> plan: the band's small-batch cells, one run per one-GPU pod."""
     jobs = [rnd_small_job(size, band, n, lr) for size, ns in RND_SMALL.items() for lr in BAND_LRS[size] for n in ns]
     return {j["run"].rsplit("/", 1)[1]: {"data": [f"chess_rlm_{band.lower()}"], "jobs": [j]} for j in jobs}
+
+
+# The rounded-law start-matched ladder (user 2026-12-15; as the 5B bases' B3 start-matched ladder of 2026-12-02): the
+# 50m, 100m and 200m start RL at the 20m's level. Their bases are forward-KL students of the rounded-law 20m base
+# (fkl.py on 320,000 traces of the 20m, one of each of 106,667 distinct RL train prompts of B1, B2 and B3; 5,000 steps
+# of 64 traces at twice the student's pretraining rate, 4e-3 / 4e-3 / 2.83e-3, a 5% warmup, cosine to 1%):
+# chess/bases/fklrnd20m_<size>. Their ladder is the band's rounded-law ladder, the small-batch cells included, from
+# those bases (rndfkl of rnd_job and rnd_small_job). The 20m is not distilled: its ladder is the rounded-law one.
+RNDFKL_SIZES = ("50m", "100m", "200m")
+
+
+def rndfkl_base(size):
+    """The size's start-matched base: the forward-KL student of the rounded-law 20m base; for the 20m, that base."""
+    return rnd_base(size) if size == "20m" else f"chess/bases/fklrnd20m_{size}"
+
+
+def rndfkl(job, size, band):
+    """A rounded-law ladder job of the size (rnd_job, rnd_small_job) as the start-matched ladder's: from the size's
+    start-matched base, the run named <size>_rndfkl_<BAND>_... (its run dir, --out and W&B id)."""
+    assert size in RNDFKL_SIZES, size
+    old, new = f"{size}_rnd_{band.upper()}_", f"{size}_rndfkl_{band.upper()}_"
+    return json.loads(json.dumps(job).replace(rnd_base(size), rndfkl_base(size)).replace(old, new))
 
 
 
