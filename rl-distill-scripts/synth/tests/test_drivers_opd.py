@@ -655,6 +655,13 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
     RO.main(args + ["--no-sync", "--batches", "128"])  # --batches holds the other batches' runs back
     out = capsys.readouterr().out
     assert "b1: 21 runs due" in out and "_mb" not in out
+    # the equal ladders: a 200m run at 4,096 rollouts per update is in the ladder as launched, but is no teacher (not planned: it
+    # neither adds picks nor, unfinished as it is here, holds the 200m's bins open)
+    wide = json.load(open(ladder))
+    wide["pods"][0]["rows"].append({"run": RSP.rnd_name("200m", "b1", 256, 4e-5), "size": "200m", "B": 4096, "lr": 4e-5, "budget": 2 ** 20, "share": 1.0})
+    (tmp_path / "wide.json").write_text(json.dumps(wide))
+    RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", str(tmp_path / "wide.json"), "--cache", cache, "--bands", "b1", "--no-sync", "--batches", "128"])
+    assert "b1: 21 runs due" in capsys.readouterr().out
     world.sessions.add("rl-chess-rnd-b1-p0")  # the ladder's pod holds 4 GPUs: with a cap of 6, two one-GPU pods
     RO.main(args + ["--cap", "6", "--launch"])
     ledger = json.load(open(f"{d}/rnd_opd.json"))

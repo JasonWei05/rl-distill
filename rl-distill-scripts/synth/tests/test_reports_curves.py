@@ -94,6 +94,9 @@ def test_frontier(tmp_path):
     assert curves.frontier(str(tmp_path), "50m_5B_B2", rates={"5.66e-05"})[0] == [
         [1e4, 20.0, 32, 5.66e-05], [2e4, 30.0, 32, 5.66e-05], [4e4, 35.0, 32, 5.66e-05]]
     assert curves.frontier(str(tmp_path), "200m_5B_B2") == ([], [], 0)
+    # top: only the batches of at most that many rollouts per update (the 64-rollout run is left out)
+    assert curves.frontier(str(tmp_path), "50m_5B_B2", top=32)[0] == [[1e4, 20.0, 32, 5.66e-05], [2e4, 30.0, 32, 5.66e-05], [4e4, 35.0, 32, 5.66e-05]]
+    assert curves.frontier(str(tmp_path), "50m_5B_B2", top=64)[0] == curves.frontier(str(tmp_path), "50m_5B_B2")[0]
 
 
 def test_frontier_counts_wu10_runs(tmp_path):

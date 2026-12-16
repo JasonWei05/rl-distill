@@ -4,8 +4,8 @@ a ladder (GPU groups by memory, 4-GPU pods of like duration, no startup tests), 
 band's small-batch cells (rl_scale_plan.rnd_small_plans: one prompt per update for the 50m, 100m and 200m), its 12 runs
 three to a GPU on one 4-GPU pod, chess-rnd-<band>-s1.
 
-    python drivers/rnd_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo] [--prompts 512 --sizes 20m 50m]
-                                 [--cap 32] [--also LEDGER.jsonl] [--launch]
+    python drivers/rnd_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo] [--matched]
+                                 [--prompts 512 --sizes 20m 50m [--tag chess-rndbig]] [--cap 32] [--also LEDGER.jsonl] [--launch]
 
 --solo (user 2026-12-15, for B3; a new state dir's first pass): every ladder run alone on a GPU with rnd_job's own
 memory settings, and the 20m's and 50m's standard-budget runs, the longest, data-parallel on two GPUs (fastrl --gpus 2:
@@ -19,7 +19,10 @@ ladder is the rounded-law one. The ledger records it ("matched": true); later pa
 --prompts P ... [--sizes S ...] (user 2026-12-16; with --solo, a new state dir's first pass): more rungs of the ladder
 instead: only these batch sizes (prompts per update: 512 is 8,192 rollouts, past the ladder's largest, 4,096) for these
 sizes (default all), rnd_job's runs to band_budget (the size's standard budget from 32 prompts on), packed as --solo
-packs; no small-batch pod; pods chess-rndbig-<band>-p<k>. The ledger records them ("prompts", "sizes").
+packs; no small-batch pod; pods <--tag>-<band>-p<k> (default chess-rndbig; a second set of rungs needs its own tag and
+state dir). With --matched the rungs are the start-matched ladder's (the sizes' runs from their start-matched bases).
+The ledger records them ("prompts", "sizes", "tag"). The equal ladders (rl_scale_plan.RND_TOP) are the ladder as
+launched plus --prompts 512 --sizes 20m 50m, --prompts 1024 --sizes 20m and, start-matched, --prompts 512 --sizes 50m.
 
 A call is one pass. Without --launch it prints the pods and what a pass would launch, and writes nothing. With it, the
 first pass writes the pod plans to DIR/plans/ and the ledger DIR/rnd_ladder.json (the code ref and every pod: tag
@@ -67,15 +70,15 @@ TWO_SPEED = 1.7  # the wall-time gain assumed of the second GPU, for the pods' e
 
 
 def tag_of(matched, big=False):
-    """What the ladder's pod tags start with (big: --prompts' rungs)."""
-    return "chess-rndbig" if big else "chess-rndfkl" if matched else "chess-rnd"
+    """What the ladder's pod tags start with (big: --prompts' rungs, without --tag)."""
+    return ("chess-rndfklbig" if matched else "chess-rndbig") if big else "chess-rndfkl" if matched else "chess-rnd"
 
 
-def solo(d, bands, matched=False, prompts=None, sizes=None):
+def solo(d, bands, matched=False, prompts=None, sizes=None, tag=None):
     """--solo's pods in launch order, as ladders(): a band's two-GPU runs two to a pod, then its other runs four to a
     pod, each kind longest first. A two-GPU run's ledger row says so ("gpus": 2). matched: the start-matched ladder's
     sizes, each run from its size's start-matched base (rl_scale_plan.rndfkl). prompts: these batch sizes (prompts per
-    update) instead of the ladder's eight, for `sizes` (default all), under chess-rndbig tags."""
+    update) instead of the ladder's eight, for `sizes` (default all), under `tag` (default chess-rndbig)."""
     per_band = []
     for band in bands:
         rows = []
@@ -94,9 +97,9 @@ def solo(d, bands, matched=False, prompts=None, sizes=None):
         for gpus in (2, 1):
             rs = sorted((r for r in rows if r["gpus"] == gpus), key=lambda r: -r["h"])
             for i in range(0, len(rs), K.GPUS // gpus):
-                g, tag = rs[i:i + K.GPUS // gpus], f"{tag_of(matched, bool(prompts))}-{band}-p{len(packed)}"
+                g, name = rs[i:i + K.GPUS // gpus], f"{tag or tag_of(matched, bool(prompts))}-{band}-p{len(packed)}"
                 ledger = [{k: v for k, v in r.items() if k not in ("h", "job") and (k != "gpus" or v == 2)} for r in g]
-                packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": sum(r["gpus"] for r in g),
+                packed.append({"tag": name, "band": band, "path": f"{d}/plans/{name}.json", "gpus": sum(r["gpus"] for r in g),
                                "h": round(max(r["h"] for r in g), 1), "plan": {"data": [f"chess_rlm_{band}"], "jobs": [r["job"] for r in g]}, "rows": ledger})
         per_band.append(packed)
     return [pod for turn in itertools.zip_longest(*per_band) for pod in turn if pod]
@@ -146,6 +149,7 @@ def main(argv=None):
     ap.add_argument("--matched", action="store_true", help="a new ledger's ladder is the start-matched one (with --solo): the 50m, 100m and 200m from the 20m's forward-KL students")
     ap.add_argument("--prompts", type=int, nargs="+", help="a new ledger's ladder is these batch sizes only (prompts per update; with --solo), no small-batch pod")
     ap.add_argument("--sizes", nargs="+", choices=list(P.BAND_LRS), help="with --prompts: these sizes only")
+    ap.add_argument("--tag", help="with --prompts: what the pods' tags start with (default chess-rndbig)")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the --also pods")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--launch", action="store_true")
@@ -154,10 +158,10 @@ def main(argv=None):
         ap.error(f"--state-dir {a.state_dir} is not a directory")
     if a.matched and not a.solo:
         ap.error("--matched packs as --solo does: give both")
-    if a.prompts and (not a.solo or a.matched):
-        ap.error("--prompts packs as --solo does and is the rounded-law ladder's: give --solo, not --matched")
-    if a.sizes and not a.prompts:
-        ap.error("--sizes goes with --prompts")
+    if a.prompts and not a.solo:
+        ap.error("--prompts packs as --solo does: give both")
+    if (a.sizes or a.tag) and not a.prompts:
+        ap.error("--sizes and --tag go with --prompts")
     d = os.path.abspath(a.state_dir)
     path = f"{d}/rnd_ladder.json"
     entry = lambda pod: {**{k: v for k, v in pod.items() if k != "plan"}, "launched": None}
@@ -171,10 +175,11 @@ def main(argv=None):
         first = next((i for i, pod in enumerate(ledger["pods"]) if not pod["launched"]), len(ledger["pods"]))
         ledger["pods"][first:first] = map(entry, packed)
     else:
-        packed = solo(d, a.bands, prompts=a.prompts, sizes=a.sizes) if a.prompts else (
+        packed = solo(d, a.bands, a.matched, a.prompts, a.sizes, a.tag) if a.prompts else (
             small(d, a.bands, a.matched) + (solo(d, a.bands, a.matched) if a.solo else ladders(d, a.bands)))
         ledger = {"code": a.code_ref, "bands": a.bands, **({"solo": True} if a.solo else {}), **({"matched": True} if a.matched else {}),
-                  **({"prompts": a.prompts, "sizes": a.sizes or list(P.BAND_LRS)} if a.prompts else {}), "pods": list(map(entry, packed))}
+                  **({"prompts": a.prompts, "sizes": a.sizes or list(P.BAND_LRS), "tag": a.tag or tag_of(a.matched, True)} if a.prompts else {}),
+                  "pods": list(map(entry, packed))}
     base = P.rndfkl_base if ledger.get("matched") else P.rnd_base
     if a.launch and packed:
         os.makedirs(f"{d}/plans", exist_ok=True)

@@ -610,6 +610,18 @@ def rnd_plans(band):
 # prompt (fastrl --n), so the advantage is over that group. Both rates of the size, 4,096 steps (2^14 x the group's
 # rollouts: 262k, 131k, 66k), rnd_job's flags and validations.
 RND_SMALL = {"50m": (16,), "100m": (16, 8), "200m": (16, 8, 4)}  # size: the rollouts per update, one prompt's group each
+# The equal ladders (user 2026-12-16): ten batch sizes a size, the range halving with each size up as a rollout's cost
+# about doubles: the 20m 32 ... 16,384 rollouts per update, the 50m 16 ... 8,192, the 100m 8 ... 4,096, the 200m
+# 4 ... 2,048, so every size's largest batch takes 512 updates of its standard budget and its smallest is one prompt
+# (two for the 20m). The ladders as launched end at 4,096 for every size: the 20m's 8,192 and 16,384 and the 50m's
+# 8,192 are drivers/rnd_ladder.py --prompts' rungs, and the 200m's runs at 4,096 are left out of the comparisons
+# (the frontiers and the teacher picks: rnd_in_range).
+RND_TOP = {"20m": 1024, "50m": 512, "100m": 256, "200m": 128}  # size: its largest batch, prompts per update (x N samples)
+
+
+def rnd_in_range(size, rollouts):
+    """Whether a batch of `rollouts` per update is in the size's equal ladder."""
+    return rollouts <= N * RND_TOP[size]
 # The first checkpoint a teacher size is distilled from, about equal in training compute across the sizes (user
 # 2026-12-14: with the small batches, distil the larger sizes from earlier than 4,096 rollouts): 4,096 rollouts of the
 # 50m, 2,048 of the 100m, 1,024 of the 200m, each about 1.5-1.8k TFLOPs. The small-batch cells of the 100m and 200m, the

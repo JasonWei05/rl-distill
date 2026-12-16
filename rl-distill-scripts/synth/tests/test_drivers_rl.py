@@ -1079,7 +1079,7 @@ def test_rnd_prompts_are_more_rungs_of_the_solo_ladder(d, world, capsys):
     assert sorted((p["band"], r["size"], r["lr"]) for p in packed for r in p["rows"]) == sorted(
         (b, size, lr) for b in bands for size in ("20m", "50m") for lr in P.BAND_LRS[size])
     assert not {r["run"] for p in packed for r in p["rows"]} & {name for b in bands for name in P.rnd_plans(b)}  # none of the ladder's own
-    for bad in (["--prompts", "512"], ["--solo", "--matched", "--prompts", "512"], ["--solo", "--sizes", "20m"]):
+    for bad in (["--prompts", "512"], ["--solo", "--sizes", "20m"], ["--solo", "--tag", "chess-x"]):
         with pytest.raises(SystemExit):
             L.main(["--state-dir", d, "--code-ref", CODE, "--bands", *bands, *bad])
     capsys.readouterr()
@@ -1091,6 +1091,41 @@ def test_rnd_prompts_are_more_rungs_of_the_solo_ladder(d, world, capsys):
     assert json.load(open(f"{d}/plans/chess-rndbig-b2-p0.json")) == packed[1]["plan"]
     L.main(["--state-dir", d, "--code-ref", CODE, "--cap", "24", "--launch"])  # a later pass: the ledger's pods, no small-batch pod added
     assert [p["tag"] for p in json.load(open(f"{d}/rnd_ladder.json"))["pods"]] == [p["tag"] for p in packed] and len(world.launched) == 6
+    assert ledger["tag"] == "chess-rndbig"
+
+
+def test_rnd_equal_ladders_and_their_other_rungs(d, world, tmp_path):
+    """The equal ladders (rl_scale_plan.RND_TOP): ten batch sizes a size, 512 updates of the standard budget at the largest.
+    The 20m's 16,384 under its own tag; the start-matched 50m's 8,192 from its start-matched base (--matched --prompts)."""
+    have = {size: sorted({16 * p for p in P.MID} | set(P.RND_SMALL.get(size, ())) | ({8192, 16384} if size == "20m" else {8192} if size == "50m" else set()))
+            for size in P.BAND_LRS}
+    for size, top in P.RND_TOP.items():
+        mine = [B for B in have[size] if P.rnd_in_range(size, B)]
+        assert len(mine) == 10 and mine[-1] == 16 * top and P.BAND_BUDGET[size] // mine[-1] == 512 and not P.rnd_in_range(size, 2 * mine[-1])
+    assert [B for B in have["200m"] if not P.rnd_in_range("200m", B)] == [4096] and all(P.rnd_in_range(s, B) for s in ("20m", "50m", "100m") for B in have[s])
+    packed = L.solo(d, ["b1", "b2", "b3"], prompts=[1024], sizes=["20m"], tag="chess-rndbig16")
+    assert [p["tag"] for p in packed] == [f"chess-rndbig16-{b}-p0" for b in ("b1", "b2", "b3")] and all(p["gpus"] == 4 and len(p["rows"]) == 2 for p in packed)
+    for p in packed:
+        for j, r in zip(p["plan"]["jobs"], p["rows"]):
+            (c,) = j["cmds"]
+            assert r["run"] == f"20m_rnd_{p['band'].upper()}_b1024x4_n16_lr{r['lr']:g}_lv" and (r["B"], r["budget"], j["gpus"]) == (16384, 2 ** 23, 2)
+            assert (c[c.index("--batch") + 1], c[c.index("--steps") + 1], c[-2:]) == ("4096", "128", ["--gpus", "2"])
+            assert all(int(x) % 65536 == 0 for x in c[c.index("--val-at") + 1:c.index("--val-n")])
+    (pod,) = L.solo(d, ["b3"], matched=True, prompts=[512], sizes=["50m"])
+    assert pod["tag"] == "chess-rndfklbig-b3-p0" and pod["gpus"] == 4 and [r["run"] for r in pod["rows"]] == [
+        f"50m_rndfkl_B3_b512x4_n16_lr{lr:g}_lv" for lr in P.BAND_LRS["50m"]]
+    for j, r in zip(pod["plan"]["jobs"], pod["rows"]):
+        own = P.rnd_job("50m", "b3", 512, r["lr"])
+        assert j["inputs"] == [P.rndfkl_base("50m")] and j["cmds"] == [P.rndfkl(own, "50m", "b3")["cmds"][1] + ["--gpus", "2"]] and r["budget"] == 2 ** 22
+    world.s3 |= {f"{paths.S3}/{P.rnd_base(size)}/config.json" for size in P.BAND_LRS}  # the start-matched base is not there yet
+    args = ["--state-dir", d, "--code-ref", CODE, "--bands", "b3", "--solo", "--matched", "--prompts", "512", "--sizes", "50m", "--cap", "8", "--launch"]
+    L.main(args)
+    assert not world.launched
+    world.s3.add(f"{paths.S3}/{P.rndfkl_base('50m')}/config.json")
+    L.main(["--state-dir", d, "--code-ref", CODE, "--cap", "8", "--launch"])
+    ledger = json.load(open(f"{d}/rnd_ladder.json"))
+    assert (ledger["matched"], ledger["prompts"], ledger["sizes"], ledger["tag"]) == (True, [512], ["50m"], "chess-rndfklbig")
+    assert [(x["TAG"], x["GPUS"]) for x in world.launched] == [("chess-rndfklbig-b3-p0", "4")] and [p["tag"] for p in ledger["pods"]] == ["chess-rndfklbig-b3-p0"]
 
 
 def test_rnd_matched_ladder_is_the_solo_ladder_of_the_bigger_sizes_from_their_matched_bases(d, world, capsys):

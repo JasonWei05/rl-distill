@@ -65,7 +65,7 @@ from drivers.opd_waves import groups  # noqa: E402
 from drivers.pick_teachers import picks  # noqa: E402
 from files import read_json, write_json  # noqa: E402
 from plans.opd_plan import KV_GB, NODE_MICRO, OPD_LR, VAL_EVERY  # noqa: E402
-from plans.rl_scale_plan import RND_BANDS, RND_FIRST, RND_LOW, WU, rnd_base, rndfkl_base  # noqa: E402
+from plans.rl_scale_plan import RND_BANDS, RND_FIRST, RND_LOW, WU, rnd_base, rnd_in_range, rndfkl_base  # noqa: E402
 from reports import curves  # noqa: E402
 
 STAGE, MAX_STEPS, LATE = 500, 2000, 200  # steps of a stage, of a run at most; a best this late continues the run
@@ -136,7 +136,7 @@ def due_jobs(band, ladder, cache, launched, sync, only=None, kind="rnd"):
     data = f"chess_rlm_{band}"
     rls = curves.mirror(cache, data, "rls", [f"*_{kind}_{band.upper()}_*"], sync)
     opd = curves.mirror(cache, data, "opd", [f"opd_{kind}{band}_*"], sync)
-    planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
+    planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"] if rnd_in_range(row["size"], row["B"])]  # the equal ladders
     jobs = []
     for teacher, students in STUDENTS.items():
         for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls, RND_FIRST[teacher], RND_LOW):

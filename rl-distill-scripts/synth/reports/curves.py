@@ -70,9 +70,10 @@ def octave(n):
     return 1 / np.array([np.sum(o == k) for k in o])
 
 
-def frontier(root, prefix, rates=None, from_step=0):
+def frontier(root, prefix, rates=None, from_step=0, top=None):
     """The RL runs root/<prefix>_b<prompts>x4_n<samples>_lr<rate>_<wu10|lv> against training TFLOPs (rates: only these rates, as
-    the run names spell them), from their smoothed validations after step 0 and from step from_step on:
+    the run names spell them; top: only the batches of at most this many rollouts per update), from their smoothed
+    validations after step 0 and from step from_step on:
     (frontier, grid, start). frontier: [[TFLOPs, best pass@1 so far, rollouts per update, rate]], one point per new best;
     grid: [[TFLOPs, best pass@1 using at most that compute]] at every quarter-doubling of TFLOPs that holds a validation
     (it never dips: a window holding only a size's longest runs, one of them crashed, would otherwise show a fall);
@@ -80,7 +81,7 @@ def frontier(root, prefix, rates=None, from_step=0):
     pts, early = [], []
     for f in glob.glob(os.path.join(root, f"{prefix}_b*x4_n*_lr*", "best.json")):
         m = RL_RUN.search(os.path.basename(os.path.dirname(f)))
-        if not m or (rates and m.group(3) not in rates):
+        if not m or (rates and m.group(3) not in rates) or (top and int(m.group(1)) * int(m.group(2)) > top):
             continue
         B, b = int(m.group(1)) * int(m.group(2)), merged(json.load(open(f)))
         tf = dict(map(tuple, b.get("tflops", [])))

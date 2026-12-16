@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 from drivers.pick_teachers import picks
 from drivers.rnd_opd import STUDENTS as RND_STUDENTS, mbs, rate
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, OPD_LR, TEACHERS, opd_name
-from plans.rl_scale_plan import RND_FIRST, RND_LOW
+from plans.rl_scale_plan import N, RND_FIRST, RND_LOW, RND_TOP, rnd_in_range
 from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
 
 B1_RATES = {"20m": {"8e-05", "0.000113"}}  # the 20m-5B grid has five rates: its RL frontier counts the ladder's two
@@ -51,11 +51,13 @@ def rnd_prefix(band, size):
 
 
 def rl_frontiers(band, rls, prefix=rl_prefix):
-    """size -> frontier, size_grid, size_from (curves.frontier, a run counting once it has taken 16 updates)."""
+    """size -> frontier, size_grid, size_from (curves.frontier, a run counting once it has taken 16 updates). The
+    rounded-law ladders keep to the sizes' equal ladders (rl_scale_plan.RND_TOP: not the 200m's runs at 4,096)."""
     out = {}
     for size in SIZES:
         rates = B1_RATES.get(size) if band == "b1" and prefix is rl_prefix else None
-        out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4)
+        top = None if prefix is rl_prefix else N * RND_TOP[size]
+        out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4, top=top)
     return out
 
 
@@ -112,7 +114,7 @@ def rnd_page(band, ladder, cache, sync, matched=False):
     data, kind, prefix = f"chess_rlm_{band}", "rndfkl" if matched else "rnd", rndfkl_prefix if matched else rnd_prefix
     opd = mirror(cache, data, "opd", [f"opd_{kind}{band}_*"], sync=sync)
     rls = mirror(cache, data, "rls", [f"*_{kind}_{band.upper()}_*"] + ([f"20m_rnd_{band.upper()}_*"] if matched else []), sync=sync)
-    planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"]]
+    planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"] if rnd_in_range(row["size"], row["B"])]
     teachers = {t: picks([r["run"] for r in planned if r["size"] == t], rls, RND_FIRST[t], RND_LOW) for t in STUDENTS}
     teach = teacher_table(teachers)
     point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, prefix)

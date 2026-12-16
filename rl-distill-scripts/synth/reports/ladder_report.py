@@ -42,6 +42,7 @@ from scipy.optimize import curve_fit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
+from plans.rl_scale_plan import rnd_in_range
 from reports.curves import SIZES, best, done, mirror, octave, page_data, smoothed, write_page
 
 F_AT = [2 ** k * q // 4 for k in range(12, 24) for q in (4, 5, 6, 7)] + [2 ** 24]  # the frontier's budgets
@@ -187,12 +188,13 @@ def state_of(finished, s, pod, c):
 
 
 def rnd_ledger(ledger, band):
-    """drivers/rnd_ladder.py's ledger as this page's: the band's runs, each with its pod's tag, all on borrowed capacity;
-    launched: when the band's first pod was."""
+    """drivers/rnd_ladder.py's ledger as this page's: the band's runs of the sizes' equal ladders (rl_scale_plan.RND_TOP:
+    not the 200m's at 4,096 rollouts per update), each with its pod's tag, all on borrowed capacity; launched: when the
+    band's first pod was."""
     mine = [pod for pod in ledger["pods"] if pod["band"] == band]
     times = sorted(pod["launched"] for pod in mine if pod["launched"] and pod["launched"] != "before")
     return {"launched": times[0].replace(" UTC", "Z") if times else "not yet", "code": ledger["code"],  # the page turns a T into a space
-            "runs": [{**row, "tag": pod["tag"], "borrow": True} for pod in mine for row in pod["rows"]]}
+            "runs": [{**row, "tag": pod["tag"], "borrow": True} for pod in mine for row in pod["rows"] if rnd_in_range(row["size"], row["B"])]}
 
 
 def matched_ledgers(matched, own, band):
