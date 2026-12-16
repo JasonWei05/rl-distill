@@ -18,6 +18,7 @@ import torch
 SPECIAL = ("<pad>", "<bos>", "<eos>", "<unk>")
 PAD, BOS, EOS = 0, 1, 2
 ENV = 128  # a response token id >= ENV is an environment token (id - ENV): fed to the model, never sampled or trained
+KEPT = 2 * ENV  # a response token id pad + KEPT is a sampled pad the row kept (Decoder keep_pad): fed as the pad, trained
 
 
 def first_true(m):
@@ -525,7 +526,10 @@ class Chess:
 
     def well_formed(self, row):
         """The SFT traces' layout in the model's own tokens: the think block closed once, then exactly one complete move
-        before every <call_env> and nothing after the last one (the score's fallback to a segment's last move not needed)."""
+        before every <call_env> and nothing after the last one (the score's fallback to a segment's last move not needed).
+        A response with a kept pad (fastrl --keep-pad: a sampled <bos>, which decode drops) is not."""
+        if self.PAD + KEPT in row:
+            return False
         *segments, tail = (self.decode(part).split() for part in _split([t for t in row if t < ENV], self.CALL))
         if not segments or tail or segments[0].count("</T>") != 1 or any("<T>" in seg for seg in segments):
             return False

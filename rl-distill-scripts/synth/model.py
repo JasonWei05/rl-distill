@@ -20,7 +20,7 @@ from torch.nn.attention.bias import causal_lower_right
 import attn
 import ops
 from files import read_json, write_json
-from tasks import BOS, ENV, EOS, PAD, SPECIAL, make_task
+from tasks import BOS, ENV, EOS, KEPT, PAD, SPECIAL, make_task
 
 # The small elementwise / reduction steps (norms, rotary, attention merge, sampling) are compiled into one kernel each: the
 # decode step is launch-bound. Shapes are dynamic, a size-1 dimension reuses the dynamic kernels and equal sizes get
@@ -311,13 +311,20 @@ class Decoder:
     verl's multi-turn rollout (generate_multi_turn_sequences): after each sampled call token (the config's env_token_id)
     the row is fed its next environment reply, one token per step, then samples again; it finishes at EOS, at its last
     call, at a sampled pad (dropped), or once its sampled tokens reach `budget` or its context (prompt and every response
-    token) reaches `max_ctx`."""
+    token) reaches `max_ctx`.
 
-    def __init__(self, model, max_new, mem_gb, budget=None, max_ctx=None, rows=False, admit=None, kernel=False):
+    keep_pad (scripted rows; chess, whose pad is its <bos>): a sampled pad is a token like any other instead, as in
+    verl (get_response_mask keeps a pad id before the first EOS): the row goes on, the pad is fed back, counts towards
+    the budget and comes back as pad + KEPT with its log-prob and entropy, a trained token (sampled_mask). Without it
+    the row's end at a sampled pad is an action outside the loss: nothing lowers its probability directly, and RL runs
+    learned to take it mid-thought (2026-12-16)."""
+
+    def __init__(self, model, max_new, mem_gb, budget=None, max_ctx=None, rows=False, admit=None, kernel=False, keep_pad=False):
         self.m, self.R, self.budget, self.max_ctx = model, max_new, budget, max_ctx
         self.rows, self.admit, self.kernel = rows, admit, kernel
         self.held = None  # the row layout: the slots per row its last chunk held at most (_peak)
         self.eos, self.pad, self.call = model.c["eos_token_id"], model.c["pad_token_id"], model.c.get("env_token_id")
+        self.keep_pad = keep_pad
         self.slots = -(-max_new // SEG) * SEG  # response cache slots: segments end on multiples of SEG (aligned widths)
         self.kv_bytes = 2 * 2 * model.nl * model.kvh * model.d  # fp16 K and V of one token, all layers
         self.mem = mem_gb * 2 ** 30
@@ -518,8 +525,11 @@ class Decoder:
         forced = env[r, (calls - 1).clamp(0, K - 1), fpos.clamp(max=F - 1)]  # the reply being fed
         done |= ~forcing & ((count >= self.budget) | (pos + sr >= self.max_ctx))
         tok, logp, ent = sample(st["logits"], torch.empty_like(st["logits"]).exponential_(), done | forcing, self.pad)
-        live = ~done & ~forcing & (tok != self.pad)
-        done |= ~forcing & (tok == self.pad)
+        if self.keep_pad:  # a sampled pad is live (trained) and the row goes on
+            live = ~done & ~forcing
+        else:
+            live = ~done & ~forcing & (tok != self.pad)
+            done |= ~forcing & (tok == self.pad)
         call = live & (tok == self.call)
         calls += call
         last = call & (calls >= turns)
@@ -529,7 +539,8 @@ class Decoder:
         count += live
         done |= (live & (tok == self.eos)) | last
         idx = (rows, sr)
-        out["tok"].index_put_(idx, torch.where(forcing, forced + ENV, tok))  # tok is the pad where not live
+        kept = live & (tok == self.pad)  # keep_pad only: without it a live token is not the pad
+        out["tok"].index_put_(idx, torch.where(forcing, forced + ENV, tok + KEPT * kept))  # tok is the pad where not live
         out["logp"].index_put_(idx, torch.where(live, logp, 0.0))
         out["ent"].index_put_(idx, torch.where(live, ent, 0.0))
         if "lens" in st:
@@ -625,6 +636,12 @@ class Decoder:
             st["pmask"] = st["pmask"][keep]
             st.update({k: st[k][gi, sel] for k in SCRIPT})
         st["G"], st["n"] = keep.numel(), n_new
+
+
+def sampled_mask(tok, pad):
+    """The sampled (trained) tokens of scripted rows (Decoder.generate with a script): not the pad after a row's end,
+    not the environment's (+ ENV); a kept pad (Decoder keep_pad: pad + KEPT) is one."""
+    return ((tok != pad) & (tok < ENV)) | (tok == pad + KEPT)
 
 
 def response_mask(resp):

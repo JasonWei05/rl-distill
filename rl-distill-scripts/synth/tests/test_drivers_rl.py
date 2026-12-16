@@ -1194,3 +1194,49 @@ def test_rnd_small_pods_and_an_older_ledger(d, world, capsys):
     assert [p["tag"] for p in new] == [p["tag"] for p in old[:2]] + ["chess-rnd-b1-s1", "chess-rnd-b2-s1"] + [p["tag"] for p in old[2:]]
     assert [x["TAG"] for x in world.launched] == ["chess-rnd-b1-s1", "chess-rnd-b2-s1"] and os.path.exists(f"{d}/plans/chess-rnd-b2-s1.json")
 
+
+
+def test_rnd_rerun_repeats_the_named_runs_with_keep_pad(d, world, tmp_path, capsys):
+    """--rerun FILE: the named ladder runs, rungs and small-batch cells again with fastrl --keep-pad under their keep-pad
+    names, each alone on a GPU (the 50m's standard-budget runs on two), packed as --solo packs; the ledger records the
+    names and each row the run it repeats, and a later pass adds no small-batch pod. With --matched the start-matched
+    ladder's runs, from their start-matched bases."""
+    names = ["50m_rnd_B2_b16x4_n16_lr5.66e-05_lv", "50m_rnd_B3_b128x4_n16_lr8e-05_lv", "50m_rnd_B3_b512x4_n16_lr8e-05_lv",
+             "100m_rnd_B3_b1x4_n8_lr8e-05_lv", "20m_rnd_B3_b2x4_n16_lr8e-05_lv"]
+    packed = L.rerun(d, names)
+    assert [(p["tag"], p["gpus"], len(p["rows"])) for p in packed] == [("chess-rndkp-b2-p0", 2, 1), ("chess-rndkp-b3-p0", 4, 2), ("chess-rndkp-b3-p1", 2, 2)]
+    assert sorted(r["of"] for p in packed for r in p["rows"]) == sorted(names)
+    for p in packed:
+        assert p["path"] == f"{d}/plans/{p['tag']}.json" and p["plan"]["data"] == [f"chess_rlm_{p['band']}"] and len(S.gpu_groups(p["plan"])) <= p["gpus"]
+        for j, r in zip(p["plan"]["jobs"], p["rows"]):
+            size, kind, band, prompts, n, lr = P.rnd_parse(r["of"])
+            own = (P.rnd_small_job(size, band, n, lr) if prompts == 1 else P.rnd_job(size, band, prompts, lr))["cmds"][1]
+            (c,), two = j["cmds"], r.get("gpus") == 2
+            assert r["run"] == r["of"].replace("_rnd_", "_rndkp_") and j["run"] == f"runs/chess_rlm_{band}/rls/{r['run']}" == c[c.index("--out") + 1]
+            assert c[len(own):] == ["--keep-pad"] + (["--gpus", "2"] if two else []) and j["gpus"] == (2 if two else 1) and j["inputs"] == [P.rnd_base(size)]
+            assert [x.replace("_rndkp_", "_rnd_") for x in c[:len(own)]] == own and (band, r["B"], r["lr"]) == (p["band"], prompts * n, lr)
+            assert c[c.index("--wandb-id") + 1] == f"rls-{r['run']}" + ("-r2" if (size, prompts) == ("100m", 1) else "")
+            assert two == (size == "50m" and r["budget"] == P.BAND_BUDGET["50m"])
+    (pod,) = L.rerun(d, ["100m_rndfkl_B3_b256x4_n16_lr8e-05_lv", "200m_rndfkl_B3_b1x4_n4_lr4e-05_lv"], matched=True)
+    assert pod["tag"] == "chess-rndfklkp-b3-p0" and pod["gpus"] == 2 and sorted(r["run"] for r in pod["rows"]) == [
+        "100m_rndfklkp_B3_b256x4_n16_lr8e-05_lv", "200m_rndfklkp_B3_b1x4_n4_lr4e-05_lv"]
+    for j, r in zip(pod["plan"]["jobs"], pod["rows"]):
+        assert j["inputs"] == [P.rndfkl_base(r["size"])] and j["cmds"][0][-1] == "--keep-pad" and "_rndfkl_" not in json.dumps(j)
+    for bad, matched in ((["50m_rnd_B3_b128x4_n16_lr8e-05_lv"], True), (["50m_rndfkl_B3_b128x4_n16_lr8e-05_lv"], False)):
+        with pytest.raises(AssertionError):
+            L.rerun(d, bad, matched)
+    path = tmp_path / "names.txt"
+    path.write_text("\n".join(names) + "\n\n")
+    with pytest.raises(SystemExit):
+        L.main(["--state-dir", d, "--code-ref", CODE, "--rerun", str(path)])  # packs as --solo does
+    args = ["--state-dir", d, "--code-ref", CODE, "--solo", "--rerun", str(path), "--cap", "8"]
+    L.main(args)
+    assert os.listdir(d) == [] and not world.launched and "waits for" in capsys.readouterr().out
+    world.s3 |= {f"{paths.S3}/{P.rnd_base(size)}/config.json" for size in P.BAND_LRS}
+    L.main(args + ["--launch"])
+    ledger = json.load(open(f"{d}/rnd_ladder.json"))
+    assert (ledger["rerun"], ledger["tag"], ledger["bands"], ledger["solo"]) == (names, "chess-rndkp", ["b2", "b3"], True) and "matched" not in ledger
+    assert [(x["TAG"], x["GPUS"]) for x in world.launched] == [("chess-rndkp-b2-p0", "2"), ("chess-rndkp-b3-p0", "4"), ("chess-rndkp-b3-p1", "2")]
+    assert json.load(open(f"{d}/plans/chess-rndkp-b3-p0.json")) == packed[1]["plan"]
+    L.main(["--state-dir", d, "--code-ref", CODE, "--cap", "8", "--launch"])  # nothing more: no small-batch pod joins a rerun ledger
+    assert [p["tag"] for p in json.load(open(f"{d}/rnd_ladder.json"))["pods"]] == [p["tag"] for p in packed] and len(world.launched) == 3

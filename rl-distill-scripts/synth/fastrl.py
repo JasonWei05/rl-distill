@@ -82,7 +82,7 @@ import wandb
 
 from data import Dataset, same_build
 from files import atomic, write_json
-from model import Decoder, Qwen2, evaluate, half, load_model, response_mask, save_model
+from model import Decoder, Qwen2, evaluate, half, load_model, response_mask, sampled_mask, save_model
 from supervised import all_sum
 from tasks import ENV, EOS, first_true
 
@@ -190,10 +190,10 @@ def resume_mismatch(s, a, lr, n, rl):
     k1, no off-policy steps, no decay); one from before --batch / --seed / --warmup-updates / --steps were saved is not
     checked for them. --steps is the end of the --lr-decay schedule: without --lr-decay a resumed run may run longer."""
     old = {"minibatches": 1, "lr": rl["lr"], "n": rl["n"], "teacher": None, "distill_loss": "k1", "off_policy_steps": 0,
-           "lr_decay": None}
+           "lr_decay": None, "keep_pad": False}
     now = {"minibatches": a.minibatches, "lr": lr, "n": n, "teacher": a.teacher, "distill_loss": a.distill_loss,
            "off_policy_steps": a.off_policy_steps, "lr_decay": a.lr_decay, "batch": a.batch, "seed": a.seed,
-           "warmup_updates": a.warmup_updates, **({} if a.lr_decay is None else {"steps": a.steps})}
+           "warmup_updates": a.warmup_updates, "keep_pad": a.keep_pad, **({} if a.lr_decay is None else {"steps": a.steps})}
     return [k for k, v in now.items() if s.get(k, old.get(k, v)) != v]
 
 
@@ -233,7 +233,8 @@ class Trainer:
         self.opt = torch.optim.AdamW(self.params.values(), lr=self.lr, betas=(0.9, 0.999), weight_decay=0.01)
         self.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
         decode = {**self.data.cfg["decode"], **({"mem_gb": a.decode_mem_gb} if a.decode_mem_gb else {}),
-                  "rows": a.decode_rows or a.fast, "admit": a.decode_admit, "kernel": a.decode_kernel or a.fast}
+                  "rows": a.decode_rows or a.fast, "admit": a.decode_admit, "kernel": a.decode_kernel or a.fast,
+                  "keep_pad": a.keep_pad}
         self.decoder = Decoder(self.model, **decode)
         self.teacher_decoder = Decoder(self.teacher, **decode) if a.off_policy_steps else None
         self.train = self.data.split(self.r.get("split", "train"))[:, :self.data.prompt_len]
@@ -319,7 +320,7 @@ class Trainer:
         response tokens, and their number (validate takes the token mean)."""
         torch.cuda.empty_cache()  # the sampler's caches go back to the GPU
         n, w = self.r["val_n"], half(self.params)
-        mask = response_mask(tok) if script is None else (tok != self.hf["pad_token_id"]) & (tok < ENV)
+        mask = response_mask(tok) if script is None else sampled_mask(tok, self.hf["pad_token_id"])
         plen = None if script is None else script["plen"]
         lens = (mask.shape[1] - first_true(mask.flip(1))).clamp(min=2).tolist()
         Lp = prompts.shape[1] if plen is None else int(plen.max())
@@ -454,8 +455,9 @@ class Trainer:
         script = parsed.get("script")
         sampler, w = (self.teacher_decoder, self.teacher_w) if self.off_policy() else (self.decoder, half(self.params))
         tok, logp, ent = sampler.generate(w, prompts, n, **({"script": script} if script else {}))
-        # the trained tokens: through EOS, or (scripted) the sampled ones (environment tokens are + ENV, done rows pad)
-        mask = response_mask(tok) if script is None else (tok != self.hf["pad_token_id"]) & (tok < ENV)
+        # the trained tokens: through EOS, or (scripted) the sampled ones (environment tokens are + ENV, done rows pad,
+        # a pad sampled under --keep-pad pad + KEPT)
+        mask = response_mask(tok) if script is None else sampled_mask(tok, self.hf["pad_token_id"])
         torch.cuda.empty_cache()  # the sampler's caches go back to the GPU: the update allocates its own sizes
         torch.cuda.synchronize()
         t1 = time.perf_counter()
@@ -546,7 +548,7 @@ class Trainer:
                 "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n, "teacher": self.a.teacher,
                 "distill_loss": self.a.distill_loss, "off_policy_steps": self.a.off_policy_steps,
                 "lr_decay": self.a.lr_decay, "batch": self.a.batch, "seed": self.a.seed,
-                "warmup_updates": self.a.warmup_updates, "steps": self.a.steps}, tmp))
+                "warmup_updates": self.a.warmup_updates, "steps": self.a.steps, "keep_pad": self.a.keep_pad}, tmp))
         return self.stop_reason()
 
     def run(self):
@@ -614,6 +616,9 @@ def parser():
                     "responses in the SFT traces' layout only, tasks.Chess.well_formed); validation keeps the score")
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "
                     "of the first validation's score")
+    ap.add_argument("--keep-pad", action="store_true", help="scripted rollouts (chess, whose pad is its <bos>): a sampled "
+                    "pad is a trained token and the row goes on (model.Decoder keep_pad), instead of ending the row "
+                    "outside the loss; a response with one is not well-formed (--reward strict; val/strict)")
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")
     ap.add_argument("--fast", action="store_true", help="--decode-rows --decode-kernel --sort-rows --fast-ops")
     ap.add_argument("--decode-rows", action="store_true", help="the sampler's row layout: finished rows leave one by one")

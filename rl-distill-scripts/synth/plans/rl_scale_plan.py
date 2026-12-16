@@ -64,6 +64,7 @@ W&B refuses a deleted run's id: the runs in RENAMED log to rls-<name>-r2 (wandb_
 import json
 import math
 import os
+import re
 import sys
 
 BASE, DATA = "chess/bases/cot410noinj_20m_1B@1875", "chess_rlb_b1full"
@@ -677,6 +678,35 @@ def rndfkl(job, size, band):
     assert size in RNDFKL_SIZES, size
     old, new = f"{size}_rnd_{band.upper()}_", f"{size}_rndfkl_{band.upper()}_"
     return json.loads(json.dumps(job).replace(rnd_base(size), rndfkl_base(size)).replace(old, new))
+
+
+# The keep-pad reruns (user 2026-12-16). The chess pad is its <bos> (id 0). The sampler ended a row at a sampled pad and
+# left the pad out of the loss, an ending nothing penalised: runs learned to end their thinking with it (rollouts
+# without a closed think block and without a call, none of them at the length caps, the score falling with them). Seen
+# in 9 of the 50m's ladder runs on B2 and B3, late, and in most of the start-matched ladder. fastrl --keep-pad keeps a
+# sampled pad in the row as a trained token, as verl does (model.Decoder keep_pad). The runs that showed it are run
+# again with it under names of their own, the first runs left as they are: <size>_rndkp_<BAND>_... and, start-matched,
+# <size>_rndfklkp_<BAND>_... (drivers/rnd_ladder.py --rerun).
+RND_KP = {"rnd": "rndkp", "rndfkl": "rndfklkp"}  # a ladder's run-name word: its keep-pad reruns'
+RND_RUN = re.compile(r"(\d+m)_(rnd|rndfkl)_(B\d)_b(\d+)x4_n(\d+)_lr([0-9.e-]+)_lv")
+
+
+def rnd_parse(name):
+    """(size, kind, band, prompts per update, group size, rate) of a rounded-law or start-matched ladder run's name
+    (rnd_name, rnd_small_name; rndfkl's)."""
+    size, kind, band, prompts, n, lr = RND_RUN.fullmatch(name).groups()
+    return size, kind, band.lower(), int(prompts), int(n), float(lr)
+
+
+def keep_pad(job, size, band):
+    """A rounded-law ladder job of the size (rnd_job, rnd_small_job; as it is or rndfkl's) with fastrl --keep-pad, the
+    run named <size>_rndkp_<BAND>_... or <size>_rndfklkp_<BAND>_... (its run dir, --out and W&B id)."""
+    s = json.dumps(job)
+    for kind, new in RND_KP.items():
+        s = s.replace(f"{size}_{kind}_{band.upper()}_", f"{size}_{new}_{band.upper()}_")
+    j = json.loads(s)
+    assert j["run"] != job["run"], job["run"]
+    return {**j, "cmds": [*j["cmds"][:-1], [*j["cmds"][-1], "--keep-pad"]]}
 
 
 

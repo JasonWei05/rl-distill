@@ -94,7 +94,7 @@ the names and CLIs of `fastrl.py`, `sft.py`, `pretrain.py`, `tune.py`, `eval.py`
 `TAG`, `GPUS`, `PLAN`, `ALLOW_BORROWING`, `DEADLINE_HOURS`, `ST_IMAGE`, `S3`); the fastrl flags plans emit (`--base --data
 --out --batch --minibatches --n --micro --lr --seed --steps --val-rollouts --val-at --val-n --save-val-ckpts
 --warmup-updates --patience --collapse --fast --decode-mem-gb --wandb-project --wandb-id --teacher --distill-loss
---off-policy-steps --lr-decay`) and its run-dir formats (`ckpt.pt` and `best.json` keys, `ckpts/r<rollouts>/`,
+--off-policy-steps --lr-decay --reward --keep-pad`) and its run-dir formats (`ckpt.pt` and `best.json` keys, `ckpts/r<rollouts>/`,
 `COMPLETE.json`); the `tests/test_fastrl.py` test names containing `val_n_and_val_ckpts`, `val_at`,
 `val_rollouts_and_collapse`, `leaves_out`, `train_and_resume`, `two_rank`, `warmup_updates`, `teacher` or `opd` (plan
 gates select by them); the names `plans/rl_scale_plan.py` exports; `chess_hf/` byte for byte.
@@ -217,7 +217,11 @@ $PY drivers/fkl_local.py train --round 2 --work $O/fkl --data $R/data    # print
   refuses another `--batch`, `--minibatches`, `--n`, `--lr`, `--seed`, `--warmup-updates`, `--teacher`, `--distill-loss`,
   `--off-policy-steps` or `--lr-decay` (and another `--steps` when `--lr-decay` is set). `--val-rollouts` must be a
   multiple of `--batch` x `--n`. 0 is a value of its own for `--warmup-updates` (the full lr from the first update),
-  `--lr` and `--patience`: it is not replaced by the config's value. `--collapse F` ends a run after 3 validations in a
+  `--lr` and `--patience`: it is not replaced by the config's value. `--keep-pad` (scripted rollouts: chess, whose pad
+  is its `<bos>`, id 0): a sampled pad is a trained token and the row goes on, as verl treats a pad id before the first
+  EOS; without it the sampler ends the row there and the pad is outside the loss, an ending nothing penalises, which RL
+  runs learned to take in the middle of their thinking (2026-12-16; `model.Decoder keep_pad`, `tasks.KEPT`). A response
+  with a kept pad is not well-formed (`--reward strict`). `--collapse F` ends a run after 3 validations in a
   row below F x the first validation of the current record: the step-0 score, or, after the record restarted, the
   validation at the restart. With `rl.restart_best_on_val_n_change` (the band data sets it) a resume with another
   `--val-n` tracks its best afresh: `best.json` keeps the old record under `previous` and the old `best_hf/` moves to
@@ -349,7 +353,7 @@ with `--run`; `pick_teachers.py` only reads, and writes a file only with `--out`
 
 ```
 drivers/pack_ladder.py <b2|b3|b4> --state-dir DIR --code-ref SHA [--fkl] [--launch]
-drivers/rnd_ladder.py  --state-dir DIR --code-ref SHA [--bands b1 b2] [--cap 32] [--also LEDGER.jsonl] [--launch]
+drivers/rnd_ladder.py  --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo [--matched] [--prompts P ... | --rerun FILE]] [--cap 32] [--also LEDGER.jsonl] [--launch]
 drivers/rnd_opd.py     --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32] [--also LEDGER.jsonl] [--no-sync] [--launch]
 drivers/split_pods.py  --state-dir DIR --code-ref SHA --prefix P [--stem S] [--deadline-hours H] [--launch] plan.json ...
 drivers/opd_waves.py   <kind> --state-dir DIR --code-ref SHA --runs LEDGER --cache CACHE [--sync] [--init] [--launch]
@@ -618,6 +622,10 @@ session that built them; not rerun for this README):
 | `CHESS_DATA` | `/tmp/jw_chess/data/chess` | `aws s3 sync s3://scale-ml/genai/rl-distill/synth/data/chess/ /tmp/jw_chess/data/chess` (the `configs/chess.yaml` dataset) |
 | `CHESS_MODEL` | `/tmp/jw_chess/hf/Chess-SFT-Models/model_20m_16B` | `huggingface_hub.snapshot_download("pavelslab-nyu/Chess-SFT-Models", allow_patterns=["model_20m_16B/*", "generate.py", "README.md"], local_dir="/tmp/jw_chess/hf/Chess-SFT-Models")` |
 | `CHESS_REPO` | `/tmp/jw_chess/pre2post-chess` | `git clone --depth 1 https://github.com/pavelslab-nyu/pre2post-chess.git /tmp/jw_chess/pre2post-chess` (commit `07d7a94`) |
+
+`test_keep_pad.py`'s decoder test (`--keep-pad`) needs `CHESS_DATA` (a built chess dataset with an `rl` split: any
+`data/chess_rlm_<band>` does) and `CHESS_MODEL` (any chess checkpoint directory) and one GPU; its other two tests run
+anywhere. Run on 2026-12-16 with `CHESS_DATA=/tmp/synth/data/chess_rlm_b3` and a 100m RL checkpoint: 4 passed.
 
 `test_chess.py` also sets `HF_MODULES_CACHE` to `/tmp/jw_chess/hf_modules` unless it is set. Also skipped without
 their files (defaults in each test file): one test of `test_pretrain.py` (`CHESS_PRETRAIN_DATA`,

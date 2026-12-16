@@ -669,3 +669,28 @@ def test_plan_scripts_print_usage(path, argv, tmp_path, monkeypatch):
         with pytest.raises(SystemExit):
             script(path, [str(tmp_path)], monkeypatch)
         assert os.listdir(tmp_path) == []
+
+
+def test_keep_pad_reruns_a_ladder_job_under_a_name_of_its_own():
+    """keep_pad: a rounded-law or start-matched ladder job with fastrl --keep-pad as its last flag, its run dir, --out
+    and W&B id under the keep-pad word; the base, the data and every other flag as they were. rnd_parse reads a run's
+    name back."""
+    import fastrl
+    for size, band, prompts, lr in (("50m", "b2", 16, 5.66e-5), ("100m", "b3", 256, 8e-5), ("20m", "b1", 1024, 1.13e-4)):
+        own = P.rnd_job(size, band, prompts, lr)
+        assert P.rnd_parse(own["run"].rsplit("/", 1)[1]) == (size, "rnd", band, prompts, P.N, lr)
+        for job, word in ((own, "rndkp"),) + (((P.rndfkl(own, size, band), "rndfklkp"),) if size in P.RNDFKL_SIZES else ()):
+            j = P.keep_pad(job, size, band)
+            name = f"{size}_{word}_{band.upper()}_b{prompts}x4_n16_lr{lr:g}_lv"
+            (test, c), (_, w) = j["cmds"], job["cmds"]
+            assert j["run"] == f"runs/chess_rlm_{band}/rls/{name}" == c[c.index("--out") + 1] and c[c.index("--wandb-id") + 1] == f"rls-{name}"
+            assert test == job["cmds"][0] and c[-1] == "--keep-pad" and len(c) == len(w) + 1 and j["inputs"] == job["inputs"]
+            assert {w[i - 1] for i, (x, y) in enumerate(zip(c, w)) if x != y} == {"--out", "--wandb-id"}
+            a = fastrl.parser().parse_args(c[1:])
+            assert a.keep_pad and a.reward == "strict" and not fastrl.parser().parse_args(w[1:]).keep_pad
+    small = P.rnd_small_job("200m", "b3", 4, 4e-5)
+    j = P.keep_pad(P.rndfkl(small, "200m", "b3"), "200m", "b3")
+    assert j["run"].endswith("/200m_rndfklkp_B3_b1x4_n4_lr4e-05_lv") and j["cmds"][1][-1] == "--keep-pad"
+    assert P.rnd_parse("200m_rndfkl_B3_b1x4_n4_lr4e-05_lv") == ("200m", "rndfkl", "b3", 1, 4, 4e-5)
+    with pytest.raises(AssertionError):
+        P.keep_pad(P.keep_pad(own, "20m", "b1"), "20m", "b1")  # a keep-pad job is not rerun again
