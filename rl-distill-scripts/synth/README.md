@@ -251,7 +251,11 @@ $PY drivers/fkl_local.py train --round 2 --work $O/fkl --data $R/data    # print
   ```
   reports/rls_report.py             --cache DIR --html FILE [--note TEXT] [--findings FILE]
   reports/ladder_report.py <band>   --runs LEDGER --cache DIR --html FILE [--compare PAGE] [--supervisors DIR] [--no-sync]
+  reports/ladder_report.py <band>   --rnd --runs LEDGER [--matched LEDGER] [--rerun LEDGER ...] ...   # --rerun: the ledgers of rnd_ladder.py --rerun; each rerun
+                                    # takes its first run's place on the page (one run per cell, marked R), and among --matched's own-base runs
   reports/opd_report.py <band>      [--teachers FILE] [--continued LEDGER] --cache DIR --html FILE [--no-sync]
+  reports/opd_report.py <band>      --rnd --ladder LEDGER [--matched] [--rerun LEDGER ...] --cache DIR --html FILE [--no-sync]   # --rerun: each rerun in its
+                                    # first run's place: the frontiers, the picks and the redo's pairs (rnd_opd.py --rerun); not the pairs of a first run that was run again
   reports/matched_report.py         --runs LEDGER [--teachers FILE] --same-teachers FILE --cache DIR --html FILE [--no-sync]
   reports/ablation_report.py        --same-teachers FILE --cache DIR --html FILE [--no-sync]
   reports/ev_sweep_report.py        --state FILE --cache DIR --html FILE [--no-sync]
@@ -355,6 +359,7 @@ with `--run`; `pick_teachers.py` only reads, and writes a file only with `--out`
 drivers/pack_ladder.py <b2|b3|b4> --state-dir DIR --code-ref SHA [--fkl] [--launch]
 drivers/rnd_ladder.py  --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo [--matched] [--prompts P ... | --rerun FILE]] [--cap 32] [--also LEDGER.jsonl] [--launch]
 drivers/rnd_opd.py     --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32] [--also LEDGER.jsonl] [--no-sync] [--launch]
+                       [--matched] [--rerun LEDGER ... [--earlier DIR/rnd_opd.json ...]]   # --rerun: the picks the keep-pad reruns changed, distilled again (fastrl --keep-pad)
 drivers/split_pods.py  --state-dir DIR --code-ref SHA --prefix P [--stem S] [--deadline-hours H] [--launch] plan.json ...
 drivers/opd_waves.py   <kind> --state-dir DIR --code-ref SHA --runs LEDGER --cache CACHE [--sync] [--init] [--launch]
 drivers/ev_sweep.py    --state-dir DIR --code-ref SHA [--init] [--launch]

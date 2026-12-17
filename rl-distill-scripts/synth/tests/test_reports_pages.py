@@ -463,6 +463,112 @@ def test_rounded_law_distillation_page(tmp_path):
     assert data["planned"] == sum(p[-1] for p in table) + 1 and data["rl"]["20m"] and data["rl"]["100m"] == []
 
 
+def test_rounded_law_distillation_page_with_reruns(tmp_path):
+    """opd_report --rnd --rerun: each rerun in its first run's place. The RL frontier and the teachers are the ladder's
+    with reruns; a redo's pair (the reruns' word in its name) has its cell's run now as its teacher, the rerun or a first
+    run; an earlier pair from a first run that was run again is left out, the other earlier pairs stay. Without --rerun
+    the page is the first runs' and the redo's pairs are not on it."""
+    cache = tmp_path / "cache"
+    rls, opd = cache / "chess_rlm_b2" / "rls", cache / "chess_rlm_b2" / "opd"
+    name = lambda size, p, kind="rnd": P.rnd_name(size, "b2", p, 8e-5).replace("_rnd_", f"_{kind}_")
+    row = lambda run, size, p, **kw: {"run": run, "size": size, "B": 16 * p, "lr": 8e-5, "budget": 2 ** 16, "share": 0.5, **kw}
+    for size, p in (("20m", 4), ("50m", 4), ("50m", 8)):
+        rl_run(rls, name(size, p), p, loglin(16 * p), 2 ** 16)
+    up = lambda n: loglin(64)(n) + (5 if n else 0)  # the rerun of the 50m at 64 rollouts an update: 5 points above its first run
+    rl_run(rls, name("50m", 4, "rndkp"), 4, up, 2 ** 16)
+    ledger = write_json(tmp_path / "rnd_ladder.json", {"code": "0123abcd", "bands": ["b2"], "pods": [
+        {"tag": "chess-rnd-b2-p0", "band": "b2", "gpus": 4, "launched": "2026-12-14 06:32 UTC",
+         "rows": [row(name("20m", 4), "20m", 4), row(name("50m", 4), "50m", 4), row(name("50m", 8), "50m", 8)]}]})
+    kp = write_json(tmp_path / "kp.json", {"code": "4fec05cd", "bands": ["b2"], "solo": True, "rerun": [name("50m", 4)], "tag": "chess-rndkp", "pods": [
+        {"tag": "chess-rndkp-b2-p0", "band": "b2", "gpus": 2, "launched": "2026-12-16 18:18 UTC", "rows": [row(name("50m", 4, "rndkp"), "50m", 4, of=name("50m", 4))]}]})
+    base, old4, old8 = "opd_rndb2_50m_base_to_20m_rkl4x_s500", "opd_rndb2_50m_b4x4_lr8e-05_r00008192_to_20m_rkl4x_s500", "opd_rndb2_50m_b8x4_lr8e-05_r00016384_to_20m_rkl4x_s500"
+    new4, new8 = "opd_rndkpb2_50m_b4x4_lr8e-05_r00008192_to_20m_rkl4x_s500", "opd_rndkpb2_50m_b8x4_lr8e-05_r00032768_to_20m_rkl4x_s500"
+    for run in (base, old4, old8, new4, new8):
+        fake_run(opd, run, [[0, 0.3], [250, 0.4], [500, 0.5]], complete="max_steps")
+    out, plain = str(tmp_path / "with.html"), str(tmp_path / "plain.html")
+    opd_report.main(["b2", "--rnd", "--ladder", ledger, "--rerun", kp, "--cache", str(cache), "--html", out, "--no-sync"])
+    opd_report.main(["b2", "--rnd", "--ladder", ledger, "--cache", str(cache), "--html", plain, "--no-sync"])
+    data, html, first, first_html = curves.page_data(out), open(out).read(), curves.page_data(plain), open(plain).read()
+    runs = {r["name"]: r for r in data["runs"]}
+    assert set(runs) == {base, old8, new4, new8} and {r["name"] for r in first["runs"]} == {base, old4, old8}
+    assert [runs[n]["again"] for n in (base, old8, new4, new8)] == [False, False, True, True] and all("again" not in r for r in first["runs"]) and all("cell" not in r for r in first["runs"] + data["runs"])
+    sm = lambda score, r: round((score(r // 2) + score(r) + score(2 * r)) / 3, 1)  # smoothed over three validations a doubling apart
+    assert (runs[new4]["tB"], runs[new4]["tr"], runs[new4]["ttf"], runs[new4]["tscore"]) == (64, 8192, 3.0 * 8192, sm(up, 8192))  # the rerun's checkpoint
+    assert (runs[new8]["tB"], runs[new8]["tr"], runs[new8]["ttf"], runs[new8]["tscore"]) == (128, 32768, 3.0 * 32768, sm(loglin(128), 32768))  # a first run's
+    assert (runs[old8]["ttf"], runs[old8]["tscore"]) == (3.0 * 16384, sm(loglin(128), 16384))
+    old = {r["name"]: r for r in first["runs"]}[old4]
+    assert (old["ttf"], old["tscore"]) == (3.0 * 8192, sm(loglin(64), 8192))  # on the first runs' page: the first run's point
+    assert data["rl"]["50m"][-1][1] == pytest.approx(first["rl"]["50m"][-1][1] + 5, abs=0.02) and data["rl"]["20m"] == first["rl"]["20m"]
+    assert "<b>Reruns.</b>" in html and "Reruns" not in first_html and all("__" not in h.split("<script>")[0] for h in (html, first_html))
+    assert data["planned"] > 0 and first["planned"] > 0
+
+
+def test_rounded_law_pages_with_reruns(tmp_path, monkeypatch):
+    """ladder_report --rnd --rerun: a rerun (a row with "of" in the ledgers of drivers/rnd_ladder.py --rerun) takes its first
+    run's place: one run per cell, the frontier from the rerun's curve, the run marked on the page and its name synced; a
+    rerun whose first run the ledger does not have is left out; without --rerun the page is the first runs'. With
+    --matched the reruns of both ladders take their places (the own-base frontier is the rerun's too)."""
+    cache = tmp_path / "cache"
+    rls = cache / "chess_rlm_b3" / "rls"
+    name = lambda size, p, kind="rnd": P.rnd_name(size, "b3", p, 8e-5).replace("_rnd_", f"_{kind}_")
+    row = lambda run, size, p, **kw: {"run": run, "size": size, "B": 16 * p, "lr": 8e-5, "budget": 2 ** 16, "share": 1.0, **kw}
+    own_rows, fkl_rows = [], []
+    for p in (2, 4, 8):
+        for size in ("20m", "50m"):
+            rl_run(rls, name(size, p), p, loglin(16 * p), 2 ** 16)
+            own_rows.append(row(name(size, p), size, p))
+        rl_run(rls, name("50m", p, "rndfkl"), p, loglin(16 * p), 2 ** 16)
+        fkl_rows.append(row(name("50m", p, "rndfkl"), "50m", p))
+    up = lambda n: loglin(64)(n) + (5 if n else 0)  # the reruns: 5 points above their first runs after step 0
+    rl_run(rls, name("50m", 4, "rndkp"), 4, up, 2 ** 16)
+    rl_run(rls, name("50m", 4, "rndfklkp"), 4, up, 2 ** 15, complete=None)  # still training
+    own = write_json(tmp_path / "own.json", {"code": "0123abcd", "bands": ["b3"], "solo": True, "pods": [
+        {"tag": "chess-rnd-b3-p0", "band": "b3", "gpus": 4, "rows": own_rows, "launched": "2026-12-15 07:15 UTC"}]})
+    matched = write_json(tmp_path / "matched.json", {"code": "0123abcd", "bands": ["b3"], "solo": True, "matched": True, "pods": [
+        {"tag": "chess-rndfkl-b3-p0", "band": "b3", "gpus": 4, "rows": fkl_rows, "launched": "2026-12-15 20:00 UTC"}]})
+    kp = write_json(tmp_path / "kp.json", {"code": "4fec05cd", "bands": ["b3"], "solo": True, "rerun": [name("50m", 4)], "tag": "chess-rndkp", "pods": [
+        {"tag": "chess-rndkp-b3-p0", "band": "b3", "gpus": 2, "launched": "2026-12-16 18:18 UTC", "rows": [
+            row(name("50m", 4, "rndkp"), "50m", 4, of=name("50m", 4)), row(name("100m", 4, "rndkp"), "100m", 4, of=name("100m", 4))]}]})
+    fklkp = write_json(tmp_path / "fklkp.json", {"code": "4fec05cd", "bands": ["b3"], "solo": True, "matched": True, "tag": "chess-rndfklkp", "pods": [
+        {"tag": "chess-rndfklkp-b3-p0", "band": "b3", "gpus": 2, "launched": "2026-12-16 18:18 UTC",
+         "rows": [row(name("50m", 4, "rndfklkp"), "50m", 4, of=name("50m", 4, "rndfkl"))]}]})
+    led = ladder_report.with_reruns(json.load(open(own)), [json.load(open(kp)), json.load(open(fklkp))])
+    assert [(pod["tag"], [r["run"] for r in pod["rows"]]) for pod in led["pods"]] == [
+        ("chess-rnd-b3-p0", [r["run"] for r in own_rows if r["run"] != name("50m", 4)]), ("chess-rndkp-b3-p0", [name("50m", 4, "rndkp")])]
+    synced = []
+    monkeypatch.setattr(curves.subprocess, "run", lambda cmd, **kw: synced.append(cmd) or types.SimpleNamespace(returncode=0))
+    out = str(tmp_path / "rnd_b3.html")
+    ladder_report.main(["b3", "--rnd", "--runs", own, "--rerun", kp, fklkp, "--cache", str(cache), "--html", out])
+    assert [c for c in synced[0] if c.endswith("/best.json")] == ["*_rnd_B3_*/best.json", "*_rndkp_B3_*/best.json"]
+    data, html = curves.page_data(out), open(out).read()
+    runs = {(r["size"], r["B"]): r for r in data["runs"]}
+    assert len(runs) == len(data["runs"]) == 6 and "__" not in html.split("<script>")[0]
+    assert (runs["50m", 64]["run"], runs["50m", 64]["of"], runs["50m", 64]["tag"], runs["50m", 64]["state"]) == (
+        name("50m", 4, "rndkp"), name("50m", 4), "chess-rndkp-b3-p0", "done")
+    assert all("of" not in r for k, r in runs.items() if k != ("50m", 64)) and data["launched"] == "2026-12-15 07:15Z"
+    assert "<b>Reruns.</b>" in html and "R: a rerun with the sampler fix (see Setup).</p>" in html
+    front = lambda d, size: {p[0]: p[1:] for p in d["sizes"][size]["frontier"]}
+    assert front(data, "50m")[2 ** 15] == [pytest.approx(line(2 ** 15) + 5, abs=0.011), 64, 8e-05]
+    assert front(data, "20m")[2 ** 15] == [pytest.approx(line(2 ** 15), abs=0.011), 64, 8e-05]
+    # without --rerun: the first runs, the page's words and the synced names as before
+    plain = str(tmp_path / "plain.html")
+    ladder_report.main(["b3", "--rnd", "--runs", own, "--cache", str(cache), "--html", plain])
+    data, html = curves.page_data(plain), open(plain).read()
+    assert [c for c in synced[1] if c.endswith("/best.json")] == ["*_rnd_B3_*/best.json"]
+    assert all("of" not in r for r in data["runs"]) and "Reruns" not in html and "R: a rerun" not in html and "__" not in html.split("<script>")[0]
+    assert front(data, "50m")[2 ** 15] == [pytest.approx(line(2 ** 15), abs=0.011), 64, 8e-05]
+    # --matched: the start-matched rerun in its first run's place (still training), the own-base frontier the own-base rerun's
+    both = str(tmp_path / "rndfkl_b3.html")
+    ladder_report.main(["b3", "--rnd", "--runs", own, "--matched", matched, "--rerun", kp, fklkp, "--cache", str(cache), "--html", both])
+    assert [c for c in synced[2] if c.endswith("/best.json")] == [f"*_{w}_B3_*/best.json" for w in ("rndfkl", "rndfklkp", "rnd", "rndkp")]
+    data, html = curves.page_data(both), open(both).read()
+    runs = {(r["size"], r["B"]): r for r in data["runs"]}
+    assert len(runs) == len(data["runs"]) == 6 and (runs["50m", 64]["run"], runs["50m", 64]["of"], runs["50m", 64]["state"]) == (
+        name("50m", 4, "rndfklkp"), name("50m", 4, "rndfkl"), "queued")
+    assert runs["50m", 64]["curve"][-1][0] == 2 ** 15 and "<b>Reruns.</b>" in html and "<title>Start-matched RL B3</title>" in html
+    assert dict(map(tuple, data["old"]["50m"]))[2 ** 15] == pytest.approx(line(2 ** 15) + 5, abs=0.011)
+
+
 def test_rounded_law_start_matched_pages(tmp_path):
     """ladder_report --rnd --matched and opd_report --rnd --matched: the 20m's rounded-law runs with the bigger sizes'
     start-matched ones (<size>_rndfkl_<BAND>_...), each size's own-base frontier dashed; the distillations opd_rndfkl<band>_..."""

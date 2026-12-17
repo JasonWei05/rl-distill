@@ -158,7 +158,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
     <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget (512k rollouts at 32 rollouts per update, doubling with the batch up to the size's standard budget: 8M for 20M, 4M for 50M, 2M for 100M, 1M for 200M). D: dedicated GPUs, B: borrowed.</p>
 %% if rnd
     <h2>The runs</h2>
-    <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget (512k rollouts at 32 rollouts per update, doubling with the batch up to the size's standard budget: 8M for 20M, 4M for 50M, 2M for 100M, 1M for 200M). The 50M, 100M and 200M also run below 32 with one puzzle per update: 16 rollouts, and for the 100M and 200M 8 and 4, where the group is the batch (4,096 steps each). B: borrowed GPUs.</p>
+    <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget (512k rollouts at 32 rollouts per update, doubling with the batch up to the size's standard budget: 8M for 20M, 4M for 50M, 2M for 100M, 1M for 200M). The 50M, 100M and 200M also run below 32 with one puzzle per update: 16 rollouts, and for the 100M and 200M 8 and 4, where the group is the batch (4,096 steps each). B: borrowed GPUs.__RERUNCAP__</p>
 %% end
     <div class="boards" id="boards"></div>
     <div class="key" id="stKey"></div>
@@ -204,7 +204,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
 %% if rnd
       <p><b>Data.</b> chess_rlm___BANDL__: 2<sup>20</sup> = 1,048,576 training and 300 validation puzzles of this rating band from the public Lichess puzzle database. No puzzle shares an id, a position or a source game with the SFT pool or the benchmark, __GAMES2022__, and positions are unique. At 16 rollouts a puzzle the largest budget, 8M rollouts, sees half the puzzles once, so no run repeats a puzzle.</p>
       <p><b>Bases.</b> The 20M, 50M, 100M and 200M pretrained on 100 tokens of games per non-embedding parameter at the rounded law of step size and rate (20M 64k tokens a step at 2e-3, 50M 128k at 2e-3, 100M 256k at 2e-3, 200M 512k at 1.41e-3), then SFT'd on the search traces of the 410M of the same recipe (chess/bases/cot410tpp_rnd_&lt;size&gt;@1875).__START__</p>
-      <p><b>Reward.</b> Strict format: a rollout is rewarded only if it solves the puzzle and is laid out as the SFT traces are: the think block closed exactly once, then exactly one complete move before every environment call and nothing after the last. Validation pass@1 keeps the usual scoring.</p>
+      <p><b>Reward.</b> Strict format: a rollout is rewarded only if it solves the puzzle and is laid out as the SFT traces are: the think block closed exactly once, then exactly one complete move before every environment call and nothing after the last. Validation pass@1 keeps the usual scoring.</p>__RERUN__
       <p><b>Rates.</b> The earlier ladders' pairs: 20M 8e-5 and 1.13e-4; 50M and 100M 5.66e-5 and 8e-5; 200M 4e-5 and 5.66e-5.</p>
       <p><b>Recipe.</b> fastrl GRPO with PPO clip and TIS, group size 16, 4 updates per step, 10-update warmup then a constant rate, the fast sampler path. Validation on 300 puzzles × 32 samples four times per doubling of rollouts, every validation's weights kept. Budgets: the standard ones (about equal training FLOPs across sizes), capped at 2^18 rollouts per prompt per update, so at most 4,096 steps.</p>
       <p><b>Capacity.</b> __CAPACITY__ Each job has a supervisor that relaunches it after preemption or failure and resumes every run from its last checkpoint.</p>
@@ -335,8 +335,8 @@ function boards() {
     let g = `<div></div>` + BS.map(b => `<div class="h">${b}</div>`).join("");
     L.forEach(lr => { g += `<div class="lr">${lr}</div>` + BS.map(B => { const r = rs.find(q => q.B === B && q.lr === lr); if (!r) return "<div></div>";
       const last = r.curve.length ? r.curve[r.curve.length - 1] : null, prog = last ? Math.min(1, last[0] / r.budget) : 0;
-      const t = `${r.tag} · ${ST[r.state][0]} · ${last ? fmtR(last[0]) + " of " + fmtR(r.budget) + ", pass@1 " + last[2].toFixed(1) : "no validation yet"} · ${r.borrow ? "borrowed" : "dedicated"}${r.problems.length ? " · " + r.problems[r.problems.length - 1] : ""}`;
-      return `<div class="cell" style="--st:var(${ST[r.state][1]})" title="${esc(t)}"><b>${last ? last[2].toFixed(1) : "–"}</b><em>${r.borrow ? "B" : "D"}${r.state === "problem" ? " !" : ""}</em><div class="pb"><i style="width:${(100 * prog).toFixed(0)}%"></i></div></div>`; }).join(""); });
+      const t = `${r.tag} · ${ST[r.state][0]} · ${last ? fmtR(last[0]) + " of " + fmtR(r.budget) + ", pass@1 " + last[2].toFixed(1) : "no validation yet"} · ${r.borrow ? "borrowed" : "dedicated"}${r.of ? " · rerun with the sampler fix" : ""}${r.problems.length ? " · " + r.problems[r.problems.length - 1] : ""}`;
+      return `<div class="cell" style="--st:var(${ST[r.state][1]})" title="${esc(t)}"><b>${last ? last[2].toFixed(1) : "–"}</b><em>${r.borrow ? "B" : "D"}${r.of ? " R" : ""}${r.state === "problem" ? " !" : ""}</em><div class="pb"><i style="width:${(100 * prog).toFixed(0)}%"></i></div></div>`; }).join(""); });
     const summ = Object.entries(c).map(([k, v]) => `${v} ${ST[k][0].toLowerCase()}`).join(", ");
 %% if b1
     return `<div class="card board"><h3>${sz.n} · 5B <span>${summ}</span></h3><div class="bgrid">${g}</div></div>`;
@@ -412,7 +412,7 @@ function table() {
   $("tbl").innerHTML = `<thead><tr><th>Run</th><th>State</th><th class="num">Batch</th><th class="num">Rate</th><th>GPUs</th><th class="num">Rollouts</th><th class="num">Pass@1</th><th class="num">Attempts</th><th>Pod</th><th>Notes</th></tr></thead><tbody>` +
     rs.map(r => { const last = r.curve.length ? r.curve[r.curve.length - 1] : null;
       return `<tr><td>${esc(r.tag)}</td><td><span class="pill" style="--st:var(${ST[r.state][1]})"><i></i>${ST[r.state][0]}</span></td><td class="num">${r.B}</td><td class="num">${r.lr}</td><td>${r.borrow ? "borrowed" : "dedicated"}</td>` +
-        `<td class="num">${last ? fmtR(last[0]) + " / " + fmtR(r.budget) : "– / " + fmtR(r.budget)}</td><td class="num">${last ? last[2].toFixed(1) : "–"}</td><td class="num">${r.attempts}</td><td>${esc(r.pod)}</td><td class="prob">${esc(r.problems.length ? r.problems[r.problems.length - 1] : "")}</td></tr>`; }).join("") + "</tbody>";
+        `<td class="num">${last ? fmtR(last[0]) + " / " + fmtR(r.budget) : "– / " + fmtR(r.budget)}</td><td class="num">${last ? last[2].toFixed(1) : "–"}</td><td class="num">${r.attempts}</td><td>${esc(r.pod)}</td><td class="prob">${esc([r.of ? "rerun with the sampler fix" : "", r.problems.length ? r.problems[r.problems.length - 1] : ""].filter(Boolean).join(" · "))}</td></tr>`; }).join("") + "</tbody>";
 }
 
 const FORMS = [

@@ -42,7 +42,7 @@ from scipy.optimize import curve_fit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
-from plans.rl_scale_plan import rnd_in_range
+from plans.rl_scale_plan import RND_KP, rnd_in_range, with_reruns
 from reports.curves import SIZES, best, done, mirror, octave, page_data, smoothed, write_page
 
 F_AT = [2 ** k * q // 4 for k in range(12, 24) for q in (4, 5, 6, 7)] + [2 ** 24]  # the frontier's budgets
@@ -197,6 +197,8 @@ def rnd_ledger(ledger, band):
             "runs": [{**row, "tag": pod["tag"], "borrow": True} for pod in mine for row in pod["rows"] if rnd_in_range(row["size"], row["B"])]}
 
 
+
+
 def matched_ledgers(matched, own, band):
     """--matched: the start-matched ladder's ledger (drivers/rnd_ladder.py --matched) and the band's rounded-law one as
     this page's two: the 20m's rounded-law runs and the 50m's, 100m's and 200m's start-matched runs (the page's runs);
@@ -216,6 +218,12 @@ RND_TEXT = {
               "into the 20M's behaviour, off-policy, with the forward KL over the full vocabulary on 320,000 samples of the 20M (one per "
               "distinct training puzzle of B1, B2 and B3), 5,000 steps of 64 at twice the size's pretraining rate "
               "(chess/bases/fklrnd20m_&lt;size&gt;). The 20M's runs are its rounded-law ladder's."),
+    # index: the page has reruns (--rerun)
+    "RERUNCAP": ("", " R: a rerun with the sampler fix (see Setup)."),
+    "RERUN": ("", "\n      <p><b>Reruns.</b> The runs marked R are reruns with a sampler fix, each in its first run's place. In the first "
+              "runs a sampled token id 0 (the padding id, which is also &lt;bos&gt;) ended the rollout and was left out of the loss, and "
+              "some runs learned to emit it in the middle of the thinking and collapsed. In the reruns it is an ordinary trained token "
+              "and a rollout that contains it is not rewarded; nothing else differs. The first runs are kept on S3 and in W&amp;B.</p>"),
     "OWN": ('<button class="tog" id="oldTog" hidden>Show B1</button>',
             '<span style="--c:var(--ink2)"><i class="d"></i>Own base, same size</span> '
             '<button class="tog" id="oldTog" aria-pressed="${st.old}">Show own bases</button>'),
@@ -230,7 +238,7 @@ def collect(band, ledger, root, sup=None, rnd=False):
     runs = []
     for r in ledger["runs"]:
         s, c, pod = sup_state(sup, r["tag"]), curve(root, r["run"], r["B"]), ph.get(r["tag"])
-        runs.append({**{k: r[k] for k in ("tag", "run", "size", "B", "lr", "budget", "borrow")},
+        runs.append({**{k: r[k] for k in ("tag", "run", "size", "B", "lr", "budget", "borrow")}, **({"of": r["of"]} if r.get("of") else {}),
                      "state": state_of(done(root, r["run"]), s, pod, c), "sup": s["state"], "job": s["job"],
                      "attempts": s["attempts"], "pod": pod or "-", "problems": s["problems"], "curve": c})
     ref = []  # b1: the 20m-5B reference grid (the REF_LRS runs: its curves, frontier, fits, best batch)
@@ -299,25 +307,28 @@ def main(argv=None):
     ap.add_argument("--supervisors", help="the ScaleTrain supervisors' state dir: adds each run's live state")
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
     ap.add_argument("--rnd", action="store_true", help="the band's rounded-law ladder (b1, b2): --runs is drivers/rnd_ladder.py's ledger")
+    ap.add_argument("--rerun", nargs="*", default=[], help="with --rnd: ledgers of drivers/rnd_ladder.py --rerun; each rerun takes its first "
+                                                           "run's place on the page (and among the own-base runs of --matched)")
     ap.add_argument("--matched", help="with --rnd: the start-matched ladder's page; this is that ladder's ledger (rnd_ladder.py --matched) "
                                       "and --runs the band's rounded-law one (the 20m's runs, the sizes' own-base frontiers)")
     a = ap.parse_args(argv)
-    ledger = json.load(open(a.runs))
+    reruns = [json.load(open(p)) for p in a.rerun]
+    ledger = with_reruns(json.load(open(a.runs)), reruns) if a.rnd else json.load(open(a.runs))
+    globs = lambda *words: [f"*_{w}_{a.band.upper()}_*" for word in words for w in ((word, RND_KP[word]) if reruns else (word,))]
     if a.rnd and a.matched:
-        globs = [f"*_rndfkl_{a.band.upper()}_*", f"*_rnd_{a.band.upper()}_*"]
-        root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", globs, sync=not a.no_sync)
-        mine, ref = matched_ledgers(json.load(open(a.matched)), ledger, a.band)
+        root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", globs("rndfkl", "rnd"), sync=not a.no_sync)
+        mine, ref = matched_ledgers(with_reruns(json.load(open(a.matched)), reruns), ledger, a.band)
         own = collect(a.band, ref, root, rnd=True)["sizes"]
         data = {**collect(a.band, mine, root, a.supervisors, rnd=True),
                 "old": {s: [p[:2] for p in own[s]["frontier"]] for s in SIZES if s != "20m" and own[s]["frontier"]}}
     elif a.rnd:
-        root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", [f"*_rnd_{a.band.upper()}_*"], sync=not a.no_sync)
+        root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", globs("rnd"), sync=not a.no_sync)
         data = {**collect(a.band, rnd_ledger(ledger, a.band), root, a.supervisors, rnd=True), "old": {}}
     else:
         runs = "*_5B_noinj*" if a.band == "b1" else f"*_5B_{a.band.upper()}_*"
         root = mirror(a.cache, f"chess_rlb_{a.band}full", "rls", [runs], sync=not a.no_sync)
         data = {**collect(a.band, ledger, root, a.supervisors), "old": compared(a.band, a.compare)}
-    text = {k: v[bool(a.matched)] for k, v in RND_TEXT.items()}  # before BAND: the title names the band
+    text = {k: v[any(r.get("of") for r in data["runs"]) if k.startswith("RERUN") else bool(a.matched)] for k, v in RND_TEXT.items()}  # before BAND: the title names the band
     write_page("ladder_report.html", a.html, data, "rnd" if a.rnd else "b1" if a.band == "b1" else "band", **text, BANDL=a.band,
                BAND=a.band.upper(), GAMES2022=RND_GAMES2022[a.band == "b3"], CAPACITY=RND_CAPACITY[a.band == "b3"])
     print("\n".join(status(data)))

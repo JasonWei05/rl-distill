@@ -70,16 +70,19 @@ def octave(n):
     return 1 / np.array([np.sum(o == k) for k in o])
 
 
-def frontier(root, prefix, rates=None, from_step=0, top=None):
+def frontier(root, prefix, rates=None, from_step=0, top=None, names=None):
     """The RL runs root/<prefix>_b<prompts>x4_n<samples>_lr<rate>_<wu10|lv> against training TFLOPs (rates: only these rates, as
-    the run names spell them; top: only the batches of at most this many rollouts per update), from their smoothed
+    the run names spell them; top: only the batches of at most this many rollouts per update; names: these run dirs of
+    root instead of the prefix's, e.g. a ladder with reruns in their first runs' places), from their smoothed
     validations after step 0 and from step from_step on:
     (frontier, grid, start). frontier: [[TFLOPs, best pass@1 so far, rollouts per update, rate]], one point per new best;
     grid: [[TFLOPs, best pass@1 using at most that compute]] at every quarter-doubling of TFLOPs that holds a validation
     (it never dips: a window holding only a size's longest runs, one of them crashed, would otherwise show a fall);
     start: the least TFLOPs at which a run has reached 16k rollouts (where the fits start), 0 if none has."""
     pts, early = [], []
-    for f in glob.glob(os.path.join(root, f"{prefix}_b*x4_n*_lr*", "best.json")):
+    files = glob.glob(os.path.join(root, f"{prefix}_b*x4_n*_lr*", "best.json")) if names is None else [
+        f for f in (os.path.join(root, name, "best.json") for name in names) if os.path.exists(f)]
+    for f in files:
         m = RL_RUN.search(os.path.basename(os.path.dirname(f)))
         if not m or (rates and m.group(3) not in rates) or (top and int(m.group(1)) * int(m.group(2)) > top):
             continue

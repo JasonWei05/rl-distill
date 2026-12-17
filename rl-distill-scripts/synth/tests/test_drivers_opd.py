@@ -702,6 +702,81 @@ def test_rnd_opd_passes(d, world, tmp_path, capsys):
 
 
 
+def test_rnd_opd_reruns(d, world, tmp_path, capsys):
+    """--rerun: the teachers are picked from the ladder with each rerun in its first run's place. A rerun's checkpoint,
+    and a first run's that the rerun made the best of its bin, are distilled under the reruns' word with fastrl
+    --keep-pad; a pick that is still the checkpoint it was (--earlier: the first distillations' ledger) is not launched
+    again; a rerun that still trains holds its last bin open; the rerun's pod counts towards the cap once."""
+    cache, rls = str(tmp_path / "cache"), tmp_path / "cache" / "chess_rlm_b2" / "rls"
+    x, y, z = RSP.rnd_name("50m", "b2", 2, 8e-5), RSP.rnd_name("50m", "b2", 4, 8e-5), RSP.rnd_name("100m", "b2", 2, 8e-5)
+    y2 = y.replace("_rnd_", "_rndkp_")
+    row = lambda run, size, B, **kw: {"run": run, "size": size, "B": B, "lr": 8e-5, "budget": 2 ** 15, "share": 0.5, **kw}
+    ladder = tmp_path / "rnd_ladder.json"
+    ladder.write_text(json.dumps({"code": CODE, "bands": ["b2"], "pods": [{"tag": "chess-rnd-b2-p0", "band": "b2", "gpus": 4, "launched": "2026-12-14 06:32 UTC",
+                                                                         "rows": [row(x, "50m", 32), row(y, "50m", 64), row(z, "100m", 32)]}]}))
+    kp = tmp_path / "kp.json"
+    kp.write_text(json.dumps({"code": CODE, "bands": ["b2"], "solo": True, "rerun": [y], "tag": "chess-rndkp", "pods": [
+        {"tag": "chess-rndkp-b2-p0", "band": "b2", "gpus": 2, "launched": "2026-12-16 18:18 UTC", "rows": [row(y2, "50m", 64, of=y)]}]}))
+    # validations before RL and at 4,096 ... 32,768 rollouts (x and z: 128 rollouts a step; y: 256)
+    at = lambda per: [0] + [r // per for r in (4096, 8192, 16384, 32768)]
+    run = lambda name, per, scores, tf, complete="max_steps": fake_run(rls, name, [[s, v] for s, v in zip(at(per), scores)],
+                                                                      [[s, t] for s, t in zip(at(per), [0.0, *tf])], complete)
+    run(x, 128, [.30, .40, .50, .60, .70], [3000.0, 6000.0, 12000.0, 24000.0])
+    run(y, 256, [.30, .45, .56, .66, .76], [3500.0, 7000.0, 14000.0, 28000.0])  # the best of every bin, and the first checkpoint
+    run(z, 128, [.30, .40, .50, .60, .70], [3000.0, 6000.0, 12000.0, 24000.0])
+    run(y2, 256, [.30, .45, .30, .40, .95], [3500.0, 7000.0, 14000.0, 28000.0], complete=None)  # the rerun dips, then ends on top; still training
+    d0 = str(tmp_path / "first")
+    os.makedirs(d0)
+    args = lambda state: ["--state-dir", state, "--code-ref", CODE, "--ladder", str(ladder), "--cache", cache, "--bands", "b2"]
+    RO.main(args(d0) + ["--launch"])  # the first distillations: from the ladder as it was
+    before = json.load(open(f"{d0}/rnd_opd.json"))["runs"]
+    assert {f"opd_rndb2_50m_b4x4_lr8e-05_r{r:08d}_to_20m_rkl4x_s500" for r in (4096, 8192, 16384, 32768)} < set(before) and not any("_b2x4_" in n and "_50m_b" in n for n in before)
+    n0 = len(world.launched)
+    for bad in (["--earlier", f"{d0}/rnd_opd.json"], ["--rerun", str(ladder)], ["--rerun", str(kp), "--matched"]):
+        with pytest.raises(SystemExit):
+            RO.main(args(d) + bad)  # --earlier is --rerun's; --rerun takes rerun ledgers of the ladder's kind
+    capsys.readouterr()
+    world.synced.clear()
+    redo = args(d) + ["--rerun", str(kp), "--earlier", f"{d0}/rnd_opd.json"]
+    RO.main(redo + ["--launch"])
+    assert [(src, [m for m in more if m.endswith("/best.json")]) for src, _, more, _ in world.synced[:2]] == [
+        (f"{paths.S3}/runs/chess_rlm_b2/rls", ["*_rnd_B2_*/best.json", "*_rndkp_B2_*/best.json"]),
+        (f"{paths.S3}/runs/chess_rlm_b2/opd", ["opd_rndb2_*/best.json", "opd_rndkpb2_*/best.json"])]
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    # the rerun's first checkpoint; the first run x's checkpoints at 8,192 and 16,384, now the best of their bins (x is at
+    # one of the 50m's two smallest batches: into the 20m at 32 prompts as well); the rerun's last bin is still open
+    stem = lambda run_, r, mb=128: RO.pair("b2", "50m", run_, r, "20m", mb, "rndkp")
+    want = {f"{stem(y2, 4096)}_s500", *(f"{stem(x, r, mb)}_s500" for r in (8192, 16384) for mb in (128, 32))}
+    assert set(ledger["runs"]) == want and stem(y2, 4096) == "opd_rndkpb2_50m_b4x4_lr8e-05_r00004096_to_20m_rkl4x"
+    assert stem(x, 8192, 32) == "opd_rndkpb2_50m_b2x4_lr8e-05_r00008192_to_20m_rkl2x_mb32"
+    assert [e["TAG"] for e in world.launched[n0:]] == [f"chess-rndkpopd-b2-g{k}" for k in range(len(ledger["pods"]))]
+    jobs = {j["run"].rsplit("/", 1)[1]: j for p in ledger["pods"] for j in json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]}
+    assert set(jobs) == want and all(j["cmds"][0][-1] == "--keep-pad" for j in jobs.values())
+    assert arg(jobs[f"{stem(y2, 4096)}_s500"], "--teacher") == f"runs/chess_rlm_b2/rls/{y2}/ckpts/r00004096"
+    assert arg(jobs[f"{stem(x, 8192)}_s500"], "--teacher") == f"runs/chess_rlm_b2/rls/{x}/ckpts/r00008192"
+    first = RO.job("b2", "50m", x, 8192, "20m", 500)["cmds"][0]  # but for its name and the flag, the first distillations' recipe
+    again = jobs[f"{stem(x, 8192)}_s500"]["cmds"][0]
+    assert again[:-1] == [c.replace("opd_rndb2_", "opd_rndkpb2_") for c in first]
+    # nothing from the base, from the 100m (no rerun: its picks are the checkpoints they were) or from the rerun's cell's first run
+    assert not any("_base_" in n or "_100m_" in n for n in want) and all(f"{RO.pair('b2', '100m', 'BASE', 0, s)}_s500" in before for s in ("20m", "50m"))
+    n1 = len(world.launched)
+    RO.main(redo + ["--no-sync", "--launch"])
+    assert len(world.launched) == n1  # nothing twice
+    run(y2, 256, [.30, .45, .30, .40, .95], [3500.0, 7000.0, 14000.0, 28000.0])  # the rerun is complete: its last checkpoint is the last bin's pick
+    RO.main(redo + ["--no-sync", "--launch"])
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    assert set(ledger["runs"]) == want | {f"{stem(y2, 32768)}_s500"} and len(world.launched) == n1 + 1
+    # the cap: the rerun's pod is in the ladder with reruns and in its own --also file, and counts once
+    world.sessions.clear()
+    world.sessions.add("rl-chess-rndkp-b2-p0")
+    also = tmp_path / "ladder_kp.jsonl"
+    also.write_text(json.dumps({"tag": "chess-rndkp-b2-p0", "gpus": 2}) + "\n")
+    capsys.readouterr()
+    RO.main(redo + ["--no-sync", "--also", str(also)])
+    assert "b2: 0 runs due (0 continuations); 2 of 32 GPUs in use" in capsys.readouterr().out
+
+
+
 
 def test_picks_from_an_earlier_first_checkpoint(tmp_path):
     """picks(first, low): the 200m's first checkpoint at 1,024 rollouts and bins from 1.25k TFLOPs, from a small-batch run

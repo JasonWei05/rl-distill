@@ -709,6 +709,18 @@ def keep_pad(job, size, band):
     return {**j, "cmds": [*j["cmds"][:-1], [*j["cmds"][-1], "--keep-pad"]]}
 
 
+def with_reruns(ledger, reruns):
+    """A ladder's ledger with every rerun (a row with "of", in the ledgers of drivers/rnd_ladder.py --rerun) in its first
+    run's place: the first run's row leaves its pod, and the reruns' pods join the ledger with the rows whose first runs
+    the ledger has. The ladder then has one run per cell, the rerun where there is one: what the pages show, and what
+    the distillations' teachers are picked from (drivers/rnd_opd.py --rerun)."""
+    first = {row["run"] for pod in ledger["pods"] for row in pod["rows"]}
+    more = [{**pod, "rows": [row for row in pod["rows"] if row.get("of") in first]} for led in reruns for pod in led["pods"]]
+    of = {row["of"] for pod in more for row in pod["rows"]}
+    return {**ledger, "pods": [{**pod, "rows": [row for row in pod["rows"] if row["run"] not in of]} for pod in ledger["pods"]]
+            + [pod for pod in more if pod["rows"]]}
+
+
 
 # The even-validation sweep: the 20m and 50m pretrained on 5B tokens (f_base), on B1, a full grid to 2^21
 # rollouts with the same validation budgets for every run: four per doubling evenly spaced in log rollouts from 4,096 (EV_AT,

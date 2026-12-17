@@ -10,13 +10,16 @@ runs to 2,000; the 20m RL counts its two ladder rates only. b2 / b3 / b4 (500 st
 table, {size: [[run | "BASE", rollouts, RL TFLOPs, smoothed pass@1, final]]}.
 
     python reports/opd_report.py b3 --teachers teachers.json --cache CACHE --html opd_b3.html [--no-sync]
-    python reports/opd_report.py b1 --rnd --ladder rnd_ladder.json --cache CACHE --html rnd_opd_b1.html [--no-sync]
+    python reports/opd_report.py b1 --rnd --ladder rnd_ladder.json [--rerun LEDGER ...] --cache CACHE --html rnd_opd_b1.html [--no-sync]
 
 --rnd: the band's rounded-law comparison instead (drivers/rnd_ladder.py's ladder, whose ledger --ladder is, and
 drivers/rnd_opd.py's distillations: the exact reverse KL at 4x the rate, 128 prompts a step and, from the cheap
 teachers, a smaller batch as well (rnd_opd.mbs, at rnd_opd.rate; runs named _rkl<rate>x_mb<prompts>), 500-step stages to 2,000).
 The teachers are pick_teachers.py's picks from the mirror as it is; a pair is shown by its latest stage's run, whose
-record holds the earlier stages'.
+record holds the earlier stages'. --rerun LEDGER ... (drivers/rnd_ladder.py --rerun's): every rerun in its first run's
+place, as on the ladder page and in rnd_opd.py --rerun: the frontiers and the picks are the ladder's with reruns, the
+distillations from a first run that was run again are left out, and the redo's pairs (opd_rndkp<band>_...,
+opd_rndfklkp<band>_...) are shown.
 """
 import argparse
 import json
@@ -30,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 from drivers.pick_teachers import picks
 from drivers.rnd_opd import STUDENTS as RND_STUDENTS, mbs, rate
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, OPD_LR, TEACHERS, opd_name
-from plans.rl_scale_plan import N, RND_FIRST, RND_LOW, RND_TOP, rnd_in_range
+from plans.rl_scale_plan import N, RND_FIRST, RND_KP, RND_LOW, RND_TOP, rnd_in_range, with_reruns
 from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
 
 B1_RATES = {"20m": {"8e-05", "0.000113"}}  # the 20m-5B grid has five rates: its RL frontier counts the ladder's two
@@ -50,20 +53,23 @@ def rnd_prefix(band, size):
     return f"{size}_rnd_{band.upper()}"
 
 
-def rl_frontiers(band, rls, prefix=rl_prefix):
+def rl_frontiers(band, rls, prefix=rl_prefix, runs=None):
     """size -> frontier, size_grid, size_from (curves.frontier, a run counting once it has taken 16 updates). The
-    rounded-law ladders keep to the sizes' equal ladders (rl_scale_plan.RND_TOP: not the 200m's runs at 4,096)."""
+    rounded-law ladders keep to the sizes' equal ladders (rl_scale_plan.RND_TOP: not the 200m's runs at 4,096). runs:
+    {size: its run names} instead of the prefix's runs, for the sizes it holds (a ladder with reruns)."""
     out = {}
     for size in SIZES:
         rates = B1_RATES.get(size) if band == "b1" and prefix is rl_prefix else None
         top = None if prefix is rl_prefix else N * RND_TOP[size]
-        out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4, top=top)
+        out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4, top=top,
+                                                                      names=(runs or {}).get(size))
     return out
 
 
 def teacher_point(band, rls, t, cell, rollouts, prefix=rl_prefix):
     """(TFLOPs, smoothed score) of an RL checkpoint the picker no longer lists: it was picked from a bin called final
-    before every run had started, and a later-starting run then beat it."""
+    before every run had started, and a later-starting run then beat it. prefix(band, t): what the run's name starts
+    with."""
     p, n, lr = re.match(r"b(\d+)x4(?:n(\d+))?_lr([0-9.e-]+)$", cell).groups()
     b = best(rls, f"{prefix(band, t)}_b{p}x4_n{n or 16}_lr{lr}_lv")
     step, tf = rollouts // (4 * int(p) * int(n or 16)), dict(map(tuple, b.get("tflops", [])))
@@ -106,28 +112,54 @@ RND_TEXT = {
               "line is its rounded-law ladder."),
     "STUDENTS": ("their own fine-tuned bases", "the same start-matched bases (the 20M from its fine-tuned base)"),
 }
+# --rerun's paragraph of the setup (index: the page has reruns).
+RERUN_TEXT = ("", "\n      <p><b>Reruns.</b> Some RL runs were run again with a sampler fix (see the ladder page: in the first runs a sampled "
+              "token id 0, the padding id, ended the rollout outside the loss, and some runs learned to emit it and collapsed). Here "
+              "each rerun takes its first run's place: the RL frontiers and the teacher picks are the ladder's with the reruns, "
+              "distillations from a first run that was run again are left out, and the picks the reruns changed are distilled "
+              "again with the same fix in the student's sampling (every sampled token is in the loss). Distillations from "
+              "checkpoints that are still picked are the earlier ones.</p>")
 
 
-def rnd_page(band, ladder, cache, sync, matched=False):
+def rnd_page(band, ladder, cache, sync, matched=False, reruns=()):
     """The page's data for a band's rounded-law comparison; matched: its start-matched one (ladder: rnd_ladder.py
-    --matched's ledger; the runs of rnd_opd.py --matched)."""
+    --matched's ledger; the runs of rnd_opd.py --matched). reruns: rnd_ladder.py --rerun's ledgers, each rerun in its
+    first run's place (the ladder page's and rnd_opd.py --rerun's way): the redo's pairs (the reruns' word in their
+    names) are from the ladder with reruns, the earlier pairs from the first runs, and of those the ones whose teacher
+    run was run again are left out."""
     data, kind, prefix = f"chess_rlm_{band}", "rndfkl" if matched else "rnd", rndfkl_prefix if matched else rnd_prefix
-    opd = mirror(cache, data, "opd", [f"opd_{kind}{band}_*"], sync=sync)
-    rls = mirror(cache, data, "rls", [f"*_{kind}_{band.upper()}_*"] + ([f"20m_rnd_{band.upper()}_*"] if matched else []), sync=sync)
+    kinds = (kind, RND_KP[kind]) if reruns else (kind,)
+    ladder = with_reruns(ladder, reruns) if reruns else ladder
+    opd = mirror(cache, data, "opd", [f"opd_{k}{band}_*" for k in kinds], sync=sync)
+    rls = mirror(cache, data, "rls", [f"*_{k}_{band.upper()}_*" for k in kinds] + ([f"20m_rnd_{band.upper()}_*"] if matched else []), sync=sync)
     planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"] if rnd_in_range(row["size"], row["B"])]
     teachers = {t: picks([r["run"] for r in planned if r["size"] == t], rls, RND_FIRST[t], RND_LOW) for t in STUDENTS}
     teach = teacher_table(teachers)
-    point = lambda m, cell, r: teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, prefix)
-    name = re.compile(rf"opd_{kind}{band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl(?P<x>[\d.]+)x(?:_mb(?P<mb>\d+))?_s(?P<steps>\d+)$")
-    runs = opd_runs(opd, name, point, lambda m: {"target": int(m["steps"]), "lr": float(m["x"]) * OPD_LR[m["s"]]})
+    now = {(r["size"], teacher_cell(r["run"])): r["run"] for r in planned}  # a cell's run: its rerun where there is one
+    again = {cell for cell, run in now.items() if f"_{kinds[-1]}_" in run} if reruns else set()
+
+    def point(m, cell, r):
+        """The teacher's (RL TFLOPs, score): a redo's pair's is its cell's run now, an earlier pair's the first run."""
+        if reruns and m["kind"] == kinds[-1]:
+            return teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, lambda b, t: now[(t, cell)].split("_b", 1)[0])
+        if (m["t"], cell) in again:
+            return teacher_point(band, rls, m["t"], cell, r, prefix)  # left out below; the table's entry of the cell is the rerun's
+        return teach.get((m["t"], cell, r)) or teacher_point(band, rls, m["t"], cell, r, prefix)
+
+    name = re.compile(rf"opd_(?P<kind>{'|'.join(kinds)}){band}_(?P<t>\d+m)_{CELL}_to_(?P<s>\d+m)_rkl(?P<x>[\d.]+)x(?:_mb(?P<mb>\d+))?_s(?P<steps>\d+)$")
+    runs = opd_runs(opd, name, point, lambda m: {"target": int(m["steps"]), "lr": float(m["x"]) * OPD_LR[m["s"]],
+                                                 **({"again": m["kind"] == kinds[-1], "cell": m["cell"]} if reruns else {})})
     runs = [r for r in runs if r["lr"] == rate(r["student"], r["mb"]) * OPD_LR[r["student"]]]  # not the smaller batches' runs at an earlier rate
+    runs = [r for r in runs if r.get("again", True) or (r["teacher"], r["cell"]) not in again]  # not from a first run that was run again
     latest = {}  # a pair's latest stage: its record holds the earlier stages' validations
     for r in runs:
         stem = r["name"].rsplit("_s", 1)[0]
         if stem not in latest or r["target"] > latest[stem]["target"]:
             latest[stem] = r
-    return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "rl": rl_frontiers(band, rls, prefix),
-            "runs": list(latest.values()),
+    sizes = {r["size"] for r in planned}
+    return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+            "rl": rl_frontiers(band, rls, prefix, {s: [r["run"] for r in planned if r["size"] == s] for s in sizes} if reruns else None),
+            "runs": [{k: v for k, v in r.items() if k != "cell"} for r in latest.values()],
             "planned": sum(len(mbs(t, run, s)) for t, ps in teachers.items() for run, *_, final in ps if final for s in RND_STUDENTS[t])}
 
 
@@ -137,6 +169,7 @@ def main(argv=None):
     ap.add_argument("--rnd", action="store_true", help="the band's rounded-law comparison (b1, b2); needs --ladder")
     ap.add_argument("--ladder", help="--rnd: drivers/rnd_ladder.py's ledger")
     ap.add_argument("--matched", action="store_true", help="with --rnd: the start-matched comparison (--ladder: rnd_ladder.py --matched's ledger)")
+    ap.add_argument("--rerun", nargs="*", default=[], help="with --rnd: drivers/rnd_ladder.py --rerun's ledgers: each rerun in its first run's place")
     ap.add_argument("--teachers", help="the picked teachers (b1: the 200m's list; a band: every size's)")
     ap.add_argument("--continued", help="b1: the 500-step continuation's run ledger")
     ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/")
@@ -144,9 +177,9 @@ def main(argv=None):
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
     a = ap.parse_args(argv)
     if a.rnd:
-        page = rnd_page(a.band, json.load(open(a.ladder)), a.cache, not a.no_sync, a.matched)
+        page = rnd_page(a.band, json.load(open(a.ladder)), a.cache, not a.no_sync, a.matched, [json.load(open(p)) for p in a.rerun])
         text = {k: v[a.matched] for k, v in RND_TEXT.items()}  # before BAND: the title names the band
-        write_page("opd_report.html", a.html, page, "rnd", **text, BAND=a.band.upper(), BANDL=a.band, RATING="")
+        write_page("opd_report.html", a.html, page, "rnd", **text, RERUN=RERUN_TEXT[bool(a.rerun)], BAND=a.band.upper(), BANDL=a.band, RATING="")
         print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
         return
     data, picked = f"chess_rlb_{a.band}full", json.load(open(a.teachers)) if a.teachers else None
