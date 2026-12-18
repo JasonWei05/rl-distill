@@ -26,6 +26,9 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   15 a second seed of the 50m at 64, 128 and 256 rows (on one seed its three steps are within 0.001 of each other).
   16 every size at the step and the rate of the law fitted to rounds 0 to 15 (LAW: step = 79.3k x (N / 20.46M)^0.73
      tokens, rate = 2.36e-3 x (N / 20.46M)^-0.20, N the non-embedding parameters), each in a config of its own step.
+  17 off the law's line (OFF): the 5m, 10m and 20m at 200 and 500 tokens a parameter and the 20m and 50m at 20, each a
+     sweep of four steps by four rates around the size's optimum at 100. Is the optimum the size's, the compute's or
+     the tokens'?
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -130,9 +133,9 @@ def parameters(size):
 
 
 @functools.lru_cache(maxsize=None)
-def tokens(size):
-    """A size's token budget: TPP x its non-embedding parameters, to 4 significant figures."""
-    return float(f"{TPP * parameters(size)[1]:.4g}")
+def tokens(size, tpp=TPP):
+    """A size's token budget: TPP (round 17: tpp) x its non-embedding parameters, to 4 significant figures."""
+    return float(f"{tpp * parameters(size)[1]:.4g}")
 
 
 def config(size, rnd=0):
@@ -146,8 +149,9 @@ def steps(size, rnd=0):
 
 def runs(rnd=0):
     """(size, lr, seed, config) of every run of a round: a key of ROUNDS is (size, seed), its runs in the size's config of
-    that round (config()), or (size, seed, config)."""
-    return [(k[0], lr, k[1], k[2] if len(k) > 2 else config(k[0], rnd)) for k, lrs in ROUNDS[rnd][1].items() for lr in lrs]
+    that round (config()), or (size, seed, config), or (size, seed, config, tokens a parameter): its runs are then
+    (size, lr, seed, config, tokens a parameter)."""
+    return [(k[0], lr, k[1], k[2] if len(k) > 2 else config(k[0], rnd), *k[3:]) for k, lrs in ROUNDS[rnd][1].items() for lr in lrs]
 
 
 # 2026-12-13 (user: fit the law of the step and the rate with full sweeps, the steps a factor of 2 apart and the rates on
@@ -208,6 +212,23 @@ LAW = {"5m": ("chess_tpp100_b29", 3.11e-3), "10m": ("chess_tpp100_b52", 2.65e-3)
        "410m": ("chess_tpp100_b709", 1.30e-3)}
 LAW_SEEDS = {"5m": 4, "10m": 4, "20m": 4, "50m": 2}
 ROUNDS[16] = (4, {(size, seed, cfg): [lr] for size, (cfg, lr) in LAW.items() for seed in range(LAW_SEEDS.get(size, 1))})
+# 2026-12-18 (user: will the law hold at 500 tokens a parameter? "run those batch size and lr sweeps"). Every run so far
+# has tokens = 100 x parameters, so the size, the tokens and the compute (their product) moved together, and the law
+# fits as one in any of them: in the size as written, in the tokens with the same exponents, in the compute with half of
+# them (step ~ C^0.365, rate ~ C^-0.10; DeepSeek LLM, arXiv 2401.02954: C^0.327 and C^-0.125). Off the line they part:
+# at k x 100 tokens a parameter the best step is the size's own (the size alone), k^0.365 of it (the compute) or k^0.73
+# of it (the tokens): 1, 1.8 or 3.2 times it at 500, and 1, 0.56 or 0.31 times it at 20; the rate moves by under a rung.
+# OFF: (size, tokens a parameter) -> the rows of its four steps and the first of its four rungs: a 4 x 4 sweep from a
+# step below the size's optimum at 100 (5m 32k tokens at 3.4e-3, 10m 53k at 2.6e-3, 20m 64k at 2.0e-3, 50m 149k at
+# 2.2e-3) to one past where the tokens alone would put it, and the cell of the model at 100 among them. A size at 500
+# has the compute of the next size at 100 (5m: the 10m's; 20m: the 50m's) and one at 20 that of the size before (50m:
+# the 20m's), so the compute alone predicts measured optima. Seed 0. Round 17: 128 runs, about 100 GPU hours.
+OFF = {("5m", 200): ((16, 32, 64, 128), 1), ("5m", 500): ((32, 64, 128, 256), 1),
+       ("10m", 200): ((32, 64, 128, 256), 1), ("10m", 500): ((32, 64, 128, 256), 1),
+       ("20m", 200): ((32, 64, 128, 256), 0), ("20m", 500): ((64, 128, 256, 512), 0),
+       ("20m", 20): ((16, 32, 64, 128), 1), ("50m", 20): ((32, 64, 128, 256), 1)}
+ROUNDS[17] = (24, {(size, 0, CONFIG if rows == 512 else f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, first + 4)]
+                   for (size, tpp), (steps_, first) in OFF.items() for rows in steps_})
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates)
@@ -219,32 +240,32 @@ def step_tokens(cfg):
     return plan.config(cfg)["pretrain"]["step_tokens"]
 
 
-def hours(size, cfg=None):
+def hours(size, cfg=None, tpp=TPP):
     """A run's hours: from the benchmark's tokens per second, or (cfg given: rounds GRID_FROM and up, a one-GPU size) from
-    the measured minutes of a job at the config's step."""
+    the measured minutes of a job at the config's step (at TPP tokens a parameter: in proportion at another)."""
     if cfg is not None and size in MINUTES:
-        return MINUTES[size] * SLOW.get(step_tokens(cfg), 1) / 60
-    return VAL * tokens(size) / TOKENS_PER_S[size] / GPUS[size] / 3600
+        return MINUTES[size] * SLOW.get(step_tokens(cfg), 1) / 60 * tpp / TPP
+    return VAL * tokens(size, tpp) / TOKENS_PER_S[size] / GPUS[size] / 3600
 
 
 def pods(rnd=0):
     """pod -> its runs: a pod per run on several GPUs; the one-GPU runs over the round's one-GPU pods, the longest first,
     each to the pod with the least time so far, a pod's runs shortest first."""
     out = {f"pt-tpp-r{rnd}-{size}-lr{lr:g}" + (f"-s{seed}" if seed else "") + ("" if cfg == config(size, rnd) else "-" + cfg.rsplit("_", 1)[1]):
-           [(size, lr, seed, cfg)] for size, lr, seed, cfg in runs(rnd) if GPUS[size] > 1}
-    cost = (lambda r: hours(r[0], r[3])) if rnd >= GRID_FROM else (lambda r: hours(r[0]))
+           [(size, lr, seed, cfg)] for size, lr, seed, cfg in (r[:4] for r in runs(rnd)) if GPUS[size] > 1}
+    cost = (lambda r: hours(r[0], r[3], *r[4:])) if rnd >= GRID_FROM else (lambda r: hours(r[0]))
     single = [[] for _ in range(ROUNDS[rnd][0])]
     for r in sorted((r for r in runs(rnd) if GPUS[r[0]] == 1), key=lambda r: -cost(r)):
         min(single, key=lambda p: sum(cost(q) for q in p)).append(r)
     return {**out, **{f"pt-tpp-r{rnd}-{i}": sorted(p, key=cost) for i, p in enumerate(single) if p}}
 
 
-def job(size, lr, seed, cfg=CONFIG):
+def job(size, lr, seed, cfg=CONFIG, tpp=TPP):
     """A run's job: the training, then its last checkpoint as an HF model dir and the puzzles without CoT on it."""
-    j = plan.pretrain_jobs(argparse.Namespace(configs=[cfg], sizes=[size], tokens=[tokens(size)], lrs=[lr], seeds=[seed]))[0]
+    j = plan.pretrain_jobs(argparse.Namespace(configs=[cfg], sizes=[size], tokens=[tokens(size, tpp)], lrs=[lr], seeds=[seed]))[0]
     run = j["run"]
     return {**j, "gpus": GPUS[size], "done": "NOCOT.json", "cmds": [
-        *j["cmds"], ["export.py", "--run", run, "--step", str(int(tokens(size)) // step_tokens(cfg)), "--out", f"{run}/hf"],
+        *j["cmds"], ["export.py", "--run", run, "--step", str(int(tokens(size, tpp)) // step_tokens(cfg)), "--out", f"{run}/hf"],
         ["pretrain_eval.py", "eval", "--model", f"{run}/hf", "--puzzles", f"data/{PUZZLES}/puzzles.json", "--out", f"{run}/NOCOT.json"]]}
 
 
@@ -261,5 +282,5 @@ if __name__ == "__main__":
     for (pod, p), rs in zip(plans(rnd).items(), pods(rnd).values()):
         with open(os.path.join(sys.argv[1], f"{pod}.json"), "w") as f:
             json.dump(p, f, indent=1)
-        print(f"{pod}: {GPUS[rs[0][0]]} GPUs, {len(rs)} runs, ~{sum(hours(r[0], r[3] if rnd >= GRID_FROM else None) for r in rs):.1f} h: "
-              + " ".join(run_name(r[0], tokens(r[0]), r[1], r[2]) + ("" if r[3] == CONFIG else "@" + r[3].rsplit("_", 1)[1]) for r in rs))
+        print(f"{pod}: {GPUS[rs[0][0]]} GPUs, {len(rs)} runs, ~{sum(hours(r[0], r[3] if rnd >= GRID_FROM else None, *r[4:]) for r in rs):.1f} h: "
+              + " ".join(run_name(r[0], tokens(r[0], *r[4:]), r[1], r[2]) + ("" if r[3] == CONFIG else "@" + r[3].rsplit("_", 1)[1]) for r in rs))

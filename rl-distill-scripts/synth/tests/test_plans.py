@@ -418,6 +418,39 @@ def test_pt_iso_plan(tmp_path, monkeypatch):
     assert json.load(open(tmp_path / "pt-iso-x2-3.json")) == T.plans(2)["pt-iso-x2-3"]
 
 
+def test_pt_tpp_plan_off_the_line():
+    """Round 17: the 5m, 10m and 20m at 200 and 500 tokens a parameter and the 20m and 50m at 20, a sweep of four steps
+    by four rates each (128 runs on 24 one-GPU pods); a run's budget is its own tokens a parameter x the parameters, in
+    the step's config, which holds that many tokens and the size; the earlier rounds' runs are as they were."""
+    import plan as base
+    from plans import pt_tpp_plan as T
+    runs = T.runs(17)
+    assert len(runs) == len(set(runs)) == 128 and {(r[0], r[4]) for r in runs} == set(T.OFF) and all(r[2] == 0 for r in runs)
+    cells = {key: sorted((int(r[3].rsplit("_b", 1)[1]) if "_b" in r[3] else 512, r[1]) for r in runs if (r[0], r[4]) == key)
+             for key in T.OFF}
+    ladder = lambda first: [T.RUNG(k) for k in range(first, first + 4)]
+    assert cells[("20m", 500)] == [(rows, lr) for rows in (64, 128, 256, 512) for lr in ladder(0)]
+    assert cells[("5m", 200)] == [(rows, lr) for rows in (16, 32, 64, 128) for lr in ladder(1)] == cells[("20m", 20)]
+    assert ladder(0) == [1e-3, 1.41e-3, 2e-3, 2.83e-3] and ladder(1)[-1] == 4e-3
+    assert all(len(v) == 16 for v in cells.values())
+    assert {(s, k): T.tokens(s, k) for s, k in T.OFF} == {
+        ("5m", 200): 1.023e9, ("5m", 500): 2.558e9, ("10m", 200): 2.302e9, ("10m", 500): 5.754e9, ("20m", 200): 4.091e9,
+        ("20m", 500): 1.023e10, ("20m", 20): 4.091e8, ("50m", 20): 9.44e8} and T.tokens("20m") == T.tokens("20m", 100) == 2.046e9
+    plans = T.plans(17)
+    jobs = [j for p in plans.values() for j in p["jobs"]]
+    assert sorted(plans) == sorted(f"pt-tpp-r17-{i}" for i in range(24)) and len(jobs) == len({j["run"] for j in jobs}) == 128
+    for (size, lr, seed, cfg, tpp), j in zip([r for rs in T.pods(17).values() for r in rs], jobs):
+        train, export, _ = j["cmds"]
+        tokens, c = T.tokens(size, tpp), base.config(cfg)
+        assert j["run"] == f"runs/{cfg}/pretrain/{size}_{tokens / 1e9:g}B_lr{lr:g}_s0" and j["gpus"] == 1 and j["done"] == "NOCOT.json"
+        assert value(train, "--tokens") == f"{tokens:g}" and value(train, "--data") == f"data/{cfg}" and value(train, "--lr") == f"{lr:g}"
+        assert value(export, "--step") == str(int(tokens) // c["pretrain"]["step_tokens"])
+        assert tokens <= 293.5e6 * c["corpus"]["files"] // c["corpus"]["part_files"] and size in c["pack"]["pretrain"]
+    hours = [sum(T.hours(r[0], r[3], r[4]) for r in rs) for rs in T.pods(17).values()]
+    assert 90 < sum(hours) < 110 and max(hours) < 1.25 * min(hours)
+    assert abs(T.hours("20m", "chess_tpp100_b64", 500) / T.hours("20m", "chess_tpp100_b64") - 5) < 1e-9 and len(T.runs(16)[0]) == 4
+
+
 def test_pt_tpp_plan(tmp_path, monkeypatch):
     """Pretraining at 100 tokens per non-embedding parameter: the budgets; round 0, seven rates sqrt-2 apart for the 5m ...
     100m (the 5m, 10m and 20m with two seeds); a job trains, exports its last checkpoint and runs the puzzles without CoT;
