@@ -12,7 +12,13 @@ Per puzzle (the game up to the solver's first move, and the solution line):
               the first token sequence that is not a legal move (any piece: their parser dropped every pawn move after
               the first, so their lines ended at the first pawn move), at game over or at <eos>; exact repeats dropped
   trace       <T> lines grouped by candidate (candidates and lines within one shuffled) joined by <sep> </T>, then the
-              puzzle's answer exactly as in the released trace of the same puzzle (solver moves with <call_env>)
+              puzzle's answer: its solution line, every solver move with its <call_env> and the opponent's replies
+              between them (--answers line, the default since 2026-12-18). That is the released trace's answer for a
+              puzzle of up to 4 solver moves; the released answers of puzzles with 5 or 6 (751 of the 40k, 1 of the 937)
+              stop after the 4th reply, so a model trained on them ends its response there and never solves one.
+              --answers released: exactly as in the released trace of the same puzzle (the sets cot410 and cot410tpp).
+              assemble --answers line also rewrites the answers of rows generated with the released ones (the samples,
+              the thinking, are the same)
 Two variants from the same samples:
   inj   (their --inject_answer) the solution's first move is always a candidate (it replaces a random one, with its own
         10 rollouts, when the model did not sample it) and the full solution line is one of its lines
@@ -24,9 +30,11 @@ of the SFT pool puzzles that have a released trace in the 178 training shards, p
     python datagen/cot_gen.py gen --puzzles puzzles.json --model <HF dir> --pylib <python-chess dir> --shard 0 --shards 16 --out DIR
     python datagen/cot_gen.py assemble --gen <dir of shard dirs> --out /tmp/jw_chess/traces/cot410   # -> cot410_{inj,noinj}
 """
+# cot410 and cot410tpp were assembled with the released answers (before --answers): add --answers released to repeat them.
 
 import argparse
 import glob
+import io
 import json
 import math
 import os
@@ -44,6 +52,23 @@ MOVE = re.compile(r"^([KQRBNP])([a-h][1-8])x?([a-h][1-8])(?:=([QRBN]))?[+#]?$")
 
 def band(rating):
     return next(b for hi, b in BANDS if rating <= hi)
+
+
+def solution(chess, lan_word, board, moves):
+    """The LAN words of the solution line `moves` (UCI, the solver first) played from the board."""
+    sol, b = [], board.copy()
+    for u in moves:
+        mv = chess.Move.from_uci(u)
+        sol.append(lan_word(b, mv))
+        b.push(mv)
+    return sol
+
+
+def line_answer(sol):
+    """A trace's answer for a solution line (LAN words, the solver first): each solver move and its <call_env>, the
+    opponent's replies between them, as the released traces write it (which stop after the 4th reply)."""
+    assert len(sol) % 2 == 1, sol
+    return " " + " ".join(w if j % 2 else w + " <call_env>" for j, w in enumerate(sol))
 
 
 def select(a):
@@ -83,6 +108,7 @@ class Gen:
         self.chess, self.lan_word = chess, _lan_word
         self.task = Chess(slot=832, bos=True)
         self.lan = self.task.lan()
+        self.answers = a.answers
         self.rng = random.Random(f"{a.seed}-{a.shard}")  # a shard's own draws (candidates, depths, orders), as its sampler's
 
     def ids(self, word):
@@ -136,7 +162,7 @@ class Gen:
         chess = self.chess
         P = []
         for p in puzzles:
-            board = self.chess.pgn.read_game(__import__("io").StringIO(p["pgn"])).end().board()
+            board = self.chess.pgn.read_game(io.StringIO(p["pgn"])).end().board()
             ctx = self.lan.encode(p["pgn"].replace("\n", " ").strip())[:-1]  # <bos> and the game, no <eos>
             gt = chess.Move.from_uci(p["moves_list"][1])
             assert board.is_legal(gt), p["index"]
@@ -176,11 +202,8 @@ class Gen:
 
     def finish(self, q):
         p, board, gt = q["p"], q["board"], q["gt"]
-        sol, b = [], board.copy()
-        for u in p["moves_list"][1:]:
-            mv = self.chess.Move.from_uci(u)
-            sol.append(self.lan_word(b, mv))
-            b.push(mv)
+        sol = solution(self.chess, self.lan_word, board, p["moves_list"][1:])
+        answer = p["answer"] if self.answers == "released" else line_answer(sol)
 
         def trace(cands, extra):
             order = list(cands)
@@ -194,7 +217,7 @@ class Gen:
                         own.append(words)
                 self.rng.shuffle(own)
                 lines += own
-            return "<T> " + " <sep> ".join(" ".join(w) for w in lines) + " </T>" + p["answer"], lines
+            return "<T> " + " <sep> ".join(" ".join(w) for w in lines) + " </T>" + answer, lines
 
         noinj, l_no = trace(q["cands"], {})
         cands = list(q["cands"])  # never empty: the solution's first move is legal
@@ -278,6 +301,20 @@ def gen(a):
 def assemble(a):
     rows = [json.loads(l) for p in sorted(glob.glob(os.path.join(a.gen, "*", "gen.jsonl"))) for l in open(p)]
     assert len({r["index"] for r in rows}) == len(rows)
+    if a.answers == "line":  # the rows of a set generated with the released answers get the full lines' too
+        sys.path.insert(0, a.pylib)
+        sys.path.insert(0, SYNTH)
+        import chess
+        import chess.pgn
+        from tasks import _lan_word
+        changed = 0
+        for r in rows:
+            board = chess.pgn.read_game(io.StringIO(r["pgn"])).end().board()
+            answer = line_answer(solution(chess, _lan_word, board, r["moves_list"][1:]))
+            changed += r["noinj"].split("</T>", 1)[1] != answer
+            for v in ("inj", "noinj"):
+                r[v] = r[v].split("</T>", 1)[0] + "</T>" + answer
+        print("answers: the full solution lines;", changed, "of", len(rows), "rows had another answer")
     for v in ("inj", "noinj"):
         d = f"{a.out}_{v}"
         os.makedirs(d, exist_ok=True)
@@ -306,6 +343,9 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--chunk", type=int, default=256, help="puzzles per sampling round")
     ap.add_argument("--gen")
+    ap.add_argument("--answers", choices=["line", "released"], default="line",
+                    help="gen, assemble: a trace's answer is the puzzle's full solution line (up to 6 solver moves), or "
+                         "the released trace's (which stops after the 4th reply); assemble released: the rows' as generated")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()

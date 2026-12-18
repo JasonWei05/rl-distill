@@ -5,8 +5,11 @@
   batches: epoch e is a permutation of the train split drawn from (data_seed, e); a batch is cut to its longest row
   (rounded up to 64 tokens).
 - Loss: next-token cross entropy on the response tokens (everything after the prompt up to and including <eos>; chess:
-  not the environment's, + ENV), averaged over the batch's response tokens. fp32 master weights, bf16 compute (the
-  forward is compiled), AdamW (0.9, 0.95), weight decay 0.01, constant lr, grad-norm clip 1.0. Chess follows their SFT
+  not the environment's, + ENV; with sft.eos_loss false (chess) not the <eos> either: a rollout ends at its last call,
+  so the <eos> is never sampled, and as a target it only teaches where the traces stop, which in the released answers
+  of puzzles with 5 or 6 solver moves is after the 4th reply), averaged over the batch's response tokens. fp32 master
+  weights, bf16 compute (the forward is compiled), AdamW (0.9, 0.95), weight decay 0.01, constant lr, grad-norm clip
+  1.0. Chess follows their SFT
   (sft/scripts/train/run_sft.py on 4 GPUs) with optional settings: sft.group (the loss is the mean over the batch's
   consecutive groups of that many rows of each group's token mean: their per-micro-batch means under gradient
   accumulation), sft.dtype float32 (compute), sft.decay_norms false (no weight decay on the norms), sft.warmup and
@@ -114,6 +117,9 @@ class SFT(Supervised):
                 **({"lr": a.lr} if a.lr else {}), **({"dtype": a.dtype} if a.dtype else {})}
         super().__init__(a, hf, init, s, meta, ("screen", "val"))
         self.slot = getattr(self.task, "slot", None)
+        self.eos_loss = s.get("eos_loss", True)  # false (user 2026-12-18): the <eos> ending a trace is not a target
+        assert self.eos_loss or self.slot, \
+            "sft.eos_loss false is for scripted tasks (chess): the others end a response by sampling <eos>"
         self.loss = torch.compile(self._loss_joined if self.slot else self._loss)
         self.chunk = a.chunk or s["batch"]
         assert not self.slot or s["batch"] % self.chunk == 0 and self.chunk % s["group"] == 0, (self.chunk, s)
@@ -144,14 +150,16 @@ class SFT(Supervised):
         return (nll * mask).sum() / mask.sum()
 
     def _loss_joined(self, params, ids, plen):
-        """Per row: the summed cross entropy of its trained response tokens (after the prompt, not + ENV) and their count,
-        for joined rows ids (B, T) (uint8 values) with prompt lengths plen (B,)."""
+        """Per row: the summed cross entropy of its trained response tokens (after the prompt, not + ENV; not the <eos>
+        with sft.eos_loss false) and their count, for joined rows ids (B, T) (uint8 values) with prompt lengths plen (B,)."""
         w = params if self.s.get("dtype") == "float32" else {k: p.bfloat16() for k, p in params.items()}
         tok = ids % ENV
         hidden = self.model.forward(w, tok, torch.arange(ids.shape[1], device=ids.device), self.model.causal())
         logits = self.model.logits(w, hidden[:, :-1]).float()
         target = ids[:, 1:]
         mask = (torch.arange(1, ids.shape[1], device=ids.device) >= plen[:, None]) & (target != PAD) & (target < ENV)
+        if not self.eos_loss:
+            mask = mask & (target != self.task.EOS)
         nll = F.cross_entropy(logits.flatten(0, 1), (target % ENV).flatten(), reduction="none").view_as(target)
         return (nll * mask).sum(1), mask.sum(1)
 
