@@ -451,6 +451,33 @@ def test_pt_tpp_plan_off_the_line():
     assert abs(T.hours("20m", "chess_tpp100_b64", 500) / T.hours("20m", "chess_tpp100_b64") - 5) < 1e-9 and len(T.runs(16)[0]) == 4
 
 
+def test_pt_tpp_plan_edges():
+    """Round 18: the runs past the edges of round 17's sweeps (14 on 6 one-GPU pods): each is a cell round 17 lacks, of
+    the same size and tokens a parameter, a step or a rate beyond that sweep's; its config holds the size and the tokens."""
+    import plan as base
+    from plans import pt_tpp_plan as T
+    rows = lambda cfg: int(cfg.rsplit("_b", 1)[1]) if "_b" in cfg else 512
+    runs, before = T.runs(18), T.runs(17)
+    assert len(runs) == len(set(runs)) == 14 and not set(runs) & set(before) and all(r[2] == 0 for r in runs)
+    assert {(r[0], r[4]) for r in runs} == set(T.EDGES) <= set(T.OFF)
+    for size, lr, _, cfg, tpp in runs:
+        steps_, first = T.OFF[(size, tpp)]
+        lrs = [T.RUNG(k) for k in range(first, first + 4)]
+        assert rows(cfg) < steps_[0] or lr < lrs[0] or lr > lrs[-1]  # past an edge of the sweep
+        c = base.config(cfg)
+        assert size in c["pack"]["pretrain"] and T.tokens(size, tpp) <= 293.5e6 * c["corpus"]["files"] // c["corpus"]["part_files"]
+    cells = sorted((r[0], r[4], rows(r[3]), r[1]) for r in runs)
+    assert cells == sorted([*(("20m", 20, 8, lr) for lr in (7.07e-4, 1e-3, 1.41e-3, 2e-3, 2.83e-3)), ("20m", 20, 16, 7.07e-4),
+                            ("20m", 20, 16, 1e-3), ("20m", 20, 32, 1e-3), ("10m", 200, 64, 5.66e-3), ("10m", 200, 128, 5.66e-3),
+                            *(("50m", 20, 16, lr) for lr in (1e-3, 1.41e-3, 2e-3)), ("5m", 500, 128, 5.66e-3)])
+    plans = T.plans(18)
+    jobs = [j for p in plans.values() for j in p["jobs"]]
+    assert sorted(plans) == sorted(f"pt-tpp-r18-{i}" for i in range(6)) and len(jobs) == len({j["run"] for j in jobs}) == 14
+    assert all(j["gpus"] == 1 and j["done"] == "NOCOT.json" for j in jobs)
+    assert "runs/chess_tpp100_b8/pretrain/20m_0.4091B_lr0.000707_s0" in {j["run"] for j in jobs}
+    assert max(sum(T.hours(r[0], r[3], r[4]) for r in rs) for rs in T.pods(18).values()) < 2
+
+
 def test_pt_tpp_plan(tmp_path, monkeypatch):
     """Pretraining at 100 tokens per non-embedding parameter: the budgets; round 0, seven rates sqrt-2 apart for the 5m ...
     100m (the 5m, 10m and 20m with two seeds); a job trains, exports its last checkpoint and runs the puzzles without CoT;

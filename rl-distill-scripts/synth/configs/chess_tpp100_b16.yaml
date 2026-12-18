@@ -2,11 +2,13 @@
 # chess_tpp100's step) in 18 rows of 1024 (16 rows do not hold every step's games: a step's games are up to ~800
 # tokens over 16,000, and 18 rows do over the budgets of the 5m and the 10m), so a step is 16,000 of the budget and
 # ~87% of its positions hold games. For plans/pt_tpp_plan.py's round 7 (is a smaller step than round 5's better still?).
-# The same corpus order: chess_tpp100's validation games and its first 8 parts (2,048 files, 2.35B tokens).
+# The same corpus order: chess_tpp100's validation games and its first 8 parts (2,048 files, 2.35B tokens). The 50m too
+# since 2026-12-18 (round 18: its 0.944B tokens at 20 a parameter, under the 10m's 1.151B that 18 rows hold).
 corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
          eos: 1, val_files: 2, files: 2048, part_files: 256}
 # chess_tpp100's recipe; the validation loss and the log every 320 steps, the same tokens apart as chess_tpp100's every 10
 pretrain: {context: 1024, batch: 18, step_tokens: 16000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
            val_every: 320, saves: 10, log_every: 320}
 # per size: a run's share of a GPU and its rows per forward (the whole step)
-pack: {pretrain: {5m: {share: 1.0, chunk: 18}, 10m: {share: 1.0, chunk: 18}, 20m: {share: 1.0, chunk: 18}}}
+pack: {pretrain: {5m: {share: 1.0, chunk: 18}, 10m: {share: 1.0, chunk: 18}, 20m: {share: 1.0, chunk: 18},
+                  50m: {share: 1.0, chunk: 18}}}

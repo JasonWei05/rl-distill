@@ -29,6 +29,8 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   17 off the law's line (OFF): the 5m, 10m and 20m at 200 and 500 tokens a parameter and the 20m and 50m at 20, each a
      sweep of four steps by four rates around the size's optimum at 100. Is the optimum the size's, the compute's or
      the tokens'?
+  18 round 17's sweeps with the lowest loss, or a cell within 0.5% of it, on an edge of the sweep (EDGES): the step or
+     the rate past that edge.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -229,6 +231,22 @@ OFF = {("5m", 200): ((16, 32, 64, 128), 1), ("5m", 500): ((32, 64, 128, 256), 1)
        ("20m", 20): ((16, 32, 64, 128), 1), ("50m", 20): ((32, 64, 128, 256), 1)}
 ROUNDS[17] = (24, {(size, 0, CONFIG if rows == 512 else f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, first + 4)]
                    for (size, tpp), (steps_, first) in OFF.items() for rows in steps_})
+# 2026-12-18 (user: "yes add any necessary sweeps"): the five sweeps of round 17 that are in. Three have the lowest loss,
+# or a cell within 0.5% of it, on an edge, so their optimum is not bracketed; EDGES: (size, tokens a parameter) -> rows
+# -> the first and last rung of the runs past that edge.
+#   20m at 20: lowest at its smallest step and lowest rate (16k tokens: 0.5722 at 1.41e-3, 0.5734, 0.5805, 0.5828; 32k:
+#     0.5759 at 1.41e-3): 8 rows from 7.07e-4 to 2.83e-3, the two rates below at 16 rows and the one below at 32.
+#   10m at 200: lowest at its highest rate (64k: 0.5313, 0.5317, 0.5308, 0.5272 at 4e-3; 128k: 0.5291 at 2.83e-3, 0.5308
+#     at 4e-3): 5.66e-3 at 64 and 128 rows.
+#   50m at 20: lowest at 64k and 2.83e-3 (0.4896), its smallest step within 0.5% of that (32k: 0.4914 at 1.41e-3, 0.4909
+#     at 2e-3, 0.4938): 16 rows from 1e-3 to 2e-3.
+#   5m at 500: lowest at 64k and 2.83e-3 (0.5606), 128k within 0.5% of that at its highest rate and still falling
+#     (0.5702, 0.5648, 0.5644, 0.5619 at 4e-3): 5.66e-3 at 128 rows.
+# (The 5m at 200 is bracketed: 32k at 2e-3 and 2.83e-3, 0.5848, with 16k and 64k 0.004 and more above.) Round 18: 14 runs.
+EDGES = {("20m", 20): {8: (-1, 3), 16: (-1, 0), 32: (0, 0)}, ("10m", 200): {64: (5, 5), 128: (5, 5)},
+         ("50m", 20): {16: (0, 2)}, ("5m", 500): {128: (5, 5)}}
+ROUNDS[18] = (6, {(size, 0, f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
+                  for (size, tpp), rungs in EDGES.items() for rows, (first, last) in rungs.items()})
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates)
