@@ -66,7 +66,7 @@ ScaleTrain:
 | Path | What |
 |---|---|
 | `plan.py` | Writes pack plans for `pretrain`, `sft`, `rl`, `eval` and `theirs` jobs (the maze / sudoku grids, the chess bases). |
-| `pack.py` | Runs a plan on a machine's GPUs: jobs packed by GPU share, run dirs restored from and mirrored to S3. |
+| `pack.py` | Runs a plan on a machine's GPUs: jobs packed by GPU share, run dirs restored from and mirrored to S3; a run's `job.log` opens with its commands at every start (`CMD <UTC time> CUDA_VISIBLE_DEVICES=... <the plan's commands>`, since 2026-12-18). |
 | `run_synth_st.sh` | The pod run-file: downloads the TAG's plan, runs `pack.py`, writes the TAG's COMPLETE marker. For pods only. |
 | `launch_synth_st.sh` | The devbox launcher: uploads a plan and starts one supervised pod for it. |
 
@@ -80,7 +80,7 @@ Folders:
 | `drivers/` | Devbox-side launch drivers (section Drivers): `pack_ladder.py`, `rnd_ladder.py` (the rounded-law ladders, launched in passes under a GPU cap), `rnd_opd.py` (their teachers distilled with the exact reverse KL in 500-step stages), `split_pods.py`, `opd_waves.py`, `ev_sweep.py`, `racer.py`, `pick_teachers.py`, `fkl_local.py`, helpers `pods.py`, `paths.py`. With `--launch` they submit and cancel real jobs. |
 | `ledgers/` | Copies of the launch ledgers of the chess experiments since 2026-11-30 (JSON), one sub-folder per experiment; `ledgers/README.md` describes each file and what each launch ran. |
 | `reports/` | Result pages, each a script and an `.html` template: `rls_report` (B1 grids and fits), `ladder_report`, `opd_report`, `matched_report` (on `opd_report.html`), `ablation_report`, `ev_sweep_report`, `fkl_report`, `chess_pretrain_report`, `rlb_report`; `cot410_results.py` (a table); `curves.py` (what the pages share). |
-| `datagen/` | Chess data builders: `cot_gen.py` (search-trace CoT from our 410m), `rl_bands.py`, `rl_bands_eq_cands.py`, `rl_bands_eq.py` (the band puzzle sets B1-B4), `rl_band_data.py` (one band's RL data dir). |
+| `datagen/` | Chess data builders: `cot_gen.py` (search-trace CoT from our 410m), `rl_bands.py`, `rl_bands_eq_cands.py`, `rl_bands_eq.py` (the band puzzle sets B1-B4), `rl_bands_1m.py` (the 2^20-puzzle bands B1-B3 from the Lichess puzzle database), `rl_band_data.py` (one band's RL data dir). |
 | `bench/` | GPU timing scripts: `bench_step.py` (a fastrl step by part), `bench_sampler.py`, `bench.py`, `bench_decode.py`, `bench_attend.py`, `bench_ops.py`, `bench_pretrain.py`. `tests/test_bench.py` checks on CPU that each one imports, builds its argument parser (`--help`) and still finds the names it takes from the synth modules. |
 | `tests/` | The pytest suite (section Tests): `test_*.py`, `conftest.py` (the GPU and S3 skips, the stand-in `aws`), `fake_job.py` (a job for the pack tests), `run.py` (the suite as a pack job on a pod). |
 
@@ -91,10 +91,10 @@ import path and run from any directory.
 **Frozen interfaces.** Plans on S3, pinned code refs and launch loops name these; do not rename or remove them:
 the names and CLIs of `fastrl.py`, `sft.py`, `pretrain.py`, `tune.py`, `eval.py`, `eval_curve.py`, `rescore.py`,
 `export.py`, `theirs.py`, `pack.py`, `plan.py`, `tests/run.py`, `run_synth_st.sh` and `launch_synth_st.sh` (env `CODE_REF`,
-`TAG`, `GPUS`, `PLAN`, `ALLOW_BORROWING`, `DEADLINE_HOURS`, `ST_IMAGE`, `S3`); the fastrl flags plans emit (`--base --data
+`TAG`, `GPUS`, `PLAN`, `ALLOW_BORROWING`, `DEADLINE_HOURS`, `ST_IMAGE`, `S3`, `PRIORITY`, `ADOPT_JOB_ID`); the fastrl flags plans emit (`--base --data
 --out --batch --minibatches --n --micro --lr --seed --steps --val-rollouts --val-at --val-n --save-val-ckpts
 --warmup-updates --patience --collapse --fast --decode-mem-gb --wandb-project --wandb-id --teacher --distill-loss
---off-policy-steps --lr-decay --reward --keep-pad`) and its run-dir formats (`ckpt.pt` and `best.json` keys, `ckpts/r<rollouts>/`,
+--off-policy-steps --lr-decay --reward --keep-pad --pad`) and its run-dir formats (`ckpt.pt` and `best.json` keys, `ckpts/r<rollouts>/`,
 `COMPLETE.json`); the `tests/test_fastrl.py` test names containing `val_n_and_val_ckpts`, `val_at`,
 `val_rollouts_and_collapse`, `leaves_out`, `train_and_resume`, `two_rank`, `warmup_updates`, `teacher` or `opd` (plan
 gates select by them); the names `plans/rl_scale_plan.py` exports; `chess_hf/` byte for byte.
@@ -208,12 +208,18 @@ $PY drivers/fkl_local.py train --round 2 --work $O/fkl --data $R/data    # print
   pool) and `rl_bands_eq_cands.py` + `rl_bands_eq.py` (B2-B4, topped up from the Lichess puzzle database);
   `rl_bands.py` and `rl_bands_eq.py` exit when `<out>/train.csv` exists. The cot410 traces come from
   `datagen/cot_gen.py` (`select`, `gen` per shard, `assemble`); `gen` seeds each shard's sampler with `<seed>-<shard>`,
-  and regenerated traces do not byte-match the published ones (S3 `chess/traces/cot410_*`).
+  and regenerated traces do not byte-match the published ones (S3 `chess/traces/cot410_*`). Since 2026-12-18 a trace's
+  answer is the puzzle's full solution line (`--answers line`, the default of `gen` and `assemble`; `assemble` rewrites
+  the answers of rows generated before): the released answers that `cot410` and `cot410tpp` copied (`--answers
+  released` repeats them) stop after the 4th reply in the 751 + 1 puzzles with 5 or 6 solver moves, and a model trained
+  on them ends its response there. `configs/chess_cot410tpp_full_noinj.yaml` is `cot410tpp` with the full answers and
+  `sft.eos_loss: false` (the `<eos>` ending a trace is not an SFT target: a rollout ends at its last call).
 - **Pretraining and SFT.** `pretrain.py` runs one process per GPU named in `CUDA_VISIBLE_DEVICES` and stops with an
   error when the variable is unset or empty. A relaunch of either trainer with the same `--out` resumes from `state.pt`.
 - **RL.** A run validates at step 0 and at the `--val-rollouts` / `--val-at` rollout counts and writes `best.json`
   (every validation with its cumulative training TFLOPs), `best_hf/`, `ckpts/r<rollouts>/` (`--save-val-ckpts`),
-  `ckpt.pt` and `COMPLETE.json` (reason `max_steps`, `early_stop` or `collapse`). A relaunch resumes from `ckpt.pt` and
+  `ckpt.pt`, `metrics.jsonl` (since 2026-12-18: every row it logs to W&B, `{"step", ...}`, so the S3 mirror has the
+  curves when a W&B upload fails) and `COMPLETE.json` (reason `max_steps`, `early_stop` or `collapse`). A relaunch resumes from `ckpt.pt` and
   refuses another `--batch`, `--minibatches`, `--n`, `--lr`, `--seed`, `--warmup-updates`, `--teacher`, `--distill-loss`,
   `--off-policy-steps` or `--lr-decay` (and another `--steps` when `--lr-decay` is set). `--val-rollouts` must be a
   multiple of `--batch` x `--n`. 0 is a value of its own for `--warmup-updates` (the full lr from the first update),
@@ -221,7 +227,17 @@ $PY drivers/fkl_local.py train --round 2 --work $O/fkl --data $R/data    # print
   is its `<bos>`, id 0): a sampled pad is a trained token and the row goes on, as verl treats a pad id before the first
   EOS; without it the sampler ends the row there and the pad is outside the loss, an ending nothing penalises, which RL
   runs learned to take in the middle of their thinking (2026-12-16; `model.Decoder keep_pad`, `tasks.KEPT`). A response
-  with a kept pad is not well-formed (`--reward strict`). `--collapse F` ends a run after 3 validations in a
+  with a kept pad is not well-formed. Since 2026-12-18 `--pad` names what a sampled pad does: `end`, the default
+  wherever rollouts follow a script (`fastrl.pad_mode`: the base names an `env_token_id`), for RL and distillation
+  alike: the pad is a trained token and ends the row, as `<eos>` does, so the response earns nothing; `keep` is
+  `--keep-pad` (the reruns of 2026-12-16 and 17); `drop` is the sampler of every run before. A relaunch refuses another
+  mode than its checkpoint's. Validation samples with the trainer's sampler; the offline evaluations (`eval.py`,
+  `fkl_eval.py`, the SFT screens) end a row at a sampled pad too. **The chess score is strict since 2026-12-18**
+  (`tasks.Chess.judge`): the solution's moves in a well-formed response (exactly one `</T>` and no `<T>`, counted as
+  tokens; one complete move before every `<call_env>`; nothing after the last), with `O-O` / `O-O-O` right for a
+  castling by either colour. Training, validation, checkpoint selection and every evaluation read it; `strict` is the
+  same outcome under its earlier name and `lenient` is the released reward, which the runs before validated and
+  selected on (their `val/score` is today's `val/lenient`). `--collapse F` ends a run after 3 validations in a
   row below F x the first validation of the current record: the step-0 score, or, after the record restarted, the
   validation at the restart. With `rl.restart_best_on_val_n_change` (the band data sets it) a resume with another
   `--val-n` tracks its best afresh: `best.json` keeps the old record under `previous` and the old `best_hf/` moves to
@@ -304,7 +320,9 @@ CODE_REF=<commit sha> TAG=demo-sft-maze33 GPUS=4 PLAN=$P/demo-sft-maze33.json ba
 - **`launch_synth_st.sh`** uploads the plan as `<S3>/plans/<TAG>.json` and starts a supervisor (tmux session
   `rl-<TAG>`, state in the main checkout's `.scale_train_supervisors/<TAG>-<UTC date>/`) that relaunches the pod after
   preemption or failure until `<S3>/pods/<TAG>.COMPLETE` exists. Env: `CODE_REF`, `TAG`, `GPUS`, `PLAN` (required),
-  `ALLOW_BORROWING` (default `true`), `DEADLINE_HOURS` (48), `ST_IMAGE`, `S3`.
+  `ALLOW_BORROWING` (default `true`), `DEADLINE_HOURS` (48), `ST_IMAGE`, `S3`, `PRIORITY` (high on borrowed capacity,
+  normal on dedicated), `ADOPT_JOB_ID` (this TAG's job that is already submitted: the supervisor takes it over;
+  `drivers/pods.launch` never passes it on).
   - **An existing TAG replaces a live supervisor.** The script kills the tmux session `rl-<TAG>` and starts a new one
     while the old job runs on, so two pods then write the same run dirs. Before launching, check `tmux ls` and
     `ls <main checkout>/.scale_train_supervisors/ | grep <TAG>`, and use a TAG that has neither.
@@ -351,14 +369,14 @@ CODE_REF=<commit sha> TAG=demo-sft-maze33 GPUS=4 PLAN=$P/demo-sft-maze33.json ba
 
 `drivers/` turn plans into many supervised pods: ladders packed by memory, distillation waves, pods queued on both
 capacity pools and raced. **All of them act only with `--launch`**: without it each prints what it would do, submits
-and cancels nothing and writes nothing (one exception: `opd_waves.py --sync` refreshes the local mirror under `--cache`
-from S3). (`fkl_local.py`, which starts no pod, prints its commands and runs them only
+and cancels nothing and writes nothing (exceptions: `opd_waves.py --sync`, and `rnd_opd.py` unless `--no-sync`, refresh
+the local mirror under `--cache` from S3). (`fkl_local.py`, which starts no pod, prints its commands and runs them only
 with `--run`; `pick_teachers.py` only reads, and writes a file only with `--out`.) Importing a driver does nothing.
 
 ```
 drivers/pack_ladder.py <b2|b3|b4> --state-dir DIR --code-ref SHA [--fkl] [--launch]
-drivers/rnd_ladder.py  --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo [--matched] [--prompts P ... | --rerun FILE]] [--cap 32] [--also LEDGER.jsonl] [--launch]
-drivers/rnd_opd.py     --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32] [--also LEDGER.jsonl] [--no-sync] [--launch]
+drivers/rnd_ladder.py  --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo [--matched] [--prompts P ... [--sizes S ...] | --rerun FILE] [--tag T]] [--cap 32] [--also LEDGER.jsonl] [--launch]
+drivers/rnd_opd.py     --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--bands b1 b2] [--batches P ...] [--cap 32] [--dedicated N] [--also LEDGER.jsonl] [--no-sync] [--launch]
                        [--matched] [--rerun LEDGER ... [--earlier DIR/rnd_opd.json ...]]   # --rerun: the picks the keep-pad reruns changed, distilled again (fastrl --keep-pad)
 drivers/split_pods.py  --state-dir DIR --code-ref SHA --prefix P [--stem S] [--deadline-hours H] [--launch] plan.json ...
 drivers/opd_waves.py   <kind> --state-dir DIR --code-ref SHA --runs LEDGER --cache CACHE [--sync] [--init] [--launch]

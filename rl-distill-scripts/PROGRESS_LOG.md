@@ -15,6 +15,227 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-16 — chess rounded-law ladders: the 8,192-rollout rung for the 20M and 50M (launched)
+
+- **Goal** (user, 2026-12-16): the 20M's best run is the ladder's largest batch (4,096 rollouts per update) on every
+  dataset from 2M rollouts on, and the 50M's on B2 and B3 at 4M, so RL may be under-tuned exactly where distillation
+  leads. Add 8,192 rollouts per update at the current budgets before deciding whether to double the budgets.
+- **Rule of thumb from the finished B1 / B2 ladders** (best of the two rates, smoothed pass@1): the best batch is about
+  2 x sqrt(rollouts) for the 20M (512 at 64k, 1,024 at 256k, 2,048 at 1M, 4,096 at 2M-8M) and about sqrt(rollouts) for
+  the 50M (256 at 64k, 512-2,048 at 1M, 1,024-4,096 at 4M); pooled exponent of the best batch against compute 0.45 over
+  the ladders' interior optima (the 5B even-validation sweep gave 0.66); a batch too small costs far more than one too
+  large. Prediction: at 8M the 20M's best is about 5,800, so 8,192 should tie 4,096 within about a point.
+- **Runs**: 12 = the 20M and 50M x both rates x B1, B2, B3, `<size>_rnd_<BAND>_b512x4_n16_lr<lr>_lv` (512 prompts x 16
+  per update, 32,768 rollouts a step; 256 steps to 8M for the 20M, 128 to 4M for the 50M), rnd_job's flags (strict
+  reward, F_AT validations, --collapse 0.5), two GPUs a run.
+- **Code**: `drivers/rnd_ladder.py --solo --prompts 512 --sizes 20m 50m` (commit 1f69151e on `jiahaoz-ptiso`; test
+  `test_rnd_prompts_are_more_rungs_of_the_solo_ladder`); pods run 5b41cc08, the ladders' code. The same commit makes
+  `launch_synth_st.sh` submit borrowing-off pods at priority normal (user, 2026-12-16; PRIORITY overrides).
+- **Launch**: 2026-12-16 00:28Z by `figs/rnd/pass_loop14.sh` (loop 13 plus this ladder's pass); state dir
+  `figs/rnd_big`; 6 pods `chess-rndbig-<band>-p0` (the 20M's two runs) and `-p1` (the 50M's), 4 borrowed GPUs each,
+  ~14 h. Numbers: `figs/rnd_big/big_numbers.py` (8,192 against 4,096 and 2,048 at equal rollouts).
+- **Equal ladders (user, 2026-12-16 ~04:00Z)**, for B1, B2, B3 and start-matched B3: ten batch sizes a size, the range
+  halving with each size up: the 20M 32 ... 16,384 rollouts per update, the 50M 16 ... 8,192, the 100M 8 ... 4,096, the
+  200M 4 ... 2,048 (512 updates of the standard budget at the largest batch); batch sizes outside a size's range are
+  not considered.
+  - Code: commit 09e68703 on `jiahaoz-ptiso` (`rl_scale_plan.RND_TOP`, `rnd_in_range`; `rnd_ladder.py --prompts` with
+    `--tag` and with `--matched`). The 200M's runs at 4,096, in every ladder as launched, are left out of the
+    frontiers (`curves.frontier top`), the teacher picks (`rnd_opd.due_jobs`, `opd_report.rnd_page`) and the ladder
+    pages. Leaving them out changed no best result (the 200M's best is 96.1 / 85.9 / 58.8 on B1 / B2 / B3 and 24.9
+    start-matched, all from batches of at most 2,048), and no distillation used a 200M teacher at 4,096.
+  - Missing rungs launched 04:32Z by `figs/rnd/pass_loop16.sh`: the 20M at 16,384 on B1-B3 (6 runs
+    `20m_rnd_<BAND>_b1024x4_n16_lr<lr>_lv`, 65,536 rollouts a step, 128 steps; pods `chess-rndbig16-<band>-p0`, state
+    dir `figs/rnd_big16`) and the start-matched 50M at 8,192 on B3 (2 runs `50m_rndfkl_B3_b512x4_n16_lr<lr>_lv`; pod
+    `chess-rndfklbig-b3-p0`, state dir `figs/rnd_fklbig`). The 100M and 200M need nothing.
+  - The RL pages take ledgers that hold the later rungs (`figs/rnd/eq_ledgers.py`); the distillations still pick
+    teachers from the ladders as launched, until the 50M's 8,192 runs are complete (a rung's run without validations
+    would hold every teacher bin of its size open).
+- **Status (04:45Z):** all 20 runs of the later rungs are submitted on borrowed GPUs; the borrowed pool has been at
+  about 50 GPUs for all users since ~01:20Z, so only two have data: the 20M at 8,192 on B2 at 1M rollouts (42.5
+  against 44.2 at 4,096 and 44.8 at 2,048) and on B1 at 640k (68.4 against 71.3 and 72.3). Next: the comparison at the
+  full budgets; then the user's decision on doubling the budgets.
+- **Dedicated queue (06:00Z):** the dedicated queue was full of other users' high-priority jobs (152 GPUs) and B3's
+  last nine distillation pods (`chess-rndopd-b3-g115` .. `g123`, 15 runs, priority normal) had no GPU for 45 minutes
+  to two hours, three of them never. Moved to borrowed GPUs (cancelled by job id, same tags and plans, borrowing on):
+  admitted within a minute, resuming from their S3 checkpoints. Scheduler is now `figs/rnd/pass_loop17.sh`: while RL
+  pods wait in the queue the B1-B3 distillations may hold 12 borrowed GPUs (`RL_FIRST_ALLOW_MAIN`), the start-matched
+  distillation 8 as before; past the allowance, dedicated capacity.
+- **Status (06:00Z):** the 20M at 8,192 is at 2M of 8M rollouts on B1 (76.6 against 77.7 at 4,096 and 77.7 at 2,048)
+- **Status (07:55Z):** the moved pods worked: B3 distillation is at 81 of 91 runs with validations (seven pods running, continuations included). B3 at equal compute (up to 3M TFLOPs): 20M 31.4 against 24.3 for RL, 50M 49.3 against 48.6, 100M 54.8 against 57.7. The 20M at 8,192 is at 4M of 8M rollouts: B1 80.3 against 81.4 at 4,096 and 81.3 at 2,048; B2 52.4 against 53.8 and 53.7; B3 (3.6M) 21.0 against 22.6 and 20.1. The 50M at 8,192 is at 1M of 4M: B1 86.9 against 88.4 and 88.1; B2 69.4 against 71.4 and 72.8; B3 39.1 against 40.9 and 41.3. Start-matched: 46 of 60 RL runs done, frontier unchanged; distillation 66 of 88. The three 20M 16,384 pods and the start-matched 50M 8,192 pod are still queued (4 GPUs each; the free borrowed quota stays below 4 while one-GPU pods are admitted at once); the four remaining start-matched RL pods (4 GPUs each) are 60-90% through their last runs.
+- **Status (09:55Z) and why the 4-GPU pods wait:** the cluster's events show it is physically full (53 H100 nodes of 8 GPUs, 418 of 424 in use, the free ones in fragments of one or two) and a pod must fit on one node, so a 4-GPU pod gets in only when a 4-GPU pod leaves. Borrowed pods are also evicted whenever a job arrives in the dedicated queue: at 09:23Z chess-rndbig16-b3-p0 and chess-rndfklbig-b3-p0 were admitted after 4.9 hours and evicted 90 seconds later by dedicated jobs of two other sessions (q3cop-256t100, olm-2p7bmm64); chess-rndbig16-b2-p0 and four distillation pods were evicted and resumed in the same hour. Left as launched: three of this pipeline's 4-GPU pods finish between about 11:00Z and 13:00Z. B3 distillation 87 of 91 runs done; at equal compute (up to 3M TFLOPs) 20M 31.4 against 24.3, 50M 50.1 against 48.6, 100M 54.8 against 57.7. The 20M at 8,192 at 6M of 8M rollouts: B1 81.2 against 82.6 at 4,096, B2 56.1 against 56.7, B3 22.0 against 23.1. The 20M at 16,384 (B1 and B2 running since 08:21Z, no out-of-memory): B1 at 1M 69.7 against 72.6 at 8,192 and 74.4 at 4,096. Start-matched: 52 of 60 RL runs done; the 200M's best at 1M rollouts rose to 24.7 (20M 18.8).
+- **Status (11:45Z):** the start-matched RL ladder is complete (60 of 60 runs; all 16 pods finished 11:39Z). Final frontier at the standard budgets (equal FLOPs): 50M 27.2 at 4M rollouts, 100M 29.9 at 2M, 200M 25.4 at 1M, against the 20M's 24.3 at 8M (4,096) and the same sizes from their own bases at 49.3, 59.0 and 58.8. Start-matched distillation 75 of 107 runs with validations done (118 planned, 13 pods running): so far behind direct RL in every compute bin (best distilled 20M 23.7 against 24.3, 50M 22.4 against 28.2, 100M 19.1 against 29.9); the high-budget teachers' runs are still training. The 20M at 8,192 finished on B1 and B2 (B3 finished 11:47Z): at the full 8M rollouts B1 83.1 against 83.3 at 4,096, B2 60.0 against 58.9, B3 24.1 against 24.3. The 20M at 16,384 at 4M (B1) 78.9 against 80.7 at 8,192 and 81.4 at 4,096. The 50M at 8,192 at 3.6M of 4M on B1 90.5 against 90.5; B2 at 3M 75.7 against 77.4; B3 at 2.6M 45.8 against 47.8. chess-rndfklbig-b3-p0 and chess-rndbig16-b3-p0 were admitted 10:55Z (the latter resumed after one eviction; no out-of-memory). B3 distillation 89 of 91 runs done (one pod running: the 200M teacher's last stages); best distilled 20M 34.5 against 24.3, 50M 54.0 against 49.3, 100M 55.8 against 58.7.
+- **Status (13:55Z): the B3 distillation is complete (91 of 91 runs), so the main study's RL-versus-distillation comparison is complete on all three datasets.** Best distilled student against the student's RL frontier at equal total compute (teacher's RL plus distillation): B1 20M 82.6 against 83.3, 50M 92.5 against 90.9, 100M 94.0 against 94.3; B2 20M 64.8 against 60.0, 50M 82.4 against 79.3, 100M 80.7 against 80.9 (RL ends at 83.1); B3 20M 34.5 against 24.3, 50M 54.0 against 49.3, 100M 56.1 against 58.7. The RL frontiers hold the finished later rungs. The 50M at 8,192 finished on B1 and B2: at the full 4M rollouts B1 90.8 against 90.7 at 4,096, B2 78.1 against 79.5; it changes no teacher pick (figs/rnd/picks_diff.py: the picks from the merged ledgers are identical for every size and setting), so no new distillations are due and the loop keeps its --ladder. The 20M at 16,384 at 4M rollouts: B1 79.0 against 80.7 at 8,192 and 81.4 at 4,096, B2 50.6 against 53.4 and 53.8, B3 21.7 against 22.3 and 22.5. Start-matched distillation 91 of 118 runs done: best distilled 20M 25.4 against 24.3, 50M 29.7 against 28.2, 100M 24.6 against 26.1 (RL ends at 29.9); behind RL at every compute level below 1M TFLOPs. Health: loop 17 alive, 23 pods on 38 borrowed GPUs, no failures, duplicates or unsupervised launches.
+- **Status (14:10Z): the 8,192 rung is complete (12 runs) and the teachers now come from the equal ladders.** Full budget, 8,192 against 4,096: 20M B1 83.1 against 83.3, B2 60.0 against 58.9, B3 24.1 against 24.3; 50M B1 90.8 against 90.7, B2 78.1 against 79.5, B3 49.6 against 49.3. `figs/rnd/picks_diff.py` (new, read-only: the teacher picks from the ladder as launched against those from the merged ledger): identical on B1 and B2; on B3 the 50M's pick of the last compute bin becomes its 8,192 run at 4,194,304 rollouts (49.6 against 49.3). Loop 17 stopped (STOP17) and `figs/rnd/pass_loop18.sh` started 14:06Z: the same passes with the B1-B3 distillations' `--ladder` at the merged ledgers (`figs/rnd/eq_ladder.json`, `figs/rnd_b3/eq_ladder.json`); `build_pages.sh` reads them too. Its first pass launched the one new distillation, the 50M 8,192 teacher into the 20M (pod chess-rndopd-b3-g131, 500-step stages to 2,000). The start-matched distillation keeps its ladder as launched until its 50M 8,192 runs finish (1.5M of 4M rollouts). Refresh cron recreated as 29c4c577.
+- **Status (15:35Z):** the 20M at 16,384 is complete on B1: 82.4 at the full budget against 83.1 (8,192) and 83.3 (4,096), and behind at every rollout count (4M rollouts: 79.0 / 80.7 / 81.4). B2 is at 7.2M of 8.2M rollouts (4M: 50.6 / 53.4 / 53.8), B3 at 5.1M-6.1M (4M: 21.7 / 22.3 / 22.5). No RL-versus-distillation cell changed. The new B3 distillation from the 50M's 8,192 teacher into the 20M finished its first stage (22.5) and is in its second (24.4 at step 525): not a best cell. Start-matched distillation: 97 of 118 done; best distilled against RL at equal compute 20M 26.2 against 24.3, 50M 31.2 against 28.2, 100M 25.6 against 29.9. Start-matched 50M at 8,192: 19.5 at 2M rollouts against 25.7 (4,096) and 26.8 (2,048).
+- **Status (17:05Z): the 20M at 16,384 is complete on B1-B3 (6 runs).** Full budget, 16,384 / 8,192 / 4,096: B1 82.4 / 83.1 / 83.3; B2 57.0 / 60.0 / 58.9; B3 24.2 / 24.1 / 24.3; behind at every earlier rollout count (1M rollouts: B1 69.7 / 72.6 / 74.4, B2 39.6 / 43.4 / 44.2, B3 16.6 / 18.6 / 18.8). No RL-versus-distillation cell changed and no teacher pick changed.
+- **Keep-pad fix and reruns (18:18Z; user go ~17:40Z).** `fastrl.py --keep-pad` (commit 4fec05cd, branch `jiahaoz-ptiso-keeppad`, worktree `/mnt/efs/jasonwei/rl-distill-keeppad`): a sampled pad (the chess `<bos>`) stays in the row as pad + `tasks.KEPT`, is fed back, trained (`model.sampled_mask`) and the row goes on, as verl's `get_response_mask` treats a pad id before the first EOS; such a response is not well-formed. Off by default. Tests: 446 passed on CPU, `tests/test_keep_pad.py` 4 passed on a GPU (both sampler layouts), and a two-step fastrl run from the collapsed checkpoint with and without the flag (with it `train/all_calls` goes from 0.18 to 1.0: the rollouts go on past the token). Scan of all 308 RL runs in W&B (the 100M/200M small-batch cells under `rls-<name>-r2`) for unclosed thinking not explained by cap hits (>= 3% smoothed): 10 main-study runs (9 of the 50M on B2/B3, onset 1.9M-3.6M of 4M rollouts; one B1 20M length runaway) and 39 start-matched. Reruns launched with the new `drivers/rnd_ladder.py --solo [--matched] --rerun FILE` on borrowed GPUs: `figs/rnd_kp` (9 runs, pods chess-rndkp-b2-p0/p1, chess-rndkp-b3-p0..p2, 18 GPUs) and `figs/rnd_fklkp` (37 runs, pods chess-rndfklkp-b3-p0..p12, 49 GPUs; the two 200M runs at 4,096 left out), run names `<size>_rndkp_<BAND>_...` / `<size>_rndfklkp_B3_...`, the first runs untouched. `figs/rnd_kp/kp_numbers.py` compares each rerun with the run it repeats (first validations agree within a point). Not done yet: the pages and the teacher picks do not include the reruns.
+- **Start-matched distillation complete (00:03Z 12-17, 118 of 118 runs) and the RL pages now show the reruns.** Final start-matched comparison at equal compute, from the first runs' teachers and RL frontiers (it predates the reruns): 20M student 27.0 distilled vs 24.3 RL (+2.7, teacher 100M), 50M 31.5 vs 28.2 (+3.2, teacher 100M), 100M 26.3 vs 29.9 (-3.7, RL ahead at every budget); below 1M TFLOPs distillation trails RL by 1-3 points for every student. The 50M's rerun RL is already at 31.6 at 1.8M of 4M rollouts, so the 50M's distillation lead is not expected to survive the reruns. Pages: `reports/ladder_report.py --rnd --rerun LEDGER ...` (keeppad worktree, uncommitted; `tests/test_reports_pages.py::test_rounded_law_pages_with_reruns`, suite 447 passed / 97 skipped on CPU) puts each rerun in its first run's place (one run per cell, marked R, a Reruns note in Setup); `figs/rnd/build_pages_kp.sh` builds the four RL pages that way after `build_pages.sh` (B2 4 reruns, B3 5, start-matched 37). The distillation pages and the teacher picks still use the first runs.
+- **All 46 keep-pad reruns complete (12:02Z 12-17); rerun-versus-first table and final RL frontiers.** Every rerun ended at its full budget (none stopped by the collapse rule). Final validation, mean first run -> mean rerun (runs with a higher final): main-study 50M on B2 55.0 -> 76.9 (4 of 4), on B3 34.6 -> 46.7 (5 of 5); start-matched 50M 17.7 -> 29.3 (18 of 18), 100M 20.7 -> 24.0 (5 of 8), 200M 16.4 -> 21.3 (11 of 11); all 46: 23.0 -> 32.5, 43 improved. Best validation: 29.7 -> 33.2 (39 of 46 higher). Runs whose final sits more than 3 points under their own best: 30 first runs, 4 reruns. The three reruns that did not improve are start-matched 100M (128 rollouts per update lr 8e-5: level; 4,096 at both rates: -1.2 and -0.6, the entropy-dip cells). RL frontier ends (smoothed, first runs -> reruns in place): B2 50M 79.5 -> 80.7; B3 50M 49.6 -> 51.1; start-matched 50M 28.2 -> 39.4 (256 rollouts per update, lr 5.66e-5, 3.62M TFLOPs), 100M 29.9 -> 30.6, 200M 25.5 -> 27.0; other sizes unchanged (B2 20M 60.0, 100M 83.1, 200M 85.9; B3 20M 24.3, 100M 59.0, 200M 58.8). Own-base B3 against start-matched with reruns: 50M 51.1 vs 39.4, 100M 59.0 vs 30.6, 200M 58.8 vs 27.0. Scripts `eqc/rerun_table.py`, `eqc/frontiers.py`. The distillation redo continues (the last bins' picks are now final).
+- **Distillation redo, 13:45Z 12-17 (interim).** 55 pairs now (the last six are the final 200M bins, launched after the reruns finished). Stage runs: 500 steps 49 done / 6 running, 1,000 37 / 0, 1,500 21 / 4, 2,000 7 / 8; 10 pods running, 11 of 200 borrowed GPUs. Interim `eqc/final_compare.py`: B2 20M within the RL compute 61.6 (a redo pair) vs RL 60.0 (+1.6, was -0.2); other within-compute numbers unchanged (B3 20M +5.6, 50M +2.9, 100M -2.9; start-matched 20M -1.7, 50M -7.9, 100M -4.3).
+- **Reverse of the start-point control: large fine-tuned bases distilled into small ones (launched 21:59Z 12-17).** User: "distill large base models into small base models, the inverse of what we did previously for start matched ... use the 4x lr we used previously and full vocab forward kl ... see if the small models improve"; go: "yes do all those big to small base model distillations and then eval on B1 B2 B3". Every larger -> smaller pair of `chess/bases/cot410tpp_rnd_<size>@1875` (six: 50M/100M/200M -> 20M, 100M/200M -> 50M, 200M -> 100M). Teacher traces `fkl/traces_rnd<teacher>_b1b2b3_320k` (`fkl_traces.py --seed 1`: the control's 320,000 prompts, one temperature-1 sample each), `fkl.py` 5,000 steps of 64 traces, 250 warmup, cosine to 1%, at 4x the on-policy distillation rate (6.4e-4 for the 20M, 4.52e-4 for the 50M and 100M; the control used 2x the pretraining rate), `fkl_eval.py` 256 samples a validation puzzle on B1-B3 at steps 5,000, 2,500 and 1,000. Plans `/mnt/efs/jasonwei/figs/rnd_fklrev/mk_plans.py`; pods `chess-rndfklrev-t{50m,100m,200m}` (2, 2, 4 borrowed GPUs), code `9aaeb538`; runs `runs/fkl_rnd/fklrnd_<teacher>_to_<student>_b64_s5000_lr<lr>`, W&B `synth-chess-fkl`.
+- **Distillation redo complete (22:50Z 12-17): final start-matched comparison.** 55 redo pairs (147 stage runs). Within the RL's compute: 20M 22.6 (a redo pair) vs RL 24.3 (-1.7; the 20M result does not flip with rerun teachers; above the budget the best is 30.9 at 2.67M TFLOPs, 1.17x the budget), 50M 31.5 vs 39.4 (-7.9), 100M 27.8 (a redo pair) vs 30.6 (-2.8). Capped at the 20M's largest RL compute (10k / 30k / 100k / 300k / 1M TFLOPs / the cap): 20M -1.2 / -3.1 / -1.4 / -1.8 / -2.3 / -1.7; 50M -1.1 / -2.2 / -3.0 / -2.5 / -5.9 / -8.1; 100M -0.3 / -1.0 / -0.3 / -2.8 / -4.0 / -2.5. RL leads every start-matched student at every budget.
+- **Reverse control, first results (23:32Z 12-17): the 20M distilled from the 50M / 100M / 200M at step 5,000** (pass@1, 256 samples of 300 validation puzzles; `figs/rnd_fklrev/passk.py`): B1 45.0 -> 52.5 / 55.8 / 57.4 (teachers 67.6 / 76.4 / 84.6); B2 25.9 -> 31.8 / 34.1 / 35.3 (50.6 / 59.4 / 67.2); B3 12.4 -> 14.8 / 16.5 / 17.2 (27.2 / 37.2 / 43.5). About 32% (B1), 24% (B2) and 16% (B3) of the gap to the teacher is closed, whatever the teacher. Still improving at the end (step 2,500: 47.7 / 49.9 on B1; validation KL still falling).
+- **Defaults for later chess runs (user 12-18; branch `jiahaoz-ptiso-fixes`, commits `e053ccfb`, `afbf917b`, `832e8d55`).**
+  - **Score.** The chess score is strict everywhere (training, validation, selection, every evaluation): the solution's
+    moves in a well-formed response, with exactly one `</T>` counted as tokens. `val/lenient` is the released reward the
+    earlier runs validated on, so a new run's `val/score` is not an earlier run's. `O-O` / `O-O-O` now scores for Black's
+    castling too (the released reward read every castling as White's: 14 of 60,000 B3 puzzles' stored answers failed).
+  - **Token 0.** `fastrl --pad end` is the default: a sampled pad is a trained token and ends the row, in training and
+    validation alike (`--keep-pad` = `--pad keep` repeats the reruns; `drop` the runs before).
+  - **Traces.** Answers are the full solution line (`cot_gen.py --answers line`): the released answers stop after the 4th
+    reply in 751 of 40,000 train traces and 1 of 937 val (5 or 6 solver moves). `assemble` rebuilds the set from the
+    existing samples: 752 answers change, 40,185 traces are identical. `sft.eos_loss: false` drops the final `<eos>` from
+    the SFT loss (one token a trace). Config `chess_cot410tpp_full_noinj.yaml`. No base was retrained.
+  - **Run records.** `job.log` opens with the job's commands; `fastrl` keeps every logged row in `metrics.jsonl`.
+  - **Found in the cleanup.** `fkl.py` ran a band's last validation chunk into the next band (4 rows of 300 at chunk 8,
+    12 at chunk 16; the pooled KL counted them twice: under 1% of its rows; fixed). `rl_bands_1m.py` now says that B3
+    keeps 2022 games and that train and val are disjoint by FEN string, not by position (one validation puzzle of B1 and
+    one of B2 have train puzzles on the same position).
+    Also fixed: `drivers/fkl_local.py` uploaded a stage's output even when the stage had failed (an export that died
+    after copying the base would sync the base's weights over the student's S3 dir); `drivers/pods.launch` no longer
+    forwards a stray `ADOPT_JOB_ID`; `sft_plan_cot410.py` refuses two runs that would share a plan file. Plan builders
+    and drivers simplified with identical plans (`rl_scale_plan.fit2`, `pods.copy_run`, `pt_tpp_plan.tokens` cached:
+    round 5 in 2.6 s instead of 48 s).
+  - **Left open (reported to the user).** `drivers/racer.py` records a cancel ScaleTrain did not confirm as decided (31
+    of 871 cancels in the race logs); `opd_waves.groups` never weighs `rnd_opd`'s 128-prompt runs double; the offline
+    evaluators cannot sample as `--pad keep` runs did.
+  - Tests: CPU suite 457 passed, 97 skipped on the final state; the GPU-only tests were last run before the `--pad`
+    change (46 passed) and not since (no free GPU on the devbox).
+- **Reverse control, all six pairs (01:36Z 12-18), step 5,000, pass@1.** 50M student: B1 67.6 → 68.2 (from 100M) /
+  73.8 (from 200M); B2 50.6 → 51.1 / 55.7; B3 27.2 → 28.8 / 31.3. 100M student from the 200M: B1 76.4 → 78.4; B2 59.4 →
+  60.8; B3 37.2 → 36.1. The gain grows with the size gap (adjacent sizes +0.5 to +2.0; 200M → 20M +12.4 on B1). Step
+  1,000 is below the base in five of six pairs (the 4× rate moves the student off first; 200M → 20M is above on B1,
+  46.8 vs 45.0; largest dip 200M → 100M, 72.8 / 53.8 / 30.1 vs 76.4 / 59.4 / 37.2); still rising at 5,000. Samples
+  diversify: pass@16 and above rise more than pass@1 (100M student B3 pass@16 84.9 → 88.6, above the 200M's 85.9).
+- **Length-cap audit of the final run set (21:45Z 12-17; scratchpad `audit/audit.py`).** Cap 2,560 sampled tokens. RL at 1,024 rollouts per update and above on B1-B3: at most 0.1% capped at the end in all 84 runs; the 15 frontier-end runs 0.00-0.06%. Runaways (5% or more capped at the end): 13 runs, all at 64 rollouts per update or fewer (B1 20M at 64 lr 1.13e-4 96%; B1 100M at 16-32 lr 8e-5, three runs 76-96%; B2 100M at 16 lr 8e-5 99.9%; B2 200M at 16, two runs 75% and 90%); none on B3. Distillation, 428 pairs: none ends at 1% or more; B1-B3 never above 2.5%. Two 50M first runs below the 3% rerun flag leave thinking open without a cap hit: B2 at 1,024 lr 5.66e-5 2.1% (final 75.8, best 78.4), B3 at 4,096 lr 5.66e-5 1.2% (48.9, 49.4); not rerun.
+- **B2 and B3 distillation redo complete (15:45Z 12-17); final distillation vs RL on B2 and B3.** 16 redo pairs (60 stage runs), all 50M teachers into the 20M. Within the RL's compute (best distilled vs RL frontier end): B2 20M 62.7 (a redo pair, 50M teacher at 3.1M rollouts) vs 60.0 (+2.7), 50M 82.4 vs 80.7 (+1.7), 100M 80.7 vs 83.1 (-2.4); B3 20M 29.9 vs 24.3 (+5.6), 50M 54.0 vs 51.1 (+2.9), 100M 56.1 vs 59.0 (-2.9). Capped at the 20M's largest RL compute, at 10k / 30k / 100k / 300k / 1M TFLOPs / the cap: B2 20M +1.2 / +2.1 / +3.5 / +6.1 / +4.3 / +2.7, 50M -1.4 / +0.4 / +1.4 / +2.9 / +1.6 / 0.0, 100M +0.8 / -0.2 / 0.0 / -0.4 / -0.8 / -1.9; B3 20M +1.9 / +0.6 / +2.2 / +2.2 / +3.7 / +5.6, 50M +0.3 / -0.6 / +1.0 / +1.3 / +6.7 / +1.8, 100M +0.5 / -2.2 / -3.9 / -4.5 / -4.9 / -3.2. Script `eqc/final_compare.py`. Start-matched redo still running (8 stage runs on 6 pods).
+- **Refresh 11:40Z 12-17: 45 of 46 reruns done; redo at 49 pairs, most past 1,000 steps.** Last rerun: 200M at 64 rollouts per update, lr 4e-5, 88% through, about 14:00Z. Redo stage runs: 500-step 48 done / 1 running, 1,000-step 30 / 7, 1,500-step 9 / 12, 2,000-step 0 / 5; none collapsed. 19 of 200 borrowed GPUs, no new failure line. Interim start-matched 20M within the RL's compute: 22.6 (redo pair, 100M teacher, 1.38M TFLOPs) vs RL 24.3; B2 and B3 unchanged (the redo's B2 / B3 pairs do not hold the best points so far).
+- **Refresh 09:40Z 12-17: 44 of 46 reruns done; redo into its continuations.** The two reruns left are the 200M at 64 rollouts per update (both rates, pod p6; about 14:40Z). Start-matched 50M reruns at 256 rollouts per update (b16x4; corrected 12:10Z, not 4,096) finished 39.5 (lr 5.66e-5) and 35.2 (lr 8e-5) against first-run finals 21.6 and 20.3; the start-matched 50M frontier now ends 39.4 at 3.62M TFLOPs. Redo: 49 pairs launched (B2 8, B3 8, start-matched 33); first stages 45 done / 4 running, 1,000-step stages 11 done / 22 running, 1,500-step stages 3 running; none collapsed. 20 of 200 borrowed GPUs in use, no new failure line. Interim start-matched 20M within the RL's compute: 22.3 (redo pair, 100M teacher, 1.32M TFLOPs) vs RL 24.3; B2 and B3 unchanged.
+- **Refresh 07:45Z 12-17: 39 of 46 reruns done, redo first stages nearly through, distillation pages now show reruns in place.** Reruns: all 9 main-study ones done; start-matched 30 of 37 done, 7 training on pods p0, p6, p7, p8 (three pods finish about 09:30Z, p6's 200M at 64 rollouts per update about 15:35Z). Closed think stays above 95% except in the two known dip cells with cap hits (100M 4,096 lr 5.66e-5: 86.7%; 200M 2,048 lr 4e-5: 92.8%). Redo: 46 distillations launched (B2 8, B3 8, start-matched 30 incl. one continuation to 1,000 steps), 10 through their first 500-step stage, the rest at steps 150-475; none collapsed (the few below their start are students of first-checkpoint teachers weaker than the student). About 500 steps per 2.5 h with four runs on a GPU. 29 of 200 borrowed GPUs in use, no new failure line, loop 19 alive. Pages republished with reruns in place: RL B2 / B3 (80 of 80 done each), start-matched RL B3 (73 done, 7 training), RL vs distillation B2 (103 pairs), B3 (94), start-matched B3 (122; 29 redo pairs). Interim comparison (`eqc/final_compare.py`, both rules, reruns and redo pairs through `opd_report.rnd_page(..., reruns)`): the start-matched distillation numbers are temporarily lower (20M 21.8 vs RL 24.3) because pairs of replaced first runs are left out while their redo is in its first stage; B2 and B3 are unchanged within 0.1 (20M: B2 59.9 vs 60.0, B3 29.9 vs 24.3).
+- **Distillation redo launched (05:50Z 12-17; user: "for the reruns, make sure we redo any relevant distillations as well").** The teachers are picked again from each ladder with every rerun in its first run's place, and every pick that is not the checkpoint it was is distilled: B2 and B3 50M into the 20M (state dir `figs/rnd_kpopd`, pairs `opd_rndkp<band>_...`, pods `chess-rndkpopd-<band>-g<k>`) and every pair of the start-matched B3 comparison (`figs/rnd_fklkpopd`, `opd_rndfklkpb3_...`, `chess-rndfklkpopd-b3-g<k>`, ladder `figs/rnd_fkl_b3/eq_ladder.json`). The redo's runs sample with `fastrl --keep-pad`; picks that are unchanged keep their first distillations (`rnd_opd.py --rerun ... --earlier ...`). Code: worktree `/mnt/efs/jasonwei/rl-distill-kpopd`, branch `jiahaoz-ptiso-kpopd`, commit 823bedf9 (CPU suite 449 passed, 97 skipped). Scheduler `figs/rnd/pass_loop19.sh` (stop file `STOP19`); loop 18 ended at 05:50:12Z with everything it scheduled complete. First pass: 44 runs on 12 one-GPU borrowed pods (B2 8, B3 8, start-matched 28), all admitted within a minute and past their step-0 validation; the last bins' picks follow as the start-matched reruns finish (about 16:00Z). All nine main-study reruns were complete at 05:44Z. `build_pages_kp.sh` now also rebuilds the three distillation pages with `opd_report.py --rerun`.
+- **Distillation capped at the 20M's largest RL compute (05:30Z 12-17, `eqc/cap20m.py`).** 20M student, distilled minus RL at 10k / 30k / 100k / 300k / 1M TFLOPs and at the cap: B1 +0.2 / -0.7 / +0.2 / +2.5 / -0.9, 82.6 vs 83.3 at 1.98M; B2 +1.2 / +2.1 / +3.5 / +5.1 / +4.3, 59.9 vs 60.0 at 2.49M; B3 +1.9 / +0.6 / +2.2 / +2.2 / +3.7, 29.9 vs 24.3 at 2.28M; start-matched B3 -1.3 / -3.2 / -1.0 / -1.4 / -2.3, 23.8 vs 24.3. The edge grows with difficulty and shrinks with student size (100M student: RL level or ahead on every band).
+- **Start-matched comparison within the RL's compute (04:45Z 12-17; 20 of 46 reruns done).** Counting only distillation runs whose total compute (teacher RL + distillation) is at most what the direct RL spent: 20M 23.8 distilled (1.27M TFLOPs, teacher 50M at 1.57M rollouts) vs RL 24.3 (-0.5); 50M 31.5 (3.00M) vs RL 36.8 with the reruns in place (-5.3); 100M 26.3 (2.39M) vs RL 30.6 (-4.3). The 20M lead reported earlier (27.0 vs 24.3) was not at equal compute: its pipeline costs 3.00M TFLOPs, 1.31x the most any 20M RL run spent (2.28M), because the 100M teacher at its full budget alone costs 2.84M. The 50M lead over the first runs (+3.2 at 3.00M) was inside the 50M ladder's compute (up to 3.53M) and is overturned by the reruns (RL 35.6 at 3.00M). Inside the 20M budget the teachers between 1.3M and 2.3M TFLOPs are thin (only the 200M at 1.75M), and no rerun teacher has been distilled. Scripts: `eqc/within_budget.py`, `eqc/teachers.py` in the scratchpad.
+- **Reruns at 03:55Z 12-17 (9.5 h in, 12 of 46 done): the entropy dips are transient.** Every dipped start-matched cell came back: 100M at 4,096 rollouts per update finished at 13.0 with lr 5.66e-05 (low 6.9, best before the dip 13.2; entropy 0.05 and mean length about 700 at the end) and is at 16.6 at 1,792k with lr 8e-05 (low 8.3); 200M at 2,048 lr 5.66e-05 is at 16.7 (low 13.3, 15.9 before the dip); 200M at 2,048 lr 4e-05 is in its dip now (15.2 -> 13.6 at 512k, cap hits 5.8%, entropy 0.21). The dip costs about 0.5-0.9M rollouts of a 1-2M budget, not the run. Frontier ends so far with the reruns in place (smoothed): B2 50M 80.67 (2,048, lr 8e-05; was 79.51), B3 50M 50.13 (1,024, lr 5.66e-05; was 49.61), start-matched 50M 36.77 (512, lr 8e-05; first runs 28.2, distilled 31.5), start-matched 100M 29.94 and 200M 25.39 unchanged. No failures since the 18:30Z retry; 56 borrowed GPUs.
+- **Reruns at 01:50Z 12-17 (7.5 h in, 4 of 46 done): the dipped cells are recovering, and low entropy alone is not a collapse.** 100M at 4,096 rollouts per update: validation low 6.9 / 8.3, now 10.1 / 12.8 at 1,280k (start 11.4, best 13.2) with entropy still 0.08. 100M at 2,048 reached the same low entropy (0.10-0.17 at 1,000k) with one small dip (lr 8e-05: 15.4 -> 13.3) and is at new bests 19.6 / 18.3 at 1,280k. 200M at 2,048 lr 5.66e-05 is still down (15.9 -> 13.4, entropy 0.12); lr 4e-05 is still rising (15.1, entropy 0.34). 50M at 8,192 is flat at 18-20 (entropy 0.20 / 0.32 at 2,000k). At equal rollouts entropy is lower the larger the batch (100M at 1,000k: 0.39 at 512, 0.10-0.17 at 2,048, 0.08 at 4,096), so what marks the dip is a sharp entropy drop with a `actor/ppo_kl` spike and a fall in `train/first_move`, not a low entropy level. The 200M batch-1 n=8 rerun finished at 4.4 (best 15.0), a small-batch decline like its first run (2.5). No failures since the 18:30Z retry; 66 borrowed GPUs.
+- **Reruns at 23:50Z (5.5 h in): the token-0 fix holds, and a second failure shows where it was hidden.** 2 of 46 done (the two smallest-batch start-matched 50M cells), no failure since the 18:30Z retry; one run (`100m_rndfklkp_B3_b256x4_n16_lr8e-05_lv`) lost its W&B upload at step 25 (`Fatal error while uploading data`), training goes on and validations are in `best.json` / `job.log` on S3. Where the first run had collapsed by the same rollouts the rerun is far ahead (start-matched 50M: batch 256 31.6 vs 16.6 and 28.1 vs 14.7, batch 512 31.1 vs 16.3, batch 1,024 lr 8e-05 31.5 vs 14.7; 100M batch 2,048 lr 5.66e-05 15.6 vs 8.8); the nine main-study 50M reruns are at or above their first runs with closed think >= 99.8% and cap hits <= 0.1%. Three start-matched cells dip again with token 0 closed: 100M at 4,096 rollouts per update at both rates (validation 13.2 at 262k -> 6.9 / 8.3, then 7.5 / 9.9 at 786k) and 200M at 2,048 lr 5.66e-05 (train score 15.5 -> 12.8 at 450k). W&B signature (`collapse/entropy.py`, `collapse/traj.py` in the scratchpad): `actor/entropy` falls without stopping (0.52 -> 0.10) where healthy reruns level off at 0.36-0.42, `actor/ppo_kl` is 3-6x the healthy runs', `train/first_move` falls 33% -> 21%, response length climbs 1,120 -> 1,620 and cap hits peak at 12%, then length returns to 1,270 and cap hits to 1% while the score stays down. So the cap is a symptom there: first-move accuracy over all rollouts fell by a third with at most 12% of rollouts truncated, entropy was falling from the first update before any cap hit, and the score did not come back when the lengths did. Not tested: whether a longer cap or an overlong penalty would change the path (nothing launched).
+- **Length cap (same day).** Budget 2,560 sampled tokens in a 3,072-token context; the SFT traces' responses are 1,132 tokens on average, 1,694 at most. Cap hits stay under 0.5% in 203 of 236 scanned main-study runs; two small-batch B1 runs ran away to the cap and ended at 0 (20M at 64, lr 1.13e-4; 100M at 32, lr 8e-5), about ten more small-batch runs spike to 5-37% while collapsing. A DAPO-style overlong penalty as in the math line (verl `reward_manager/dapo.py`, 8,192 max with a 2,048 buffer), scaled to a ramp from 1,920 to 2,560 tokens, was proposed to the user; not implemented.
+- **Start-matched 50M at 8,192 complete (18:11Z):** 16.5 and 11.2 at 4M rollouts against 27.2 for 4,096 (token-0 collapse); no teacher pick changes (`picks_diff.py matched`: identical, all final).
+- **Finding (16:50Z): why start-matched runs collapse.** The model learns to emit token id 0 mid-thinking. In the chess vocabulary id 0 is `<bos>` and also `pad_token_id` (the original tokenizer's setting); the multi-turn sampler ends a row at a sampled pad (`synth/model.py` `_script_step`) and `fastrl.py` masks `tok != pad` out of the loss, so that ending is never penalised. Checked by sampling 80 rollouts per checkpoint on CPU from 100m_rndfkl_B3_b256x4 lr 5.66e-05: ended by token 0: 0 at 16k and 524k rollouts, 13 at 917k, 58 at 1,048k, 14 at 2,097k; none by `<eos>`. W&B signature: `train/closed_think` and `train/all_calls` fall together with no cap hits, `actor/pg_loss` goes to -0.01..-0.09, `actor/grad_norm` rises because the token-mean loss averages over fewer tokens. Seen in 21 of 28 start-matched runs pulled and in the own-base 50M B3 at 2,048 (both rates, after 2.4M rollouts). verl treats a mid-response pad id as an ordinary trained token (`get_response_mask` docstring). Fix proposed to the user (token 0 as an ordinary trained token; only `<eos>` and the last `<call_env>` end a rollout); nothing implemented or launched.
+  and B2 (47.5 against 49.2 and 48.8), at 1M on B3 (17.4 against 18.8 and 17.4); the 50M's 8,192 pods of B1 and B2
+  were admitted at 05:42Z; four pods still wait (the 50M on B3, the 20M's three at 16,384, the start-matched 50M).
+
+## 2026-12-15 — chess rounded-law start-point control: the 20M distilled into the 50M / 100M / 200M (forward KL), then pass@k and a start-matched B3 ladder (running)
+
+- **Goal (user, 2026-12-15):** as the 5B bases' start-point control of 2026-12-02, with the rounded-law models: distil
+  the fine-tuned 20M into the fine-tuned 50M, 100M and 200M on B1-B3 prompts so they start RL at the 20M's level; "use
+  2x pretrain lrs"; then compare pass@1 to pass@large k with the 20M on every dataset; then "the start matched b3 rl
+  vs distill comparison like we've been doing".
+- **Config:**
+  - Teacher `chess/bases/cot410tpp_rnd_20m@1875`; students start from `chess/bases/cot410tpp_rnd_{50m,100m,200m}@1875`.
+  - Traces (`fkl_traces.py --n-train 320000 --seed 1 --gpus 3 --mem-gb 48`): one temperature-1 sample of the 20M per
+    prompt; 106,667 / 106,667 / 106,666 distinct RL train prompts of `chess_rlm_b1` / `b2` / `b3` (each 1,048,576, so no
+    prompt repeats; the 5B control reused each of 24,800 four to five times), plus the 900 validation prompts.
+    `fkl/traces_rnd20m_b1b2b3_320k` on S3. The 20M's score on its train traces: B1 44.5%, B2 25.4%, B3 12.2%.
+  - Training (`fkl.py`): 5,000 steps of 64 traces (one pass), peak lr twice the student's pretraining (= SFT) rate:
+    50M 4e-3, 100M 4e-3, 200M 2.83e-3; 250 warmup steps (5%, as pretraining; the 5B control used 100), cosine to 1%
+    (`--min-lr-frac 0.01`, as the 5B control's round 2; pretraining decays to 10%); validation at steps 25, 50 and every
+    100, a checkpoint every 500; `--chunk` 16 (50M), 8 (100M, 200M). One run per size, no sweep (in the 5B control the
+    lowest KL was at each student's SFT rate, the highest tested, and halving it cost 0.0005-0.001 nats).
+  - Evaluation (`fkl_eval.py`): 256 samples of each band's 300 validation puzzles (pass@1..256, own-sample entropy and
+    NLL), of the four bases as they are and of each student at step 5,000. The 100M and 200M (12 heads) as two passes of
+    128 samples (seeds 0, 1) to pool: at 256 a prompt the sampler's read kernel needs more shared memory than the GPU
+    has (triton OutOfResources, 360,448 against 232,448 bytes).
+- **Code:** `9aaeb538` (branch `jiahaoz-ptiso`; `fkl.py`, `fkl_traces.py`, `fkl_eval.py` as on the trunk). The
+  start-matched ladder and its distillation: `rl_scale_plan.rndfkl`, `drivers/rnd_ladder.py --solo --matched`,
+  `drivers/rnd_opd.py --matched` (`6877cef9`; tests in `tests/test_drivers_rl.py`, `tests/test_drivers_opd.py`; suite 439
+  passed) and the pages `ladder_report.py --rnd --matched`, `opd_report.py --rnd --matched` (`618fbec5`), on
+  `jiahaoz-ptiso` since 17:45Z.
+- **Scripts:** the pod plans are built outside git: `/mnt/efs/jasonwei/figs/rnd_fkl/mk_plans.py` (writes
+  `plans/chess-rndfkl-{a,b}.json`; launches in `ledger.jsonl`), launched with `launch_synth_st.sh`.
+- **Runs:** two 4-GPU pods on borrowed GPUs. `chess-rndfkl-a` (15:56Z): the traces (done 16:07Z, 10 minutes on 3
+  GPUs) and the bases' evaluations `fkl/evals_rnd/base_<size>/`; the 100M's and 200M's first evaluation at 256 samples
+  failed (above), the pod's plan on S3 was corrected for its relaunch. `chess-rndfkl-b` (16:14Z; a first launch asking
+  for 3 GPUs was refused by the launcher, which takes 1, 2, 4 or 8, and submitted nothing): the three trainings
+  `runs/fkl_rnd/fklrnd_20m_to_<size>_b64_s5000_lr<lr>` (W&B `synth-chess-fkl`, ids = run names), each followed by its
+  evaluation into its run dir.
+- **Results (17:45Z; the 200M's evaluation and the 200M base's are still running):**
+  - Final validation KL to the 20M (900 prompts, step 5,000; still falling by ~0.0002 per 100 steps at the end): 50M
+    0.0275 (from 0.1445), 100M 0.0252 (from 0.1921), 200M 0.0251 (from 0.2683); top-1 agreement 93.6-94.0% (from
+    83.5-87.4%). The 5B control ended at 0.019-0.020.
+  - pass@1 (300 validation puzzles x 256 samples), 20M / 50M student / 100M student: B1 45.0 / 43.2 / 43.7, B2 25.9 /
+    24.5 / 24.8, B3 12.4 / 11.5 / 11.4 (the 50M's own base: 67.6 / 50.6 / 27.2). The students sit 0.9-1.8 points below
+    the 20M at pass@1 with a higher own-sample entropy (0.535-0.539 against 0.511) and meet or pass it from pass@8
+    (B3 pass@256: 92.0 / 92.7 / 93.7). Table: `/mnt/efs/jasonwei/figs/rnd_fkl/passk.py` -> `passk.json`.
+  - The 50M student on B1 (-1.8) is past the 1.5-point gate I had set for proposing a rerun; on B3, the ladder's
+    band, both are within 1.0 (the 5B control: within 1.2), so the B3 ladder was launched and the user told. A lower
+    rate is unlikely to close it (the KL was still falling at the end; the 5B control's lowest KL was at the highest
+    rate); a longer run is the candidate if a closer start is wanted.
+- **Start-matched B3 ladder (launched 17:46Z):** bases `chess/bases/fklrnd20m_{50m,100m}` exported 17:40Z
+  (`figs/rnd_fkl/export.sh`; the 200M's after its evaluation). Code `618fbec5` on `jiahaoz-ptiso` (fast-forwarded
+  17:45Z after loop 12 exited). State dir `/mnt/efs/jasonwei/figs/rnd_fkl_b3` (`rnd_ladder.json`, later `rnd_opd.json`);
+  loop `figs/rnd/pass_loop13.sh` (loop 12 + `rnd_ladder.py --bands b3 --solo --matched --code-ref 5b41cc08` +
+  `rnd_opd.py --matched --code-ref 46b8ec62`, every pass counting the others' pods; stop file STOP13). 60 RL runs
+  `<size>_rndfkl_B3_*` in 16 pods `chess-rndfkl-b3-{s1,p0..p14}` (62 GPUs, borrowed): the 10 pods without a 200M run
+  launched at 17:46Z (38 GPUs, all IN_PROGRESS by 17:48Z), the other 6 wait for the 200M base. Pages (built by
+  `figs/rnd/build_pages.sh`): ladder https://claude.ai/artifact/WphWsWR9AoCf4S7XLUv6dU, RL vs distillation
+  https://claude.ai/artifact/9xAjSrnievLtrmspieMS3k.
+- **18:27Z:** the 200M student's first 128-sample pass: pass@1 B1 43.9, B2 24.8, B3 11.3 (1.1 below the 20M on every
+  band; entropy 0.534-0.536); `chess/bases/fklrnd20m_200m` exported 18:19Z and the other 6 pods launched by loop 13's
+  18:25Z pass: all 16 pods (62 GPUs) launched. First validations of the 50M's and 100M's matched runs: 11.3-11.4%.
+- **19:10Z, both forward-KL pods complete; pass@k (300 validation puzzles x 256 samples; `figs/rnd_fkl/passk.json`):**
+
+  | band | model | @1 | @2 | @4 | @8 | @16 | @32 | @64 | @128 | @256 | entropy |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | B1 | 20M | 45.0 | 63.7 | 79.1 | 89.1 | 94.6 | 97.3 | 98.8 | 99.5 | 99.7 | 0.511 |
+  | B1 | 50M student | 43.2 | 62.1 | 78.5 | 89.3 | 94.9 | 97.4 | 98.6 | 99.4 | 99.7 | 0.539 |
+  | B1 | 100M student | 43.7 | 62.7 | 78.9 | 89.4 | 94.9 | 97.5 | 98.9 | 99.5 | 99.7 | 0.536 |
+  | B1 | 200M student | 43.7 | 63.0 | 79.5 | 90.2 | 95.5 | 97.9 | 99.2 | 99.8 | 100.0 | 0.536 |
+  | B1 | 50M own base | 67.6 | 82.9 | 91.5 | 95.7 | 97.8 | 98.8 | 99.3 | 99.6 | 99.7 | 0.452 |
+  | B1 | 100M own base | 76.4 | 89.4 | 95.5 | 97.8 | 98.8 | 99.5 | 99.8 | 100.0 | 100.0 | 0.425 |
+  | B1 | 200M own base | 84.6 | 93.6 | 97.0 | 98.5 | 99.3 | 99.8 | 100.0 | 100.0 | 100.0 | 0.389 |
+  | B2 | 20M | 25.9 | 40.6 | 57.3 | 72.6 | 84.0 | 91.3 | 95.2 | 97.2 | 98.3 | 0.510 |
+  | B2 | 50M student | 24.5 | 39.5 | 57.1 | 73.6 | 85.7 | 92.9 | 96.6 | 98.3 | 99.0 | 0.538 |
+  | B2 | 100M student | 24.8 | 39.6 | 56.8 | 72.9 | 85.0 | 92.6 | 96.9 | 98.9 | 99.7 | 0.535 |
+  | B2 | 200M student | 25.0 | 40.0 | 57.5 | 73.9 | 86.1 | 93.6 | 97.4 | 99.1 | 99.7 | 0.535 |
+  | B2 | 50M own base | 50.6 | 68.7 | 82.1 | 90.1 | 94.7 | 97.4 | 98.8 | 99.4 | 99.7 | 0.446 |
+  | B2 | 100M own base | 59.4 | 76.2 | 87.2 | 93.1 | 96.1 | 97.7 | 98.7 | 99.3 | 99.7 | 0.418 |
+  | B2 | 200M own base | 67.2 | 81.4 | 90.1 | 95.0 | 97.6 | 98.8 | 99.3 | 99.6 | 99.7 | 0.382 |
+  | B3 | 20M | 12.4 | 21.5 | 33.9 | 48.0 | 61.2 | 72.0 | 80.5 | 87.4 | 92.0 | 0.508 |
+  | B3 | 50M student | 11.5 | 20.2 | 32.6 | 47.2 | 61.5 | 73.2 | 81.9 | 88.1 | 92.7 | 0.537 |
+  | B3 | 100M student | 11.4 | 20.1 | 32.6 | 47.5 | 61.8 | 73.7 | 82.6 | 89.1 | 93.7 | 0.534 |
+  | B3 | 200M student | 11.2 | 19.8 | 32.2 | 46.9 | 61.1 | 73.1 | 82.4 | 89.2 | 93.3 | 0.534 |
+  | B3 | 50M own base | 27.2 | 41.2 | 55.7 | 68.3 | 78.0 | 84.7 | 89.3 | 92.6 | 94.7 | 0.445 |
+  | B3 | 100M own base | 37.2 | 53.3 | 67.6 | 77.8 | 84.9 | 89.7 | 92.6 | 94.2 | 95.3 | 0.417 |
+  | B3 | 200M own base | 43.5 | 58.8 | 71.2 | 80.0 | 85.9 | 89.6 | 91.9 | 93.7 | 95.0 | 0.378 |
+
+  The students are 0.9-1.8 points below the 20M at pass@1, level with it by pass@8-16 and above it at large k (their
+  samples are more spread out: entropy 0.534-0.539 against 0.508-0.511).
+- **19:25Z, first ladder numbers** (40 of 60 runs training; 3 pods, 20 runs, back in the queue since the borrowed pool
+  shrank at 18:58Z). Starts 11.3-11.4. B3 frontier at 4k / 16k / 64k / 256k rollouts: 20M (own base) 12.8 / 12.7 / 13.6
+  / 15.9; 50M matched 11.9 / 13.1 / 15.9 / 19.6; 100M matched 11.8 / 13.1 / 15.9 / 17.9; 200M matched 11.8 / 12.6
+  (furthest 49k). The same sizes from their own bases at 64k: 32.4 / 44.6 / 49.0. Matched distillation: the base
+  teachers' runs launched 18:02Z.
+- **21:45Z** (all 60 runs have validations; 54 training, 6 waiting). Frontier at 4k / 16k / 64k / 256k / 1024k
+  rollouts: 20M (own base) 12.8 / 12.7 / 13.6 / 15.9 / 18.8; 50M matched 11.9 / 13.1 / 15.9 / 19.6 / 26.1; 100M matched
+  11.8 / 13.3 / 15.9 / 20.4 / -; 200M matched 11.9 / 12.7 / 16.7 / 16.3 / -. Best single validation so far: 50M 28.1
+  (512 rollouts per update, 8e-5, 1.3M rollouts), 100M 23.8, 200M 20.7.
+  - Falling runs (a training effect, read from W&B, not a fault): the 100M at 4,096 rollouts per update, both rates,
+    peaked at 13.0-13.5 (262k rollouts) and is at 7.4-8.1 (524k-655k): entropy 0.53 -> 0.20, mean response length
+    1,110 -> 1,600 tokens, 12% of responses cut at the length cap. The 50M at 256 per update, 8e-5, fell 23.0 -> 13.8
+    in one validation.
+  - One GPU fault: `100m_rndfkl_B3_b64x4_n16_lr8e-05_lv` (pod p10) died at 21:03Z with a CUDA "unspecified launch
+    failure" and was retried in place from its checkpoint at 524k rollouts (JOB_RETRY try 1).
+  - Matched distillation (31 runs with validations, 5 done): every 20M student of the early matched teachers is below
+    its start (12.6 -> 9.3-11.9), at 128 prompts a step and at 32 alike. Those teachers (11.4-13%) are copies of the
+    20M and no better than it, so there is nothing to gain yet; the small-batch hold was not applied (the batch size
+    is not the cause). The 50M students are flat (11.5 -> 11.0-12.0).
+- **23:30Z** (4 done, 56 training). Frontier at 256k / 1M / 2M rollouts: 20M (own base) 15.9 / 18.8 / 20.7; 50M matched
+  19.6 / 26.1 / 28.3; 100M matched 20.4 / 25.0 / -; 200M matched 21.7 / - / -. Matched distillation: 56 runs with
+  validations (28 done), students still at their start (best 13.0 / 12.7 / 12.3 for the 20M / 50M / 100M students):
+  the teachers so far are early checkpoints.
+- **Status:** the forward-KL distillation and its evaluations are done; the start-matched B3 ladder is running (all
+  16 pods launched by 18:26Z). Next: the matched distillations as the ladder's teachers become final.
+
 ## 2026-12-14 — rounded-law models: RL against distillation on the 2^20-puzzle B1 and B2 bands, strict format reward (RL ladders launched)
 
 - **Goal (user, /goal 12-14 ~04:50Z):** "after we get the rounded law final models, let's SFT them using traces from
@@ -122,9 +343,142 @@ where they live), results (numbers with units) and status. Dates and times are U
   best. The earlier distillations at 32 prompts a step ran at 1x OPD_LR (`plans/opd_plan.py`; old models, B1 and B2, 134
   pairs): none ended below its start, and at equal prompts they were 1-4 points above the 128-prompt runs. So the rate,
   not the batch, is what fails. `rnd_opd.py --batches` (launch only the runs at these prompts a step) and
-  `figs/rnd/pass_loop6.sh` (`--batches 128`; loop 5 stopped 22:37Z) hold the 35 smaller-batch runs not yet launched; the
+  `figs/rnd/pass_loop6.sh` (`--batches 128`; loop 5 stopped 22:37Z) hold the smaller-batch runs not yet launched (29 due at 22:40Z: 6 at 32 and 5 at 8 into the 20m, 7 at 16 and 3 at 8 into the 50m, 8 at 8 into the 100m); the
   four launched ones run out their stage. Proposed to the user: the rate in proportion to the batch (32 prompts 1x
   OPD_LR, 16 prompts 0.5x, 8 prompts 0.25x: the 128-prompt recipe's rate per prompt), new run names; not launched.
+- **The small batches at the scaled rate, one pod first (12-15 00:31Z).** No answer from the user by the 00:25Z
+  refresh. The four runs at the 4x rate ended their 500 steps at 17.6 (20m, 8 prompts; start 26.3), 42.2 (50m, 8; 51.1),
+  45.3 (100m, 8; 58.9) and 26.4 (20m, 32; 26.3, never above 29.0). Code b1268b49 (`rnd_opd.rate`: 4x OPD_LR x batch /
+  128; runs named `_rkl<rate>x_mb<prompts>`; `opd_report --rnd` leaves the 4x small-batch runs out). Pod
+  `chess-rndopd-b2-g10`: the 200m's base into the 100m, 50m and 20m at 8 prompts a step and 0.25x OPD_LR, the three
+  pairs that fell. `figs/rnd/pass_loop7.sh` reads the distillation pass's batches from `figs/rnd/OPD_BATCHES` ("128": the
+  other small-batch runs stay held); removing the file releases them, once the pod's runs hold their start through step 100.
+- **The user's small-batch rule (12-15 ~01:10Z; code 503810fc, live 01:27Z).** The pod at 0.25x rose where the 4x runs
+  fell: the 100m 58.9 -> 63.5 and the 50m 51.1 -> 56.6 by step 125, the 20m 26.3 -> 29.8 by step 350 (the 128-prompt
+  runs after 25 steps, 8x the prompts of 50 steps at 8: 63.3, 54.7, 29.9). The user then set the floor and the rate:
+  "for 20M let's use minimum 32 batch size for distill and for 50M let's use minimum 16 batch size for distill, and we
+  can use 2x lr instead of 4x for these". `rnd_opd.mbs`: next to the 128-prompt run, from a base teacher or a teacher at
+  its size's two smallest RL batches, one run at the student's own smallest RL batch (32 / 16 / 8 prompts a step into
+  the 20m / 50m / 100m; the base teachers were at 8 for every student). `rnd_opd.rate(student, mb)`: 2x OPD_LR for the
+  20m and the 50m there, 0.25x for the 100m at 8 (not the user's: the rate that rose). Runs `_rkl2x_mb32`,
+  `_rkl2x_mb16`, `_rkl0.25x_mb8`; the page leaves the runs at earlier rates and batches out. 2x at 32 and 16 is
+  untested: `figs/rnd/wait_small.sh` flags a run 3 points below its start.
+- **Dedicated capacity for the distillations (12-15 02:17Z).** The user: "we can do some borrowing false as well. let's
+  add up to 16 gpus for borroiwng fasle". Every pod of the study had launched with borrowing (queue `egp-borrowing`).
+  `rnd_opd.py --dedicated N` (code 0e349402): past the borrowed cap, pods launch without borrowing, up to N GPUs in use;
+  the ledger marks them and `rnd_opd_pods.jsonl` leaves them out, so the borrowed pool's accounting (80 GPUs: the RL
+  side's 72 first) is unchanged. `figs/rnd/pass_loop8.sh` reads N from `figs/rnd/OPD_DEDICATED` (16). The first pass
+  launched 16 one-GPU pods (B1 g18-g27, B2 g13-g18) carrying 48 of the 64 runs due.
+- **Eleven pods launched without a supervisor (12-15 03:59-05:15Z; fixed 05:26Z, code 27f60928).** Every launch
+  from 03:59Z ended with the supervisor state LAUNCH_UNCERTAIN: the job was submitted, the supervisor found no job id
+  in the CLI's output and stopped. Cause: a detached tmux session's pane takes the size of the narrowest client attached
+  to the tmux server, and three clients were 14 columns wide; at 14 columns the CLI's panel clips `Created job: <id>`
+  and wraps the `id:` row (reproduced without a job: the supervisor's parser on `print_list` output in a 14-column and
+  in a 200-column pane). Ten distillation pods (B2 g22-g28, B1 g31-g33; 25 runs, none twice) and the last ladder pod
+  `chess-rnd-b2-p10` ran on with no supervisor, and the drivers, which count pods by their supervisors, kept launching:
+  the borrowed total reached 83 of 80 at 05:15Z. `launch_synth_st.sh` now sets its pane to 200 columns (`stty cols 200
+  rows 50`) before the supervisor starts, and `ADOPT_JOB_ID=<id>` starts the supervisor on a submitted job
+  (`--initial-job-id`). The ten jobs still running were adopted by the `scaletrain/job_id` label of their pods (B2 g24
+  had completed on its own). `figs/rnd/pass_loop9.sh` (loop 8 stopped 05:25Z) launches nothing while
+  `figs/rnd/uncertain.py` names such a pod. First pass 05:28Z: 83 of 80 counted, nothing borrowed launched, two pods on
+  dedicated capacity (B1 g34, g35), both with their job ids read. Nothing was cancelled; the borrowed total falls under
+  80 as pods finish (82 at 05:30Z).
+- **More GPUs, the slow B2 pods restarted, B3 started (12-15 06:35-07:20Z; the user's three choices).** The user:
+  "should we start using even more gpus and should we consider using two gpus for the slowest/longest runs? I'm willing
+  to keep scaling gpu usage", then chose: borrowed cap 112 for B1/B2; restart the B2 pods that finish last with one run
+  per GPU; start B3 now, one run per GPU, two GPUs for the longest runs.
+  - *Cap.* `figs/rnd/BORROWED_CAP` (read each pass): 112 from 06:48Z (loop 10), 200 from 07:14Z (loop 11: B1/B2's
+    112 plus the B3 ladder's ~90). The dedicated 16 are unchanged.
+  - *Two GPUs for a run in flight: not possible.* fastrl resumes only on the GPUs it started with ("resume with the
+    same number of GPUs"). What slowed the last pods was two runs a GPU. `chess-rnd-b2-p1` (eight 50m runs, 64-90%,
+    est. end 18:27Z) and `chess-rnd-b2-p2` (two 50m runs at 4,096 rollouts an update on one GPU, three GPUs idle, est.
+    end 15:36Z) were stopped at 06:41Z (supervisor STOP, job cancelled by id) and their runs relaunched at 06:42Z with
+    share 1.0 and the same commands: `chess-rnd-b2-p1a`, `-p1b` (4 GPUs each), `-p2a` (2 GPUs); ledger
+    `figs/rnd/rnd_ladder.json` edited to the new pods (backup `.bak_0642`; 25 pods, 152 runs). Each run resumed from
+    its last validation's checkpoint (0.4-3.4 h of shared-GPU work redone). Speed alone: the 50m at 256 rollouts an
+    update 28 -> ~15 s/step. `chess-rnd-b2-p10` was left: its last run (100m, 4,096 rollouts an update, est. end
+    ~16:00Z) already has a GPU to itself, so it now sets the end of the B1/B2 ladders.
+  - *B3.* Data `data/chess_rlm_b3` (`datagen/rl_band_data.py --bands /tmp/jw_chess_1m/B3 --band B3`, the
+    scaling-ablation session's parquet, also at `chess/rl_bands_1m/B3/`): 2^20 train + 300 validation puzzles rated
+    1600-1999, the 2022 games' puzzles kept (without them the band is ~50k short). Code 5c476a5e: `RND_BANDS` gains b3;
+    `drivers/rnd_ladder.py --solo`: every ladder run alone on a GPU at rnd_job's own memory settings, the 20m's and
+    50m's standard-budget runs (18) data-parallel on two GPUs (`fastrl --gpus 2`), the small-batch pod as before (three
+    runs a GPU: it never sets the end). Two-GPU gate at the pods' code 5b41cc08 on a 2-GPU pod under pack.py and MPS:
+    `runs/test_fastrl/5b41cc08_g2`, 39 passed, none skipped. State dir `figs/rnd_b3/` (ledger, plans in
+    `figs/rnd_b3/plans/`); 22 pods `chess-rnd-b3-s1`, `-p0..p20`, 86 GPUs, 76 runs, all submitted 07:14-07:18Z. Measured
+    on B1 (wall-clock by cell): at two runs a GPU the 20m's and 50m's standard-budget runs take 22-29 h, the 100m's and
+    200m's runs alone 6-12 h; the two-GPU runs are expected at about 8-12 h, so the B3 ladder at about 12 h.
+  - *Loop.* `figs/rnd/pass_loop11.sh` (loops 9 and 10 stopped): the B1/B2 ladder pass, the B3 ladder pass, then a
+    distillation pass per band (`band_order.py`: fewest running distillation GPUs first), all three bands in the one
+    distillation ledger `figs/rnd/rnd_opd.json`; `pods_jsonl.py` gives each ladder pass the other ladder's pods to count.
+  - *The borrowed pool is shorter than the cap (07:20-08:00Z).* It gave the study ~115-120 GPUs, so 12 of the 22 B3
+    pods sat queued while one-GPU distillation pods took the capacity that freed. `figs/rnd/pass_loop12.sh` (from
+    07:33Z): while `b3_queued.py` counts a B3 ladder pod still queued, the distillation passes launch only on dedicated
+    capacity (`--cap 0`), the RL side first as loops 4-10 had it.
+  - *Two loops overlapped for one pass (07:32:48-07:41Z; my mistake).* Loop 12 was started while loop 11 was still in
+    a pass (the wait for loop 11 used `pgrep -f`, which matched the waiting shell). Both ran `rnd_opd.py` on the one
+    ledger. `chess-rndopd-b1-g57` was launched by both: the second launcher replaced the first supervisor, whose job
+    (`job_dcgesd4ofgug07h2dch0`, borrowed) ran on beside the second (`job_dcgesd8tet2007p7oc30`, dedicated) from 07:39:36
+    until it was cancelled by id at 07:43Z, before a pod's first S3 sync falls due. A stale ledger write dropped pod
+    `chess-rndopd-b3-g3` (running, three base-teacher runs): re-added from its plan on S3 at 07:48Z (backup
+    `rnd_opd.json.bak_0747`), the local plans of `-b3-g1` and `-b3-g3` restored from S3, the two dedicated pods' lines
+    removed from `rnd_opd_pods.jsonl`. Checked after: no job name with two live jobs (171 jobs listed, 87 live), every
+    live `rl-chess-rndopd-*` session in the ledger. A loop is to be started only after the previous loop's PID is gone.
+  - *First B3 numbers.* The 20m base scores 12% on B3 (46% on B1, 26% on B2). The two-GPU 20m run at 512 rollouts an
+    update takes ~25 s a step through its early validations, the same cell on B1 at half a GPU ~86 s. The two 20m runs
+    at 32 rollouts an update fell to 3-5% within 130-220 steps and were stopped by the collapse rule (pod
+    `chess-rnd-b3-p20`, done 07:40Z).
+  - *Supervisors overloaded the devbox's EFS caches (found 09:35Z, fixed 09:56Z).* With ~94 supervisors, each polling
+    every ~30 s, two per-user caches on the EFS home became the bottleneck: kubectl's discovery cache (`~/.kube/cache`,
+    7,700 small files: 4.6 s a call, ~385 kubectl threads blocked on EFS, load average ~570-610 on 192 cores) and the
+    aws CLI's `~/.aws/cli/cache/session.db` (SQLite: ~12 s of file locks a call), so 64% of the supervisors' S3
+    completion checks hit their 15 s timeout (`WAITING_FOR_COMPLETION_OBSERVATION`; no job was touched, completions
+    were still being seen). Fix: both directories are now symlinks to `/var/tmp/jasonwei_homecache/{kube,aws_cli}`
+    (local disk; the credential JSONs copied, the EFS originals kept as `cache.efs_20261215_0`). After: kubectl 0.15 s,
+    aws 1.0 s, no timeout since 09:57Z, load average 36. A dangling link breaks `AWS_PROFILE` calls
+    (`[Errno 17] File exists`): the target must exist (`mkdir -p`); revert with `rm` of the link and `mv` of the
+    original back.
+  - *Status 10:00Z.* All 22 B3 pods admitted (borrowed 170-175 of 200, dedicated 11-13 of 16). RL done / training:
+    B1 67 / 9, B2 50 / 26, B3 12 / 64. Best smoothed pass@1: B1 20m 83.3, 50m 90.9, 100m 94.3, 200m 96.1; B2 58.9,
+    77.9, 82.4, 85.9; B3 so far 22.2, 40.7, 48.1, 48.5 (starts 12.5, 26.9, 37.3, 43.4). `eta_wb.py` misreads the three
+    restarted B2 pods (it counts the restart gap as validation time: "ends 21:21Z"); from the steps logged since the
+    restart (1.4-1.75x faster) they end ~14:00-14:45Z. The top compute bin of B2's 200m ladder holds only a degraded
+    run (64 rollouts an update at 5.66e-5: 74% at step 80, 46% at the end, and more TFLOPs than the others since its
+    rollouts grew longer), so its pick is a 46% teacher: its three distillations sit below their starts (100m 59 -> 39)
+    and are not continued (best at step 0). The pick rule is unchanged.
+  - *Status 11:40Z.* RL done / training: B1 74 / 2, B2 63 / 13, B3 17 / 59; nothing queued, no failures; borrowed
+    ~160 of 200, dedicated 8 of 16 (every due distillation is launched). Best smoothed pass@1: B1 83.3, 90.9, 94.3,
+    96.1; B2 58.9, 78.1, 83.1, 85.9; B3 so far 22.6, 44.1, 51.9, 53.0. Distilled student against its own RL
+    frontier at equal total TFLOPs (teacher's RL + distillation), best distilled at or below a compute level: B1
+    about level (within ~1 point up to 300k TFLOPs; the 20m 3-4 points behind above 1M, those runs still training);
+    B2 distilled ahead at small compute (20m +1 to +3.5 up to 100k TFLOPs, 50m +1 at 100k-300k) and behind above 1M
+    (3-8 points, still training); B3 too early. At about equal teacher RL compute a bigger teacher is still the
+    better one (B1 into the 20m: the 200m at 41k-98k rollouts 76.2 against the 50m at 131k-400k 74.0; B2 45.3
+    against 41.8).
+  - *Status 13:40Z.* **B1's RL ladder is complete** (all 76 runs, receipts at 12:58Z): best smoothed pass@1 83.3,
+    90.9, 94.3, 96.1 (20m, 50m, 100m, 200m). B2 70 of 76 done, the last six within minutes of their end; B3 23 done,
+    53 training (ends ~00:20Z on 12-16; so far 23.7, 47.7, 55.0, 55.4). Distillation runs with validations: B1 99
+    (69 done), B2 94 (54), B3 58 (16). Best distilled at or below a total-compute level minus the student's RL
+    there: B1 20m +2.5 at 300k TFLOPs and -2.7 to -3.8 above 1M, B1 50m and 100m within ~1 point from 100k up (at
+    the top 90.5 against 90.9 and 94.0 against 94.3); B2 20m +1.2 to +4.8 up to 300k and -2.2 to -3.5 above, 50m
+    +0.4 to +2.1 up to 300k and -1.0 to -3.0 above, 100m level to 300k and -2.0 to -2.4 above; B3 20m +0.6 to +1.9
+    up to 300k. Best 20m student by teacher size: B1 77.1, 77.6, 80.6 (50m, 100m, 200m teacher), B2 48.4, 49.2, 55.4.
+  - *B2's RL ladder complete ~14:10Z (B1 + B2: 152 of 152). Old against new, rerun 15:35Z*
+    (`figs/rnd/oldnew_rl.py`, `oldnew_fit.py`; old = 5B-token bases, 24.8k-puzzle bands, lenient reward). Frontier
+    at each size's standard budget (20m 8M, 50m 4M, 100m 2M, 200m 1M rollouts), old -> new: B1 80.0 -> 83.3, 91.3 ->
+    90.9, 91.8 -> 94.3, 92.7 -> 96.1; B2 52.0 -> 58.9, 72.4 -> 79.5, 75.1 -> 83.1, 75.3 -> 85.9. Scores before RL:
+    B1 38.8, 67.7, 73.1, 80.3 -> 45.8, 67.6, 76.4, 84.3; B2 20.9, 46.0, 51.8, 60.2 -> 26.4, 51.1, 59.7, 66.9. Train
+    minus validation pass@1 of the frontier run: old up to +12.6 (B1 20m at 8M) and +18.3 (B2 50m at 4M); new
+    between -0.2 and -2.9 at every size and budget, so the 2^20-puzzle bands are not overfit. The new frontiers sit
+    at larger batches (the 20m at 2,048-4,096 rollouts an update from 524k rollouts up; old 512). Bases, dataset
+    size and reward changed together: a comparison of the two pipelines, not of one factor.
+  - *Status 15:40Z.* B3 RL 33 done / 43 training (the 20m's ladder is done: 24.3; so far 50m 48.9, 100m 56.4, 200m
+    55.9), ends ~00:10Z on 12-16. Distillation runs with validations: B1 99 (85 done), B2 99 (65), B3 63 (24). With
+    the 50m ladders' final teachers distilled, the best 20m student comes from the 50m teacher at its full budget
+    (B1 81.5 from the 50m at 4M rollouts against 80.6 from the 200m's final; B2 56.4 against 55.4): a bigger teacher
+    is the better one at equal teacher rollouts and at small and medium compute, not at each teacher's own full
+    budget. Distilled minus RL at equal total TFLOPs, at the top: B1 20m -1.8 (81.5 against 83.3), 50m -0.4, 100m
+    -0.2; B2 20m -2.5 (56.4 against 58.9; +5.1 at 300k), 50m -2.2 (77.1 against 79.3), 100m -2.4.
 - **Then (as the teachers finish):** distillation with the standard recipe of the redone B1-B3 comparisons (exact
   full-vocabulary reverse KL at 4x lr, batch 128, 500-step stages to 2,000 while the best is in a stage's last 200
   steps) from the larger sizes' RL checkpoints into the smaller bases, compared with direct RL at equal total compute.
