@@ -10,6 +10,9 @@ TRACES = os.environ.get("TRACES", "cot410")
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1].startswith("-"):  # no run, or --help
         sys.exit(__doc__)
+    plans = [f"{TRACES}-{run.split('_')[0]}-{run.split('_')[1]}.json" for run in sys.argv[2:]]
+    if len(set(plans)) < len(plans):  # a plan is named by its size and tokens: the second would replace the first
+        sys.exit(f"two of the runs share a size and a token budget ({max(plans, key=plans.count)}): give them separate out dirs")
     for run in sys.argv[2:]:
         size, lr = run.split("_")[0], float(re.search(r"_lr([\d.e-]+)_s", run).group(1))
         name, init = f"{run}_sftlr{lr:g}", f"chess/bases_pt/{run}"

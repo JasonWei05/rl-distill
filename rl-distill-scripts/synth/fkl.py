@@ -59,7 +59,10 @@ class FKL(Supervised):
         super().__init__(a, hf, init, s, meta, ("val",))
         self.slot, self.loss = self.task.slot, torch.compile(self._loss)
         val = self.traces.split("val")
-        self.val = {band: [tuple(torch.from_numpy(x).cuda().long() for x in joined(val[j:j + a.chunk], self.slot, self.traces.prompt_len))
+        # a band's last chunk ends with the band (until 2026-12-18 it ran on into the next band's rows: with 300 rows a
+        # band, 4 at --chunk 8 and 12 at 16 were counted in two bands' val.jsonl columns)
+        self.val = {band: [tuple(torch.from_numpy(x).cuda().long()
+                                 for x in joined(val[j:min(j + a.chunk, i + n)], self.slot, self.traces.prompt_len))
                            for j in range(i, i + n, a.chunk)]
                     for band, (i, n) in self.traces.meta["splits"]["val"]["groups"].items()}
 

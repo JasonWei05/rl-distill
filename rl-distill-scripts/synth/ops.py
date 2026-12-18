@@ -1,4 +1,4 @@
-"""The model's RMS norm and rotary embedding for training, each as one pass over the tensor with its own backward
+"""The model's RMS norm, rotary embedding and MLP gate (SwiGLU) for training, each as one pass over the tensor with its own backward
 pass (model.rms and model.rotate are compiled for the decode step's small tensors: several passes each on a
 micro-batch's). Same formulas and types as model.rms / model.rotate: float32 mean of squares, the normalized value cast
 to the input's type before the weight; the rotation in the input's type. The weight's gradient is summed in float32.

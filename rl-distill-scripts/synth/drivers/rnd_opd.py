@@ -53,7 +53,7 @@ checkpoint shares its first run's cell and rollouts in that name, and is launche
 
 A call is one pass: it mirrors the ladders' and the distillations' records into --cache (not with --no-sync), and lists
 the runs that are due: the first stage of every final pick's pairs and the continuations. Without --launch it prints
-them and writes nothing. With it, it launches their pods while the GPUs in use stay within --cap (in use: the pods of
+them and writes nothing else. With it, it launches their pods while the GPUs in use stay within --cap (in use: the pods of
 --ladder, of this driver's ledger and of the --also ledgers whose supervisor is up), writing each pod's plan to
 DIR/plans/ and recording it in the ledger DIR/rnd_opd.json (the code ref, the pods, every launched run) and in
 DIR/rnd_opd_pods.jsonl (lines of {"tag", "gpus"}: rnd_ladder.py's --also). A run in the ledger is never launched again.
@@ -65,12 +65,11 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
-from drivers import paths, pods  # noqa: E402
+from drivers import pods  # noqa: E402
 from drivers.opd_waves import groups  # noqa: E402
 from drivers.pick_teachers import picks  # noqa: E402
 from files import read_json, write_json  # noqa: E402
@@ -180,9 +179,7 @@ def dedicated(ledger):
 def continue_from(run):
     """Copy the earlier stage's S3 run dir to `run`'s, for the resume."""
     stem, steps = re.fullmatch(r"(.+)_s(\d+)", run).groups()
-    subprocess.run(["aws", "s3", "sync", "--only-show-errors", f"{paths.S3}/{stem}_s{int(steps) - STAGE}", f"{paths.S3}/{run}",
-                    "--exclude", "COMPLETE.json", "--exclude", "wandb/*", "--exclude", "job.log", "--exclude", "ckpts/*"],
-                   env=pods.env(AWS_PROFILE="ml-worker"), check=True)  # the instance role cannot write the study's S3 root
+    pods.copy_run(f"{stem}_s{int(steps) - STAGE}", run)
 
 
 def main(argv=None):
@@ -225,7 +222,7 @@ def main(argv=None):
     used, ded, failed = in_use(ladder, ledger, also), dedicated(ledger), []
     for band in a.bands:
         jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync, a.batches, kind, bool(reruns), earlier)
-        print(f"{band}: {len(jobs)} runs due ({sum('_s500' not in j['run'] for j in jobs)} continuations); {used} of {a.cap} GPUs in use"
+        print(f"{band}: {len(jobs)} runs due ({sum(not j['run'].endswith(f'_s{STAGE}') for j in jobs)} continuations); {used} of {a.cap} GPUs in use"
               + (f", {ded} of {a.dedicated} dedicated" if a.dedicated else ""))
         for g in groups(jobs, PER):
             word = RND_KP[kind] if reruns else kind

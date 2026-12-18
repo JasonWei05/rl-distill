@@ -86,7 +86,7 @@ REDO_SHARE = {1: (0.25, 12), 2: (0.25, 12), 4: (0.25, 12), 8: (0.5, 24), 16: (0.
 def redo_budget(prompts):
     """The first validation budget at which the 20-step warmup costs at most 10%: 400 x rollouts per update."""
     need = 400 * prompts * N
-    return max(EARLY[-1], -(-need // VAL_ROLLOUTS) * VAL_ROLLOUTS) if need > EARLY[-1] else EARLY[-1]
+    return -(-need // VAL_ROLLOUTS) * VAL_ROLLOUTS if need > EARLY[-1] else EARLY[-1]
 
 
 def redo_job(prompts, lr, budget):
@@ -103,20 +103,25 @@ def redo_job(prompts, lr, budget):
         "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]}
 
 
-def redo_plans():
-    """pod -> plan: the redo cells and the corner cells packed onto 2-GPU pods, longest runs first."""
-    jobs = [redo_job(p, lr, redo_budget(p)) for p in sorted(PROMPTS) for lr in LRS]
-    jobs += [redo_job(p, lr, 2 ** 17) for p, lrs in CORNER.items() for lr in lrs]
-    cost = lambda j: int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]) * int(j["cmds"][1][j["cmds"][1].index("--batch") + 1])
+def fit2(jobs, prefix):
+    """pod -> plan: the jobs, in the order given, each onto the first 2-GPU pod with room for its share."""
     pods, room = [], []
-    for j in sorted(jobs, key=lambda j: (-j["share"], -cost(j))):
+    for j in jobs:
         i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
         if i is None:
             pods.append([]), room.append(2.0)
             i = len(pods) - 1
         pods[i].append(j)
         room[i] -= j["share"]
-    return {f"r{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+    return {f"{prefix}{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+
+
+def redo_plans():
+    """pod -> plan: the redo cells and the corner cells packed onto 2-GPU pods, longest runs first."""
+    jobs = [redo_job(p, lr, redo_budget(p)) for p in sorted(PROMPTS) for lr in LRS]
+    jobs += [redo_job(p, lr, 2 ** 17) for p, lrs in CORNER.items() for lr in lrs]
+    cost = lambda j: int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]) * int(j["cmds"][1][j["cmds"][1].index("--batch") + 1])
+    return fit2(sorted(jobs, key=lambda j: (-j["share"], -cost(j))), "r")
 
 
 def cont_plans(extra=()):
@@ -133,15 +138,7 @@ def cont_plans(extra=()):
         c += list(extra)
     left = lambda j: (PROMPTS[int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) // MINIBATCHES][0]
                       - redo_budget(int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) // MINIBATCHES))
-    pods, room = [], []
-    for j in sorted(jobs, key=lambda j: (-j["share"], -left(j))):
-        i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
-        if i is None:
-            pods.append([]), room.append(2.0)
-            i = len(pods) - 1
-        pods[i].append(j)
-        room[i] -= j["share"]
-    return {f"c{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+    return fit2(sorted(jobs, key=lambda j: (-j["share"], -left(j))), "c")
 
 
 
@@ -299,15 +296,7 @@ def b5_plans():
                 "--steps", str(budget // per_step), "--val-rollouts", str(VAL_ROLLOUTS), *(["--val-at", *map(str, val_at)] if val_at else []),
                 "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--save-val-ckpts",
                 "--decode-mem-gb", "44" if share == 1.0 else "24", "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]})
-    pods, room = [], []
-    for j in sorted(jobs, key=lambda j: -j["share"]):
-        i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
-        if i is None:
-            pods.append([]), room.append(2.0)
-            i = len(pods) - 1
-        pods[i].append(j)
-        room[i] -= j["share"]
-    return {f"f{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+    return fit2(sorted(jobs, key=lambda j: -j["share"]), "f")
 
 
 
@@ -349,8 +338,7 @@ def big_extra_plans():
     and the fifth rate, 1.6e-4, at every batch size (BIG_BUDGET); longest first, two per 2-GPU pod."""
     jobs = [big_job(p, lr, BIG_BUDGET[p]) for p in (8, 16) for lr in LRS[:4]]
     jobs += [big_job(p, LRS[4], BIG_BUDGET[p]) for p in sorted(MID)]
-    jobs.sort(key=lambda j: -int(j["cmds"][1][j["cmds"][1].index("--steps") + 1]))
-    return {f"x{i // 2}": {"data": [DATA], "jobs": jobs[i:i + 2]} for i in range(0, len(jobs), 2)}
+    return pack2(jobs, "x")
 
 LV_BUDGET = 2 ** 19
 LV_AT = (4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216)  # and LV_BUDGET
@@ -385,15 +373,7 @@ def lv_plans():
                     "--warmup-updates", str(WU), "--patience", "1000000", "--collapse", "0.5", "--fast", "--decode-mem-gb", str(mem),
                     "--wandb-project", "synth-chess-rls", "--wandb-id", wandb_id(name)]]})
     cost = lambda j: (LV_BUDGET // (int(j["cmds"][1][j["cmds"][1].index("--batch") + 1]) * N)) * (2 if "100m" in j["run"] else 1)
-    pods, room = [], []
-    for j in sorted(jobs, key=lambda j: (-j["share"], -cost(j))):
-        i = next((i for i, r in enumerate(room) if r >= j["share"] - 1e-9), None)
-        if i is None:
-            pods.append([]), room.append(2.0)
-            i = len(pods) - 1
-        pods[i].append(j)
-        room[i] -= j["share"]
-    return {f"v{i}": {"data": [DATA], "jobs": js} for i, js in enumerate(pods)}
+    return fit2(sorted(jobs, key=lambda j: (-j["share"], -cost(j))), "v")
 
 
 GIANT_BASE, GIANT_MICRO = "chess/bases/cot410noinj_200m_1B@1875", 16  # the 200m (1B tokens, the same SFT); micro per the fast path's note
@@ -498,11 +478,10 @@ def ext_job(model, prompts, lr):
     validation's weights kept and a full GPU (44 GB sampler budget)."""
     base, name = (BASE, run_name(prompts, lr) + "_wu10") if model == "20m" else (B5_BASE, b5_name(prompts, lr))
     per_step, run = MINIBATCHES * prompts * N, f"runs/{DATA}/rls/{name}"
-    wu, gpus = ["--warmup-updates", str(WU)], 1
-    return {"run": run, "done": "COMPLETE.json", "inputs": [base], "share": 1.0, "gpus": gpus, "cmds": [GATE_WU, [
+    return {"run": run, "done": "COMPLETE.json", "inputs": [base], "share": 1.0, "gpus": 1, "cmds": [GATE_WU, [
         "fastrl.py", "--base", base, "--data", f"data/{DATA}", "--out", run, "--batch", str(MINIBATCHES * prompts),
         "--minibatches", str(MINIBATCHES), "--n", str(N), "--micro", str(MICRO), "--lr", f"{lr:g}", "--seed", "0",
-        *(["--gpus", str(gpus)] if gpus > 1 else []), "--steps", str(EXT_BUDGET // per_step), "--val-rollouts", str(EXT_VAL), "--val-n", "32", "--save-val-ckpts", *wu,
+        "--steps", str(EXT_BUDGET // per_step), "--val-rollouts", str(EXT_VAL), "--val-n", "32", "--save-val-ckpts", "--warmup-updates", str(WU),
         "--patience", "1000000", "--collapse", "0.5", "--decode-mem-gb", "44", "--wandb-project", "synth-chess-rls",
         "--wandb-id", wandb_id(name)]]}
 

@@ -2,12 +2,16 @@
 
 Source: database.lichess.org's puzzle CSV (CC0), banded by Rating as rl_bands.py bands the released pool (B1 [800,1200),
 B2 [1200,1600), B3 [1600,2000)). Dropped: any puzzle whose PuzzleId, FEN or source game is in the SFT pool (all 91,619) or
-the benchmark (B1-B5); any whose source game was played in 2022 (the pretraining corpus is Lichess Blitz and Rapid games
-of 2022, arXiv 2607.16097); any whose game never reaches the puzzle's FEN or whose prompt the task would drop; and repeated
+the benchmark (B1-B5); in B1 and B2 any whose source game was played in 2022 (the pretraining corpus is Lichess Blitz and
+Rapid games of 2022, arXiv 2607.16097; B3 keeps them, user 2026-12-15: without them the band is about 50k short); any whose
+game never reaches the puzzle's FEN or whose prompt the task would drop; and repeated
 FENs (the first kept). Puzzles are taken in quality tiers, each in a seeded random order: tier 0 RatingDeviation <= 90 and
 Popularity >= 80, tier 1 RatingDeviation <= 90, tier 2 the rest; a band takes the next tier only when the one before runs
 out. Every puzzle has its own game in the database, so train and val (300 drawn at random from a band's puzzles) are
-disjoint by game, and by FEN after the dedup.
+disjoint by game, and by FEN string after the dedup. They are not disjoint by position (board and side to move: FENs of
+two games differ in their move counters): in the built sets one validation puzzle of B1 and one of B2 have train puzzles
+on the same position (B3 none), and 5 validation puzzles share a position with another band's train set. A new build
+should compare positions (rl_bands_eq_cands.position) in the exclusion and the dedup; B1-B3 are left as built.
 
 ctx (the game's SAN movetext up to the puzzle's FEN) comes from the Lichess bulk game export, one request of 300 games at a
 time as Lichess asks (~27 games/s); it matches the released pool's ctx exactly (checked on 300 released puzzles).
@@ -32,6 +36,7 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
+from datagen.rl_bands_eq_cands import game_id
 from tasks import Chess
 
 HF = "/tmp/jw_chess/hf"
@@ -39,12 +44,9 @@ BANDS = {"B1": (800, 1200), "B2": (1200, 1600), "B3": (1600, 2000)}
 N_TRAIN, N_VAL = 2 ** 20, 300
 SPARE = 2000  # extra kept puzzles fetched per band, for the FEN dedup
 PRETRAIN_YEAR = "2022"
+KEEPS_PRETRAIN_YEAR = ("B3",)  # the bands whose puzzles from games of that year stay
 EXPORT = "https://lichess.org/api/games/export/_ids"
 BATCH = 300  # the export's maximum ids per request
-
-
-def game_id(url):
-    return url.str.extract(r"lichess\.org/(?:game/)?(\w{8})", expand=False)
 
 
 def candidates(db, seed):
@@ -112,7 +114,7 @@ def verdict(task, row, game):
         return False, {**rec, "drop": "missing"}
     rec.update(date=game.headers.get("UTCDate", ""), event=game.headers.get("Event", ""),
                time_control=game.headers.get("TimeControl", ""))
-    if rec["date"].startswith(PRETRAIN_YEAR):
+    if rec["date"].startswith(PRETRAIN_YEAR) and row.band not in KEEPS_PRETRAIN_YEAR:
         return False, {**rec, "drop": "pretrain_year"}
     ctx = ctx_of(game, row.FEN)
     if ctx is None:

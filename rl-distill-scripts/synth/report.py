@@ -89,7 +89,7 @@ def base_cell(b, level):
 
 def rl_cell(runs):
     """Mean best validation score over seeds, and how many runs are complete of those started."""
-    return f"{statistics.mean(max(v for _, v in h) for h, _ in runs):.3f} [{sum(d for _, d in runs)}/{len(runs)}]" if runs else "–"
+    return f"{best_mean(runs)} [{sum(d for _, d in runs)}/{len(runs)}]" if runs else "–"
 
 
 def best_mean(runs):
@@ -200,7 +200,7 @@ def page(configs, data, title="Synth RL Study", note=""):
                           + "</tr>" for (size, level), cell in d["rl"].items() if any(cell.values()))
         charts = "".join(f"<figure>{chart(cell, f'{size} · {level}')}</figure>" for (size, level), cell in d["rl"].items() if any(cell.values()))
         fcharts = "".join(f"<figure>{c}</figure>" for c in (flops_chart(d, level, f"start {level}") for level in LEVELS) if c)
-        sections.append(f"""<section><h2>{TITLES[cfg]}</h2><p class="sub">RL: {html.escape(d["variant"])}</p>
+        sections.append(f"""<section><h2>{TITLES.get(cfg, cfg)}</h2><p class="sub">RL: {html.escape(d["variant"])}</p>
 <h3>Bases: confirmed pass@1 (%)</h3><div class="scroll"><table><tr><th>size</th><th>seed</th>{''.join(f'<th>{l}</th>' for l in LEVELS)}<th>SFT steps</th></tr>{rows}</table></div>
 <h3>RL: best validation score, mean of seeds <span class="note">[complete / started]; columns: prompts per step for 2XS / XS / S (about equal FLOPs per step)</span></h3>
 <div class="scroll"><table><tr><th>size</th><th>level</th><th>step 0</th>{''.join(f'<th>{heading(d, i)}</th>' for i in POSITIONS)}</tr>{rl_rows or '<tr><td colspan="7">not started</td></tr>'}</table></div>

@@ -173,10 +173,8 @@ def launch(kind, new, G, led, ledger, d, code_ref):
     if known:  # before a run dir is copied, a plan written or a pod submitted
         sys.exit(f"wave {w}: {' '.join(known)} were launched before (a supervisor state dir exists): {ledger} is behind its pods")
     for j in new:
-        if j["run"].endswith("_" + CONTINUED):  # without the completion marker, W&B files, log and validation checkpoints
-            subprocess.run(["aws", "s3", "sync", "--only-show-errors", f"{paths.S3}/{j['run'][:-len(CONTINUED) - 1]}", f"{paths.S3}/{j['run']}",
-                            "--exclude", "COMPLETE.json", "--exclude", "wandb/*", "--exclude", "job.log", "--exclude", "ckpts/*"],
-                           env=pods.env(AWS_PROFILE="ml-worker"), check=True)  # the instance role cannot write the study's S3 root
+        if j["run"].endswith("_" + CONTINUED):
+            pods.copy_run(j["run"][:-len(CONTINUED) - 1], j["run"])
     os.makedirs(f"{d}/plans", exist_ok=True)
     for plan, g in zip(plans, G):
         write_json(plan, {"data": [f"chess_rlb_{KINDS[kind].band}full"], "jobs": g})

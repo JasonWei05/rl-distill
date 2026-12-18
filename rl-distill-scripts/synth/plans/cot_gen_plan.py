@@ -11,7 +11,7 @@ import json
 import os
 import sys
 
-SHARDS, GPUS = 16, 4
+SHARDS = 16
 PUZZLES = "chess/cot410/in"
 
 

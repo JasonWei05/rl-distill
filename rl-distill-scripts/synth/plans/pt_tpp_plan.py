@@ -129,6 +129,7 @@ def parameters(size):
     return c["vocab_size"] * H + body, body
 
 
+@functools.lru_cache(maxsize=None)
 def tokens(size):
     """A size's token budget: TPP x its non-embedding parameters, to 4 significant figures."""
     return float(f"{TPP * parameters(size)[1]:.4g}")
@@ -140,7 +141,7 @@ def config(size, rnd=0):
 
 
 def steps(size, rnd=0):
-    return int(tokens(size)) // plan.config(config(size, rnd))["pretrain"]["step_tokens"]
+    return int(tokens(size)) // step_tokens(config(size, rnd))
 
 
 def runs(rnd=0):
@@ -243,7 +244,7 @@ def job(size, lr, seed, cfg=CONFIG):
     j = plan.pretrain_jobs(argparse.Namespace(configs=[cfg], sizes=[size], tokens=[tokens(size)], lrs=[lr], seeds=[seed]))[0]
     run = j["run"]
     return {**j, "gpus": GPUS[size], "done": "NOCOT.json", "cmds": [
-        *j["cmds"], ["export.py", "--run", run, "--step", str(int(tokens(size)) // plan.config(cfg)["pretrain"]["step_tokens"]), "--out", f"{run}/hf"],
+        *j["cmds"], ["export.py", "--run", run, "--step", str(int(tokens(size)) // step_tokens(cfg)), "--out", f"{run}/hf"],
         ["pretrain_eval.py", "eval", "--model", f"{run}/hf", "--puzzles", f"data/{PUZZLES}/puzzles.json", "--out", f"{run}/NOCOT.json"]]}
 
 

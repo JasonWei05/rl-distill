@@ -306,7 +306,7 @@ def main(argv=None):
     ap.add_argument("--compare", help="b1: the page rls_report.py wrote; a band: this script's b1 page")
     ap.add_argument("--supervisors", help="the ScaleTrain supervisors' state dir: adds each run's live state")
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
-    ap.add_argument("--rnd", action="store_true", help="the band's rounded-law ladder (b1, b2): --runs is drivers/rnd_ladder.py's ledger")
+    ap.add_argument("--rnd", action="store_true", help="the band's rounded-law ladder (b1, b2, b3): --runs is drivers/rnd_ladder.py's ledger")
     ap.add_argument("--rerun", nargs="*", default=[], help="with --rnd: ledgers of drivers/rnd_ladder.py --rerun; each rerun takes its first "
                                                            "run's place on the page (and among the own-base runs of --matched)")
     ap.add_argument("--matched", help="with --rnd: the start-matched ladder's page; this is that ladder's ledger (rnd_ladder.py --matched) "

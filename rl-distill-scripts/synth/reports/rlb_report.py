@@ -32,7 +32,7 @@ def run(api, root, band, size, lr):
     started = os.path.exists(os.path.join(d, "job.log"))
     curves = wandb_curves(api, f"{WANDB}/rlb2-{band}-{name}", GROUPS) if best else {}
     step_s = curves.get("step_s", [])
-    last = curves.get("score", [[0]])[-1][0] if curves.get("score") else (best["history"][-1][0] if best else 0)
+    last = curves["score"][-1][0] if curves.get("score") else (best["history"][-1][0] if best else 0)
     return {"lr": f"{lr:g}", "status": ("early stop" if done["reason"] == "early_stop" else "done") if done else "stopped" if stopped else "running" if best else "starting" if started else "queued",
             "val": [[s, 100 * v] for s, v in best["history"]] if best else [],
             "val4": [[s, 100 * v] for s, v in best.get("previous", {}).get("history", [])] if best else [],

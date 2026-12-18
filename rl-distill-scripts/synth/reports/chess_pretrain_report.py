@@ -120,11 +120,11 @@ def collect(cache):
     return {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "tokens": TOKENS, "lrs": [f"{lr:g}" for lr in LRS],
             "budgets": BUDGETS,
             "sizes": [{"key": s, "label": s.upper(), "theirs": THEIRS.get(s), "runs": [run(cache, s, lr) for lr in lrs(s)],
-                       "picked": f"{PICKED[s]:g}" if s in PICKED else None,
-                       "grid": [run(cache, s, PICKED[s], t) for t in SIZE_BUDGETS.get(s, BUDGETS)] if s in PICKED else [],
+                       "picked": f"{PICKED[s]:g}",
+                       "grid": [run(cache, s, PICKED[s], t) for t in SIZE_BUDGETS.get(s, BUDGETS)],
                        "checks": [run(cache, s, lr, t) for lr, t in CHECKS.get(s, [])],
-                       "post": [evals(post, s, t, PICKED[s]) for t in BUDGETS] if s in PICKED and s not in SMALL else [],
-                       "cot": [cot_evals(cot, s, t, PICKED[s]) for t in BUDGETS[:2]] if s in PICKED else []} for s in SIZES]}
+                       "post": [evals(post, s, t, PICKED[s]) for t in BUDGETS] if s not in SMALL else [],
+                       "cot": [cot_evals(cot, s, t, PICKED[s]) for t in BUDGETS[:2]]} for s in SIZES]}
 
 
 def main(argv=None):

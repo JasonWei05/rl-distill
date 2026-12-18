@@ -86,8 +86,9 @@ def run_dir(a, r, size, lr):
     return os.path.join(a.work, ROUNDS[r]["runs"], ROUNDS[r]["name"].format(size=size, lr=lr))
 
 
-def sync(name, src, dst):
-    return Job(name, None, shlex.join(["aws", "s3", "sync", "--only-show-errors", src, dst]))
+def sync(name, src, dst, after=None):
+    """An S3 sync, run every time; after: only once this file is there (a stage's last output: a failed stage uploads nothing)."""
+    return Job(name, None, (f"test -e {shlex.quote(after)} && " if after else "") + shlex.join(["aws", "s3", "sync", "--only-show-errors", src, dst]))
 
 
 def fetch(a):
@@ -100,7 +101,7 @@ def traces(a):
     out = os.path.join(a.work, r["traces"])
     jobs = [Job(r["traces"], os.path.join(out, "meta.json"),
                 py("fkl_traces.py", "--teacher", base(a, "20m"), "--data", *bands(a), *r["sample"], "--out", out))]
-    return jobs + ([sync(f"upload_{r['traces']}", out, f"{a.s3}/fkl/{r['s3_traces']}/")] if a.s3 else [])
+    return jobs + ([sync(f"upload_{r['traces']}", out, f"{a.s3}/fkl/{r['s3_traces']}/", after=jobs[0].done)] if a.s3 else [])
 
 
 def train(a):
@@ -169,7 +170,7 @@ def export(a):
             f"cp {q(os.path.join(run, 'ckpt', '5000.safetensors'))} {q(os.path.join(out, 'model.safetensors'))} && "
             f"printf '%s\\n' {q(json.dumps(about))} > {q(os.path.join(out, 'fkl.json'))}")))
         if a.s3:
-            jobs.append(sync(f"upload_{name}", out, f"{a.s3}/chess/bases/{name}/"))
+            jobs.append(sync(f"upload_{name}", out, f"{a.s3}/chess/bases/{name}/", after=os.path.join(out, "fkl.json")))
     return jobs
 
 

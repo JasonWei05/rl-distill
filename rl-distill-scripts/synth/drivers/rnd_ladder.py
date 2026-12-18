@@ -137,17 +137,9 @@ def solo(d, bands, matched=False, prompts=None, sizes=None, tag=None):
                     j = P.rndfkl(j, size, band) if matched else j
                     gpus = 2 if size in TWO and budget == P.BAND_BUDGET[size] else 1
                     c = [*j["cmds"][1], *(["--gpus", "2"] if gpus == 2 else [])]  # without the startup test, as pack_ladder.runs
-                    rows.append({"run": j["run"].rsplit("/", 1)[1], "size": size, "B": p * 16, "lr": lr, "budget": budget, "share": 1.0, "gpus": gpus,
+                    rows.append({"run": j["run"].rsplit("/", 1)[1], "size": size, "B": p * 16, "lr": lr, "budget": budget, "share": 1.0, "gpus": gpus, "band": band,
                                  "h": K.hours(size, p, budget, 1.0) / (TWO_SPEED if gpus == 2 else 1), "job": {**j, "share": 1.0, "gpus": gpus, "cmds": [c]}})
-        packed = []
-        for gpus in (2, 1):
-            rs = sorted((r for r in rows if r["gpus"] == gpus), key=lambda r: -r["h"])
-            for i in range(0, len(rs), K.GPUS // gpus):
-                g, name = rs[i:i + K.GPUS // gpus], f"{tag or tag_of(matched, bool(prompts))}-{band}-p{len(packed)}"
-                ledger = [{k: v for k, v in r.items() if k not in ("h", "job") and (k != "gpus" or v == 2)} for r in g]
-                packed.append({"tag": name, "band": band, "path": f"{d}/plans/{name}.json", "gpus": sum(r["gpus"] for r in g),
-                               "h": round(max(r["h"] for r in g), 1), "plan": {"data": [f"chess_rlm_{band}"], "jobs": [r["job"] for r in g]}, "rows": ledger})
-        per_band.append(packed)
+        per_band.append(pack_solo(d, rows, tag or tag_of(matched, bool(prompts))))
     return [pod for turn in itertools.zip_longest(*per_band) for pod in turn if pod]
 
 

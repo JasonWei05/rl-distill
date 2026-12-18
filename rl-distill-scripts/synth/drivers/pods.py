@@ -33,6 +33,7 @@ def launch(tag, plan, gpus, borrow, code_ref, deadline=None):
         return 1, f"rl-{tag} is up: not launched again"
     launcher = {**os.environ, "CODE_REF": code_ref, "TAG": tag, "GPUS": str(gpus), "PLAN": os.path.abspath(plan),
                 "ALLOW_BORROWING": "true" if borrow else "false"}
+    launcher.pop("ADOPT_JOB_ID", None)  # the launcher's, for one tag launched by hand: a driver's tags must not all adopt one job
     if deadline:
         launcher["DEADLINE_HOURS"] = str(deadline)
     r = subprocess.run(["bash", paths.LAUNCHER], env=launcher, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -81,3 +82,12 @@ def cancel(tag, job, d):
     subprocess.run(["tmux", "kill-session", "-t", f"=rl-{tag}"], capture_output=True)
     out = subprocess.run(["scale-train", "cancel", "job", job], capture_output=True, text=True, cwd=paths.main_checkout()).stdout
     return "Result: True" in out
+
+
+def copy_run(src, dst):
+    """Copy the S3 run dir `src` to `dst` (both relative to the S3 root) for a run that resumes it: without the
+    completion marker, W&B files, log and validation checkpoints. With the ml-worker profile: the instance role cannot
+    write the study's S3 root."""
+    subprocess.run(["aws", "s3", "sync", "--only-show-errors", f"{paths.S3}/{src}", f"{paths.S3}/{dst}",
+                    "--exclude", "COMPLETE.json", "--exclude", "wandb/*", "--exclude", "job.log", "--exclude", "ckpts/*"],
+                   env=env(AWS_PROFILE="ml-worker"), check=True)

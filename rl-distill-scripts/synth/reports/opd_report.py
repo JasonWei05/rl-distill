@@ -166,7 +166,7 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=()):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("band", choices=["b1", "b2", "b3", "b4"])
-    ap.add_argument("--rnd", action="store_true", help="the band's rounded-law comparison (b1, b2); needs --ladder")
+    ap.add_argument("--rnd", action="store_true", help="the band's rounded-law comparison (b1, b2, b3); needs --ladder")
     ap.add_argument("--ladder", help="--rnd: drivers/rnd_ladder.py's ledger")
     ap.add_argument("--matched", action="store_true", help="with --rnd: the start-matched comparison (--ladder: rnd_ladder.py --matched's ledger)")
     ap.add_argument("--rerun", nargs="*", default=[], help="with --rnd: drivers/rnd_ladder.py --rerun's ledgers: each rerun in its first run's place")

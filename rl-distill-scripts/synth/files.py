@@ -42,7 +42,7 @@ def trim_jsonl(path, keep):
             return False
 
     with open(path) as f:
-        lines = [line for line in f if kept(line)]
+        lines = [line.rstrip("\n") + "\n" for line in f if kept(line)]  # a last row without its newline gets one
 
     def write(tmp):
         with open(tmp, "w") as f:

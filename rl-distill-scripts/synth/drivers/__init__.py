@@ -13,7 +13,7 @@
   fkl_local.py      the forward-KL start-point control on the devbox's GPUs: its commands, stage by stage
 
 pack_ladder, rnd_ladder, rnd_opd, split_pods, ev_sweep, opd_waves and racer submit and cancel real jobs, and only with --launch: without it
-each prints what it would do and writes nothing. A tag whose supervisor is up is not launched again (pods.launch): the
+each prints what it would do and writes nothing (but the local mirror: opd_waves --sync, rnd_opd without --no-sync). A tag whose supervisor is up is not launched again (pods.launch): the
 launcher would replace it while its job runs on. fkl_local prints its commands and runs them only with --run. Each of
 the seven takes --state-dir (its ledgers and plans; never a default next to the script, so a copy of a script cannot miss
 or pick up a ledger); the six that launch pods (all but racer) also take --code-ref (the commit the pods run;
