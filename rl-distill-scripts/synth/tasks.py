@@ -368,14 +368,20 @@ class Chess:
     the first 85 released trace shards in name order: 937 puzzles, 933 under 512 prompt tokens) as puzzle and trace rows;
     train, the other 83 shards (32,858: their existing_sft puzzles); rl, their RL puzzles (rl_dataset_easy_skewed.csv,
     _source existing_rl: 62,207 of 62,290).
-    Reward (reward_function_multiturn.compute_score_batch, on the decoded model and environment tokens): split at
-    <call_env>, dropping the last part; each part's move is the first complete LAN move after </T> if it has one, else its
-    last complete move; 1 iff there are H moves and each is the solution's (as UCI; castling always maps to the white
-    squares, their bug: a black castling solution never scores)."""
+    Reward. "score" (user 2026-12-18: everything strict; "strict" is the same outcome, the name of the runs before): 1
+    iff the response is well-formed (well_formed: exactly one </T>, no <T>, one complete move before every <call_env>,
+    nothing after the last) and its H moves are the solution's, as squares and promotion piece; O-O / O-O-O is right
+    where the solution move is that castling (either colour: parse follows the kings). Training (fastrl), validation,
+    selection and every evaluation read it.
+    "lenient" is their reward (reward_function_multiturn.compute_score_batch, on the decoded model and environment
+    tokens), which the runs before 2026-12-18 validated and selected on: split at <call_env>, dropping the last part;
+    each part's move is the first complete LAN move after </T> if it has one, else its last complete move; 1 iff there
+    are H moves and each is the solution's (as UCI; castling always maps to the white squares, their bug: a black
+    castling solution never scores)."""
 
     WORDS = ("<bos>", "<eos>", "<unk>", *"KQRBNP", *(f + r for f in FILES for r in RANKS), "x", "=", "+", "#", "O-O", "O-O-O",
              ".", "...", "<T>", "</T>", "<sep>", "<call_env>")
-    OUTCOMES = ("closed_think", "first_move", "all_calls", "strict")
+    OUTCOMES = ("closed_think", "first_move", "all_calls", "strict", "lenient")
     PAD, EOS, MAX_CALLS, MAX_PROMPT, BLOCK = 0, 1, 6, 512, 3072  # their max_env_calls, prompt filter, SFT block
     HF_FILES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chess_hf")
     SPLITS, STEP = ("test", "dev", "val", "train", "rl"), 10 ** 7  # example seeds: split k's i-th example is k * STEP + i
@@ -488,26 +494,32 @@ class Chess:
 
     # ---- reward (the script parsed on the CPU; judged on the CPU, as their reward is string code)
     def parse(self, prompts):
-        """The decoder's script (plen, env (B, K, 8), env_len (B, K), turns (B,)) and the solution's UCI moves ("gt")."""
+        """The decoder's script (plen, env (B, K, 8), env_len (B, K), turns (B,)), the solution's UCI moves ("gt") and,
+        per solver move, the castling word it is or None ("castle")."""
         rows = prompts.cpu().numpy()
         B, K = len(rows), self.MAX_CALLS - 1
         plen, turns, env, env_len, gt = [], [], torch.zeros(B, K, 8, dtype=torch.long), torch.zeros(B, K, dtype=torch.long), []
+        castle = []
         for b, row in enumerate(rows):
             plen.append(int(row[:self.slot].nonzero()[0][-1]) + 1)
             parts = _split(list(row[self.slot:]), self.CALL)[:-1]  # per solver move: UCI <sep> reply (the pad after)
-            moves = []
+            moves, replies = [], []
             for k, part in enumerate(parts):
                 sep = part.index(self.SEP)
                 moves.append("".join(self.WORDS[t] for t in part[:sep]).lower())
+                replies.append(part[sep + 1:])
                 if k < len(parts) - 1:
                     env_len[b, k] = len(part) - sep - 1
                     env[b, k, :env_len[b, k]] = torch.tensor(part[sep + 1:])
             gt.append(moves)
             turns.append(len(moves))
+            words = lambda ids: [self.WORDS[t] for t in ids]
+            castle.append(_castling(words(row[:plen[-1]]), moves, [words(r) for r in replies])
+                          if CASTLES & set(moves) else [None] * len(moves))
         dev = prompts.device
         script = {"plen": torch.tensor(plen, device=dev), "env": env.to(dev), "env_len": env_len.to(dev),
                   "turns": torch.tensor(turns, device=dev)}
-        return {"script": script, "gt": gt}
+        return {"script": script, "gt": gt, "castle": castle}
 
     def judge(self, resp, st, idx):
         """Responses (B, R) token ids (+ ENV: environment tokens), row i against parsed puzzle idx[i]."""
@@ -515,26 +527,31 @@ class Chess:
         for row, i in zip(resp.tolist(), idx.tolist()):
             text = self.decode(row)
             moves = [_segment_move(seg) for seg in text.split("<call_env>")[:-1]]
-            gt = st["gt"][i]
-            uci = [None if m is None else _lan_to_uci(m) for m in moves]
-            out["score"].append(len(moves) == len(gt) and uci == gt)
+            gt, castle = st["gt"][i], st["castle"][i]
+            right = [m is not None and _is_move(m, u, c) for m, u, c in zip(moves, gt, castle)]
+            score = len(moves) == len(gt) and all(right) and self.well_formed(row)
+            out["score"].append(score)
+            out["strict"].append(score)
+            out["lenient"].append(len(moves) == len(gt) and [None if m is None else _lan_to_uci(m) for m in moves] == gt)
             out["closed_think"].append("</T>" in text)
-            out["first_move"].append(bool(uci) and uci[0] == gt[0])
+            out["first_move"].append(bool(right) and right[0])
             out["all_calls"].append(len(moves) == len(gt))
-            out["strict"].append(out["score"][-1] and self.well_formed(row))
         return {k: torch.tensor(v, dtype=torch.float32, device=resp.device) for k, v in out.items()}
 
     def well_formed(self, row):
-        """The SFT traces' layout in the model's own tokens: the think block closed once, then exactly one complete move
-        before every <call_env> and nothing after the last one (the score's fallback to a segment's last move not needed).
-        A response with a kept pad (fastrl --keep-pad: a sampled <bos>, which decode drops) is not."""
-        if self.PAD + KEPT in row:
+        """The SFT traces' layout in the model's own tokens: exactly one </T> and no <T> in the whole response (as tokens:
+        decode glues any word after a piece letter, so a second </T> can hide inside a word), the </T> before the first
+        <call_env>, then exactly one complete move before every <call_env> and nothing after the last one (the lenient
+        reward's fallback to a segment's last move not needed). A response with a sampled pad (Decoder keep_pad: pad +
+        KEPT, a sampled <bos>, which decode drops) is not."""
+        toks = [t for t in row if t < ENV]  # the model's tokens
+        if self.PAD + KEPT in row or toks.count(self.T_END) != 1 or self.T in toks:
             return False
-        *segments, tail = (self.decode(part).split() for part in _split([t for t in row if t < ENV], self.CALL))
-        if not segments or tail or segments[0].count("</T>") != 1 or any("<T>" in seg for seg in segments):
+        *parts, tail = _split(toks, self.CALL)
+        if not parts or self.T_END not in parts[0] or self.decode(tail):
             return False
-        answers = [segments[0][segments[0].index("</T>") + 1:], *segments[1:]]
-        return all(len(words) == 1 and _complete(words[0]) for words in answers)
+        answers = [parts[0][parts[0].index(self.T_END) + 1:], *parts[1:]]
+        return all(len(words) == 1 and _complete(words[0]) for words in (self.decode(a).split() for a in answers))
 
     def decode(self, ids):
         """Their LanTokenizerSFT.decode: <bos> / <eos> dropped, the pieces of each move glued greedily into one word."""
@@ -587,6 +604,61 @@ def _segment_move(seg):
     after = [w for w in seg[seg.find("</T>") + 4:].split() if _complete(w)] if "</T>" in seg else []
     last = [w for w in seg.split() if _complete(w)]
     return after[0] if after else last[-1] if last else None
+
+
+CASTLES = {"e1g1", "e1c1", "e8g8", "e8c8"}  # the UCI moves that are a castling when the king makes them
+
+
+def _lan_moves(words):
+    """The moves of LAN words (a game, a reply): "O-O" / "O-O-O", else (piece, from, to). Words that start no move (a
+    <bos>, a check mark, a promotion piece after "=") are passed over."""
+    out = []
+    for i, w in enumerate(words):
+        if w in ("O-O", "O-O-O"):
+            out.append(w)
+        elif len(w) == 1 and w in "KQRBNP" and (i == 0 or words[i - 1] != "="):
+            frm, to = [x for x in words[i + 1:i + 4] if len(x) == 2 and x[0] in FILES and x[1] in RANKS][:2]
+            out.append((w, frm, to))
+    return out
+
+
+def _castling(game, line, replies):
+    """Per solver move of a puzzle, the castling word it is ("O-O" / "O-O-O") or None. It is one iff the mover's king
+    stands on its home square and the move takes it two files along the rank (no other king move does); the kings are
+    followed through the game (LAN words from the initial position, White first), the solver's moves (UCI) and the
+    opponent's replies (LAN words). The released reward maps every castling to White's squares (_lan_to_uci)."""
+    king, side = ["e1", "e8"], 0  # the kings' squares; the side to move (0 White)
+
+    def play(words):
+        nonlocal side
+        for mv in _lan_moves(words):
+            if isinstance(mv, str):
+                king[side] = ("g" if mv == "O-O" else "c") + "18"[side]
+            elif mv[0] == "K":
+                king[side] = mv[2]
+            side ^= 1
+
+    play(game)
+    out = []
+    for uci, reply in zip(line, replies):
+        frm, to, home = uci[:2], uci[2:4], "e" + "18"[side]
+        castles = frm == king[side] == home and uci in CASTLES
+        out.append(("O-O" if to[0] == "g" else "O-O-O") if castles else None)
+        if frm == king[side]:
+            king[side] = to
+        side ^= 1
+        play(reply)
+    return out
+
+
+def _is_move(word, uci, castle):
+    """Whether a complete LAN word is the solution move: its squares and promotion piece are the move's UCI, or it is
+    the castling word the move is (_castling)."""
+    w = word.rstrip("+#")
+    if w in ("O-O", "O-O-O"):
+        return w == castle
+    frm, to, promo = MOVE_RE.match(w).groups()
+    return frm + to + (promo or "").lower() == uci
 
 
 def _lan_to_uci(move):

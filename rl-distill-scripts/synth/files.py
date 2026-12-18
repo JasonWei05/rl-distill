@@ -21,3 +21,30 @@ def write_json(path, obj):
 def read_json(path):
     with open(path) as f:
         return json.load(f)
+
+
+def append_jsonl(path, row):
+    """Append a row to a JSON-lines file (numbers that are not JSON's, a tensor or a numpy scalar, as floats)."""
+    with open(path, "a") as f:
+        f.write(json.dumps(row, default=float) + "\n")
+
+
+def trim_jsonl(path, keep):
+    """Rewrite a JSON-lines file, if there is one, with the rows keep(row) holds for. A last line cut short (the process
+    ended inside its write) is dropped."""
+    if not os.path.exists(path):
+        return
+
+    def kept(line):
+        try:
+            return keep(json.loads(line))
+        except json.JSONDecodeError:
+            return False
+
+    with open(path) as f:
+        lines = [line for line in f if kept(line)]
+
+    def write(tmp):
+        with open(tmp, "w") as f:
+            f.writelines(lines)
+    atomic(path, write)

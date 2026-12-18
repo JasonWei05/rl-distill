@@ -5,12 +5,14 @@ import argparse
 import copy
 import json
 import os
+import types
 
 import numpy as np
 import pytest
 import torch
 
 import fastrl
+import files
 from data import Dataset
 
 # every fastrl flag a plan emits (plans on S3 name them): the parser must keep taking them
@@ -129,7 +131,7 @@ def test_restart_best_keeps_the_record_and_its_weights(tmp_path):
 def flags(**over):
     a = fastrl.parser().parse_args(["--base", "b", "--data", "d", "--out", "o", "--batch", "64", "--seed", "0", "--steps", "100",
                                     "--wandb-project", "p", "--wandb-id", "i"])
-    return argparse.Namespace(**{**vars(a), **over})
+    return argparse.Namespace(**{**vars(a), "pad": "drop", **over})  # --pad as the Trainer sets it for a task without a script
 
 
 def saved(a, lr, n, keys):
@@ -202,3 +204,24 @@ def test_val_prompts_follow_the_rl_section(tmp_path, rl, rows):
         np.save(tmp_path / f"{split}.npy", x)
     val = d.val_prompts()
     assert val.shape == (len(rows), 3) and val[:, 0].tolist() == rows and not val[:, 1:].any()
+
+
+def test_metrics_stay_in_the_run_dir(tmp_path, monkeypatch):
+    """Trainer.log writes each step's metrics to W&B and as a row of metrics.jsonl (rank 0 only); a resumed run drops the
+    rows after its checkpoint's step, which it logs again, and a last line cut short by the pod's end."""
+    sent = []
+    monkeypatch.setattr(fastrl.wandb, "log", lambda metrics, step: sent.append((step, metrics)))
+    run = lambda rank, step: types.SimpleNamespace(rank=rank, step=step, a=argparse.Namespace(out=str(tmp_path)))
+    for step in range(4):
+        fastrl.Trainer.log(run(0, step), {"actor/pg_loss": 0.5 * step, "val/score": torch.tensor(0.25)})
+        fastrl.Trainer.log(run(1, step), {"actor/pg_loss": -1.0})  # another rank: W&B is disabled there, no row
+    path = tmp_path / fastrl.METRICS
+    rows = [json.loads(line) for line in open(path)]
+    assert rows == [{"step": k, "actor/pg_loss": 0.5 * k, "val/score": 0.25} for k in range(4)] and len(sent) == 8
+    with open(path, "a") as f:
+        f.write('{"step": 4, "actor/pg_')  # the pod ended inside a write
+    files.trim_jsonl(str(path), lambda row: row["step"] <= 2)  # as a run resuming from its step-2 checkpoint
+    fastrl.Trainer.log(run(0, 3), {"actor/pg_loss": 9.0})
+    assert [json.loads(line) for line in open(path)] == rows[:3] + [{"step": 3, "actor/pg_loss": 9.0}]
+    files.trim_jsonl(str(tmp_path / "none.jsonl"), lambda row: True)  # no file: nothing to do
+    assert not (tmp_path / "none.jsonl").exists()

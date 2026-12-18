@@ -4,8 +4,9 @@ setup (rl-distill-scripts/maze/rl/rl_tis_run.sh).
 - Prompts are drawn in verl's order: a RandomSampler seeded with --seed over the train split, drop_last batches.
 - rl.n samples per prompt at temperature 1 from the fp16 policy (model.Decoder); the log-prob and entropy of every
   sampled token are kept (the behaviour policy for TIS).
-- Reward: the task's judge score (maze: a shortest path to the goal; sudoku: a valid completed grid), or with --reward another of
-  its outcomes (chess strict: only well-formed responses score).
+- Reward: the task's judge score (maze: a shortest path to the goal; sudoku: a valid completed grid; chess: the
+  solution's moves in a well-formed response, tasks.Chess), or with --reward another of its outcomes (chess: strict is
+  the score, the name the runs before 2026-12-18 trained on; lenient is the released reward they validated on).
 - GRPO advantage: (r - group mean) / (group unbiased std + 1e-6). A group whose samples all score the same has zero
   advantages and no gradient: it is sampled and judged but left out of the update's forward and backward passes
   (trained), and its tokens still count in the mini-batch's token mean. The training TFLOPs count sampling for every
@@ -81,12 +82,13 @@ import torch.multiprocessing as mp
 import wandb
 
 from data import Dataset, same_build
-from files import atomic, write_json
+from files import append_jsonl, atomic, trim_jsonl, write_json
 from model import Decoder, Qwen2, evaluate, half, load_model, response_mask, sampled_mask, save_model
 from supervised import all_sum
 from tasks import ENV, EOS, first_true
 
 ES_METRIC = "val/score"
+METRICS = "metrics.jsonl"  # the run dir's own copy of every row logged to W&B (Trainer.log)
 COLLAPSE_VALS = 3  # --collapse: this many validations in a row below the threshold end the run
 K1_CLIP = 5.0  # --teacher: the per-token advantage clip (MOPD's, docs/RECIPES.md 3.1)
 
@@ -184,16 +186,28 @@ def track(best, step, value, tflops, collapse=None, tie_resets=False):
     return improved
 
 
+PAD_MODES = ("end", "keep", "drop")
+
+
+def pad_mode(a, hf):
+    """What a sampled pad does in a rollout (--pad): --keep-pad is --pad keep; without either, "end" where rollouts
+    follow a script (the base names an env_token_id: chess, whose pad is a word, <bos>) and "drop" elsewhere (the other
+    tasks' samplers never read it)."""
+    assert not a.keep_pad or a.pad in (None, "keep"), "--keep-pad is --pad keep"
+    return "keep" if a.keep_pad else a.pad or ("end" if hf.get("env_token_id") is not None else "drop")
+
+
 def resume_mismatch(s, a, lr, n, rl):
     """The flags (as checkpoint keys) that a run resuming from the checkpoint s does not repeat, of those that set its
     samples and updates. A checkpoint from before a flag existed ran without it (one mini-batch, rl.lr, rl.n, no teacher,
-    k1, no off-policy steps, no decay); one from before --batch / --seed / --warmup-updates / --steps were saved is not
-    checked for them. --steps is the end of the --lr-decay schedule: without --lr-decay a resumed run may run longer."""
+    k1, no off-policy steps, no decay); its --pad is "keep" if it saved keep_pad (the runs of 2026-12-16 and 17 with
+    --keep-pad), else "drop". One from before --batch / --seed / --warmup-updates / --steps were saved is not checked for
+    them. --steps is the end of the --lr-decay schedule: without --lr-decay a resumed run may run longer."""
     old = {"minibatches": 1, "lr": rl["lr"], "n": rl["n"], "teacher": None, "distill_loss": "k1", "off_policy_steps": 0,
-           "lr_decay": None, "keep_pad": False}
+           "lr_decay": None, "pad": "keep" if s.get("keep_pad") else "drop"}
     now = {"minibatches": a.minibatches, "lr": lr, "n": n, "teacher": a.teacher, "distill_loss": a.distill_loss,
            "off_policy_steps": a.off_policy_steps, "lr_decay": a.lr_decay, "batch": a.batch, "seed": a.seed,
-           "warmup_updates": a.warmup_updates, "keep_pad": a.keep_pad, **({} if a.lr_decay is None else {"steps": a.steps})}
+           "warmup_updates": a.warmup_updates, "pad": a.pad, **({} if a.lr_decay is None else {"steps": a.steps})}
     return [k for k, v in now.items() if s.get(k, old.get(k, v)) != v]
 
 
@@ -202,6 +216,7 @@ class Trainer:
         self.a, self.rank, self.world = a, dist.get_rank(), dist.get_world_size()
         assert a.batch % (self.world * a.minibatches) == 0, (a.batch, self.world, a.minibatches)
         self.hf, self.synth, weights = load_model(a.base)
+        a.pad = pad_mode(a, self.hf)
         self.data = Dataset(a.data)
         assert same_build(self.synth["config"], self.data.cfg), "the base was trained on another dataset config"
         self.task, self.r = self.data.task, {**self.data.cfg["rl"], **({} if a.patience is None else {"patience": a.patience})}
@@ -234,7 +249,7 @@ class Trainer:
         self.scaler = torch.amp.GradScaler("cuda", init_scale=2.0 ** 16, growth_interval=400)
         decode = {**self.data.cfg["decode"], **({"mem_gb": a.decode_mem_gb} if a.decode_mem_gb else {}),
                   "rows": a.decode_rows or a.fast, "admit": a.decode_admit, "kernel": a.decode_kernel or a.fast,
-                  "keep_pad": a.keep_pad}
+                  "keep_pad": a.pad != "drop", "pad_ends": a.pad == "end"}
         self.decoder = Decoder(self.model, **decode)
         self.teacher_decoder = Decoder(self.teacher, **decode) if a.off_policy_steps else None
         self.train = self.data.split(self.r.get("split", "train"))[:, :self.data.prompt_len]
@@ -258,7 +273,8 @@ class Trainer:
             assert len(s["rng"]) == self.world, "resume with the same number of GPUs"
             differ = resume_mismatch(s, a, self.lr, self.n, self.r)
             assert not differ, ("resume with the same --minibatches / --lr / --n / --teacher / --distill-loss / "
-                                "--off-policy-steps / --lr-decay / --batch / --seed / --warmup-updates (and --steps, with "
+                                "--off-policy-steps / --lr-decay / --batch / --seed / --warmup-updates / --pad (a run "
+                                "with --keep-pad: keep; one from before 2026-12-18 without it: drop) (and --steps, with "
                                 f"--lr-decay): {differ} differ from the checkpoint")
             torch.cuda.set_rng_state(s["rng"][self.rank])
             self.step, self.flops, self.best = s["step"], s["flops"], s["best"]
@@ -267,6 +283,8 @@ class Trainer:
                 self.restart_best()
         else:
             torch.manual_seed(a.seed + 1000 * self.rank)
+        if self.rank == 0:  # a resumed run logs the steps after its checkpoint again
+            trim_jsonl(os.path.join(a.out, METRICS), lambda row: row["step"] <= self.step)
         # a run from before the update left zero-advantage groups out counted their TFLOPs up to here (rls_report.py)
         self.best.setdefault("skip_from_step", self.step)
         wandb.init(project=a.wandb_project, id=a.wandb_id, name=a.wandb_id, resume="allow", dir=a.out,
@@ -456,7 +474,7 @@ class Trainer:
         sampler, w = (self.teacher_decoder, self.teacher_w) if self.off_policy() else (self.decoder, half(self.params))
         tok, logp, ent = sampler.generate(w, prompts, n, **({"script": script} if script else {}))
         # the trained tokens: through EOS, or (scripted) the sampled ones (environment tokens are + ENV, done rows pad,
-        # a pad sampled under --keep-pad pad + KEPT)
+        # a pad sampled under --pad end / keep pad + KEPT)
         mask = response_mask(tok) if script is None else sampled_mask(tok, self.hf["pad_token_id"])
         torch.cuda.empty_cache()  # the sampler's caches go back to the GPU: the update allocates its own sizes
         torch.cuda.synchronize()
@@ -548,8 +566,16 @@ class Trainer:
                 "minibatches": self.a.minibatches, "lr": self.lr, "n": self.n, "teacher": self.a.teacher,
                 "distill_loss": self.a.distill_loss, "off_policy_steps": self.a.off_policy_steps,
                 "lr_decay": self.a.lr_decay, "batch": self.a.batch, "seed": self.a.seed,
-                "warmup_updates": self.a.warmup_updates, "steps": self.a.steps, "keep_pad": self.a.keep_pad}, tmp))
+                "warmup_updates": self.a.warmup_updates, "steps": self.a.steps, "keep_pad": self.a.pad == "keep",
+                "pad": self.a.pad}, tmp))
         return self.stop_reason()
+
+    def log(self, metrics):
+        """The step's metrics to W&B and, as a row {"step", ...} of metrics.jsonl, to the run dir, which the pod mirrors
+        to S3: a W&B upload can fail for good (2026-12-16: a run's steps after a resume never arrived)."""
+        if self.rank == 0:
+            append_jsonl(os.path.join(self.a.out, METRICS), {"step": self.step, **metrics})
+        wandb.log(metrics, step=self.step)
 
     def run(self):
         r = self.r
@@ -558,7 +584,7 @@ class Trainer:
             metrics = self.validate()
             metrics["timing_s/testing"] = time.perf_counter() - t
             self.checkpoint(metrics)
-            wandb.log(metrics, step=self.step)
+            self.log(metrics)
         stop = self.stop_reason()
         while self.step < self.a.steps and not stop:
             self.step += 1
@@ -574,7 +600,7 @@ class Trainer:
                     print(f"step {self.step} val {metrics[ES_METRIC]:.4f} best {self.best['best_value']:.4f} "
                           f"@{self.best['best_step']} step_s {time.perf_counter() - t:.3f}", flush=True)
             metrics["timing_s/step"] = time.perf_counter() - t
-            wandb.log(metrics, step=self.step)
+            self.log(metrics)
         if self.rank == 0:
             write_json(os.path.join(self.a.out, "COMPLETE.json"), {
                 "reason": stop or "max_steps", "last_step": self.step, "best_step": self.best["best_step"],
@@ -586,7 +612,7 @@ def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True, help="model dir of the starting policy (tune.py's tune/<level>)")
     ap.add_argument("--data", required=True, help="the dataset dir it was trained on")
-    ap.add_argument("--out", required=True, help="run dir: ckpt.pt, best.json, best_hf/, COMPLETE.json")
+    ap.add_argument("--out", required=True, help="run dir: ckpt.pt, best.json, best_hf/, metrics.jsonl, COMPLETE.json")
     ap.add_argument("--batch", type=int, required=True, help="prompts per step (sampled; split into --minibatches)")
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--steps", type=int, default=10000)
@@ -612,13 +638,18 @@ def parser():
                     "fraction of it at --steps (module docstring)")
     ap.add_argument("--val-n", type=int, help="instead of rl.val_n: samples per validation puzzle")
     ap.add_argument("--save-val-ckpts", action="store_true", help="keep the weights of every validation in ckpts/r<rollouts>/")
-    ap.add_argument("--reward", default="score", help="the judge's outcome to train on (chess strict: the score of "
-                    "responses in the SFT traces' layout only, tasks.Chess.well_formed); validation keeps the score")
+    ap.add_argument("--reward", default="score", help="the judge's outcome to train on (default: its score; chess: strict "
+                    "is the score, the solution's moves in the SFT traces' layout, tasks.Chess.well_formed, and lenient the "
+                    "released reward). Validation and selection are on the score")
     ap.add_argument("--collapse", type=float, help=f"stop after {COLLAPSE_VALS} validations in a row below this fraction "
                     "of the first validation's score")
-    ap.add_argument("--keep-pad", action="store_true", help="scripted rollouts (chess, whose pad is its <bos>): a sampled "
-                    "pad is a trained token and the row goes on (model.Decoder keep_pad), instead of ending the row "
-                    "outside the loss; a response with one is not well-formed (--reward strict; val/strict)")
+    ap.add_argument("--pad", choices=PAD_MODES, help="scripted rollouts (chess, whose pad is its <bos>, id 0): what a "
+                    "sampled pad does. end (the default where rollouts follow a script, user 2026-12-18): it is a trained "
+                    "token and ends the row, as <eos> does, so the response earns nothing. keep: a trained token and the "
+                    "row goes on (the reruns of 2026-12-16 and 17). drop: it ends the row outside the loss, an ending "
+                    "nothing penalises, which RL runs learned to take mid-thought (every run before). A response with a "
+                    "sampled pad is not well-formed. To resume or repeat a run, give its own")
+    ap.add_argument("--keep-pad", action="store_true", help="--pad keep (the flag of the reruns' plans)")
     ap.add_argument("--decode-mem-gb", type=float, help="instead of decode.mem_gb: the sampler's KV-cache budget per chunk")
     ap.add_argument("--fast", action="store_true", help="--decode-rows --decode-kernel --sort-rows --fast-ops")
     ap.add_argument("--decode-rows", action="store_true", help="the sampler's row layout: finished rows leave one by one")

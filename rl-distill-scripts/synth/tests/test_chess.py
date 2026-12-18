@@ -95,8 +95,9 @@ def test_benchmark_rows_are_their_eval_inputs(d, tok, bench):
 
 
 def test_judge_is_their_reward(d, tok, reward):
-    """The judge's score = their compute_score_batch on their decode of the same tokens (model and environment): on the
-    minimal answers (all correct but the black castling ones), and on 20,000 corrupted answers."""
+    """The judge's lenient outcome = their compute_score_batch on their decode of the same tokens (model and environment):
+    on the minimal answers (all correct but the black castling ones, which the score takes), and on 20,000 corrupted
+    answers."""
     rows = d.split("test")
     prompts = torch.from_numpy(rows[:, :d.prompt_len].astype(np.int64))
     st = d.task.parse(prompts)
@@ -123,13 +124,15 @@ def test_judge_is_their_reward(d, tok, reward):
     for batch, ix in ((answers, list(range(len(answers)))), (cases, idx)):
         width = max(map(len, batch))
         resp = torch.tensor([a + [0] * (width - len(a)) for a in batch])
-        mine = d.task.judge(resp, st, torch.tensor(ix))["score"].tolist()
+        out = d.task.judge(resp, st, torch.tensor(ix))
+        mine = out["lenient"].tolist()
         theirs = reward([tok.decode([t % ENV for t in a]) for a in batch], [gts[i] for i in ix])
         assert mine == theirs
         assert [d.task.decode(a) for a in batch[:2000]] == [tok.decode([t % ENV for t in a]) for a in batch[:2000]]
         if batch is answers:  # a black castling solution move (O-O as e8g8 / e8c8) never scores: 3 benchmark puzzles
             fail = [i for i, x in enumerate(mine) if not x]
             assert len(fail) == 3 and all({"e8g8", "e8c8"} & set(st["gt"][i]) and "O-O" in d.task.decode(answers[i]) for i in fail)
+            assert out["score"].all() and (out["strict"] == out["score"]).all()
 
 
 def test_trace_rows_are_their_sft_examples(d, tok):
@@ -224,7 +227,7 @@ def test_scripted_decoder_follows_their_rollout(d):
 
 
 def test_strict_is_the_sft_traces_layout(d):
-    """well_formed (fastrl --reward strict): every SFT trace's response is; not one whose think block is never closed or
+    """well_formed (the score's layout): every SFT trace's response is; not one whose think block is never closed or
     closed twice, with a second move before a <call_env>, without the move, or with a move after the last <call_env>."""
     task = d.task
     x, plen = sft.joined(d.split("train")[:300], task.slot, d.prompt_len)

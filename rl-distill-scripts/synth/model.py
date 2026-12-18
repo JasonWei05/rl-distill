@@ -310,21 +310,24 @@ class Decoder:
     With a script (multi-turn tasks, see generate) prompts are right-padded to their lengths and every row follows
     verl's multi-turn rollout (generate_multi_turn_sequences): after each sampled call token (the config's env_token_id)
     the row is fed its next environment reply, one token per step, then samples again; it finishes at EOS, at its last
-    call, at a sampled pad (dropped), or once its sampled tokens reach `budget` or its context (prompt and every response
+    call, at a sampled pad (dropped; see keep_pad), or once its sampled tokens reach `budget` or its context (prompt and every response
     token) reaches `max_ctx`.
 
     keep_pad (scripted rows; chess, whose pad is its <bos>): a sampled pad is a token like any other instead, as in
     verl (get_response_mask keeps a pad id before the first EOS): the row goes on, the pad is fed back, counts towards
     the budget and comes back as pad + KEPT with its log-prob and entropy, a trained token (sampled_mask). Without it
     the row's end at a sampled pad is an action outside the loss: nothing lowers its probability directly, and RL runs
-    learned to take it mid-thought (2026-12-16)."""
+    learned to take it mid-thought (2026-12-16). With pad_ends too (user 2026-12-18) the kept pad ends its row, as an
+    <eos> does: a trained token that leaves the response unfinished, so it earns nothing."""
 
-    def __init__(self, model, max_new, mem_gb, budget=None, max_ctx=None, rows=False, admit=None, kernel=False, keep_pad=False):
+    def __init__(self, model, max_new, mem_gb, budget=None, max_ctx=None, rows=False, admit=None, kernel=False, keep_pad=False,
+                 pad_ends=False):
+        assert keep_pad or not pad_ends, "pad_ends is for a kept (trained) pad: without keep_pad a sampled pad ends the row already"
         self.m, self.R, self.budget, self.max_ctx = model, max_new, budget, max_ctx
         self.rows, self.admit, self.kernel = rows, admit, kernel
         self.held = None  # the row layout: the slots per row its last chunk held at most (_peak)
         self.eos, self.pad, self.call = model.c["eos_token_id"], model.c["pad_token_id"], model.c.get("env_token_id")
-        self.keep_pad = keep_pad
+        self.keep_pad, self.pad_ends = keep_pad, pad_ends
         self.slots = -(-max_new // SEG) * SEG  # response cache slots: segments end on multiples of SEG (aligned widths)
         self.kv_bytes = 2 * 2 * model.nl * model.kvh * model.d  # fp16 K and V of one token, all layers
         self.mem = mem_gb * 2 ** 30
@@ -525,7 +528,7 @@ class Decoder:
         forced = env[r, (calls - 1).clamp(0, K - 1), fpos.clamp(max=F - 1)]  # the reply being fed
         done |= ~forcing & ((count >= self.budget) | (pos + sr >= self.max_ctx))
         tok, logp, ent = sample(st["logits"], torch.empty_like(st["logits"]).exponential_(), done | forcing, self.pad)
-        if self.keep_pad:  # a sampled pad is live (trained) and the row goes on
+        if self.keep_pad:  # a sampled pad is live (trained); the row goes on, or with pad_ends ends there
             live = ~done & ~forcing
         else:
             live = ~done & ~forcing & (tok != self.pad)
@@ -540,6 +543,8 @@ class Decoder:
         done |= (live & (tok == self.eos)) | last
         idx = (rows, sr)
         kept = live & (tok == self.pad)  # keep_pad only: without it a live token is not the pad
+        if self.pad_ends:
+            done |= kept
         out["tok"].index_put_(idx, torch.where(forcing, forced + ENV, tok + KEPT * kept))  # tok is the pad where not live
         out["logp"].index_put_(idx, torch.where(live, logp, 0.0))
         out["ent"].index_put_(idx, torch.where(live, ent, 0.0))
