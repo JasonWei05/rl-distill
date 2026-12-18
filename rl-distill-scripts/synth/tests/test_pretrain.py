@@ -19,7 +19,7 @@ from transformers import AutoModelForCausalLM, Qwen3Config, Qwen3ForCausalLM
 import pretrain
 import sft
 from conftest import gpus
-from corpus import Corpus, build, games, packed
+from corpus import Corpus, build, games, packed, train_files
 from data import load_config
 from model import Qwen2, hf_config, init_weights, load_model
 from supervised import cosine_lr, wsd_lr
@@ -94,6 +94,22 @@ def test_build_resumes_and_extends(source, tmp_path):
     meta = build(cfg, str(tmp_path), load, workers=1)
     assert sorted(read) == list(range(12)) and len(meta["parts"]) == 3
     assert np.array_equal(Corpus(str(tmp_path)).parts[2], np.concatenate(source[10:12]))
+
+
+def test_build_skips_source_files(source, tmp_path):
+    """corpus.skip leaves source files out and the later files move up: the parts before the first skipped file are the
+    same arrays as without it, `files` counts the files kept."""
+    cfg = load_config(os.path.join(SYNTH, "configs", "chess_pretrain.yaml"))
+    cfg["corpus"].update(files=10, part_files=4)
+    plain = build(cfg, str(tmp_path / "plain"), lambda i: source[i], workers=1)
+    cfg["corpus"].update(files=7, skip=[[6, 7], [10, 10]])
+    read = []
+    meta = build(cfg, str(tmp_path / "skip"), lambda i: read.append(i) or source[i], workers=1)
+    kept = [2, 3, 4, 5, 8, 9, 11]
+    assert train_files(cfg["corpus"]) == kept and sorted(read) == [0, 1] + kept
+    c = Corpus(str(tmp_path / "skip"))
+    assert np.array_equal(c.parts[0], Corpus(str(tmp_path / "plain")).parts[0]) and meta["parts"][0] == plain["parts"][0]
+    assert np.array_equal(c.parts[1], np.concatenate([source[i] for i in (8, 9, 11)])) and len(c.parts) == 2
 
 
 def split(x):

@@ -1,0 +1,12 @@
+# The Lichess 2022 pretraining corpus for the runs past chess_tpp100's 41.4B tokens (user 2026-12-18: at least 100B
+# tokens, enough for the 200m at 500 tokens per non-embedding parameter, 101.45B; "drop duplicates").
+#   released  chess_tpp100's source (the paper authors' pretrain_v1_20b) to its end, without its 2,675 files that are
+#             byte-identical copies of earlier files (source indices 26,109-26,436 and 28,784-31,130: 3.05B tokens, by
+#             the sha256 of every file on the hub; chess_tpp100 holds them in parts 101-103 and 112-121, so its 410m
+#             read them twice): 44,413 files = 174 parts, about 50.9B tokens. The same validation games; parts 0-100
+#             (29.7B tokens) are chess_tpp100's arrays, so every run of up to that many tokens reads what it read.
+#   new       parts 174 on: the Lichess open database's 2022 games of the months the release does not cover, under
+#             the release's filters, without the games it already holds (datagen/lichess_corpus.py; its meta is under
+#             "lichess" in meta.json).
+corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
+         eos: 1, val_files: 2, files: 44413, part_files: 256, skip: [[26109, 26436], [28784, 31130]]}
