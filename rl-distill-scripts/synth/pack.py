@@ -94,10 +94,15 @@ class Packer:
         return True
 
     def start(self, job, gpus):
-        """The job's commands ([script, *args]: a synth script, paths relative to --root) in order, as one process."""
+        """The job's commands ([script, *args]: a synth script, paths relative to --root) in order, as one process. Its
+        job.log opens with them at every start (a relaunch, a retry): CMD <UTC time> CUDA_VISIBLE_DEVICES=<devices> and
+        the plan's commands, so a run dir says how its run was made."""
         cmd = " && ".join(shlex.join([sys.executable, os.path.join(HERE, c[0]), *c[1:]]) for c in job["cmds"])
         with open(os.path.join(self.path(job["run"]), "job.log"), "a") as log:
             devices = ",".join(str(self.ids[g]) for g in gpus)
+            log.write(f"CMD {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} CUDA_VISIBLE_DEVICES={devices} "
+                      + " && ".join(shlex.join(c) for c in job["cmds"]) + "\n")
+            log.flush()
             return subprocess.Popen(["bash", "-c", cmd], cwd=self.a.root, env={**os.environ, "CUDA_VISIBLE_DEVICES": devices},
                                     stdout=log, stderr=subprocess.STDOUT)
 

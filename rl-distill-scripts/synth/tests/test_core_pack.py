@@ -103,5 +103,9 @@ def test_gpu_ids_are_the_jobs_devices(fake_s3, tmp_path):
     assert r.returncode == 0 and r.stdout.count("JOB_DONE") == 2, r.stdout + r.stderr
     devices = {name: open(tmp_path / "root" / "runs" / name / "times").readline().split()[2] for name in ("two", "one")}
     assert devices == {"two": "1,2", "one": "6"}
+    # a run's job.log opens with how it was started: the time, its devices and the plan's commands
+    head = open(tmp_path / "root" / "runs" / "two" / "job.log").readline().split()
+    assert head[0] == "CMD" and len(head[1]) == 20 and head[1].endswith("Z") and head[2] == "CUDA_VISIBLE_DEVICES=1,2"
+    assert head[3:] == ["tests/fake_job.py", "--out", "runs/two", "--seconds", "0"]
     refused = run("2")
     assert refused.returncode == 1 and "AssertionError" in refused.stderr and "JOB_START" not in refused.stdout
