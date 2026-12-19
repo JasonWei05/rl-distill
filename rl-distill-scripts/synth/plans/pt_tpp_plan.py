@@ -31,6 +31,8 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
      the tokens'?
   18 round 17's sweeps with the lowest loss, or a cell within 0.5% of it, on an edge of the sweep (EDGES): the step or
      the rate past that edge.
+  19 the 20m at 20 again: round 18 moved its lowest loss to the new corner (8k tokens at 7.07e-4), so a step of 4k
+     (configs/chess_tpp100_b4.yaml) and the rates below.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -247,10 +249,19 @@ EDGES = {("20m", 20): {8: (-1, 3), 16: (-1, 0), 32: (0, 0)}, ("10m", 200): {64: 
          ("50m", 20): {16: (0, 2)}, ("5m", 500): {128: (5, 5)}}
 ROUNDS[18] = (6, {(size, 0, f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
                   for (size, tpp), rungs in EDGES.items() for rows, (first, last) in rungs.items()})
+# 2026-12-19: round 18 is in. The 10m at 200 (64k: 0.5272 at 4e-3, 0.5291 at 5.66e-3), the 5m at 500 (128k: 0.5619 at
+# 4e-3, 0.5631 at 5.66e-3) and the 50m at 20 (16k: 0.4923, 0.4934, 0.4962, over 0.5% above its 0.4896) are bracketed. The
+# 20m at 20 is not: 8k tokens: 0.5679 at 7.07e-4, 0.5704, 0.5720, 0.5836, 0.5891; 16k: 0.5761, 0.5706 at 1e-3, 0.5722: the
+# lowest loss is again at the smallest step and the lowest rate, and the best rate fell by a rung or more a halving
+# (about 1.1e-3 at 16k, 7e-4 or less at 8k). Round 19: 4k tokens from 2.5e-4 to 7.07e-4, and 8k at 3.54e-4 and 5e-4.
+EDGES2 = {("20m", 20): {4: (-4, -1), 8: (-3, -2)}}
+ROUNDS[19] = (6, {(size, 0, f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
+                  for (size, tpp), rungs in EDGES2.items() for rows, (first, last) in rungs.items()})
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
-# 18 rows of the 10m and 20m and the 5m's 10 rows are estimates)
-MINUTES, SLOW = {"5m": 5, "10m": 11.5, "20m": 24.5, "50m": 145}, {32000: 1.8, 16000: 3.2, 8000: 3.5}
+# 18 rows of the 10m and 20m and the 5m's 10 rows are estimates; 4,000 tokens: twice the steps of 8,000, where the 20m
+# at 20 tokens a parameter took 11.7 minutes)
+MINUTES, SLOW = {"5m": 5, "10m": 11.5, "20m": 24.5, "50m": 145}, {32000: 1.8, 16000: 3.2, 8000: 3.5, 4000: 5.5}
 
 
 @functools.lru_cache(maxsize=None)

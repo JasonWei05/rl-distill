@@ -1,0 +1,14 @@
+# chess_tpp100.yaml at a step of 4,000 tokens, for the 20m at 20 tokens a parameter (plans/pt_tpp_plan.py round 19: its
+# lowest loss there was at 8,000, the smallest step of rounds 17 and 18): the games that begin in 4,000 tokens of the
+# corpus order (1/128 of chess_tpp100's step) in 6 rows of 1024 (a step's games are up to 679 tokens over 4,000; 5 rows
+# hold every step of the 20m's 0.4091B tokens, checked step by step, 6 leave a row to spare), so a step is 4,000 of the
+# budget, those tokens are 102,275 steps and ~65% of the positions hold games. The same corpus order: chess_tpp100's
+# validation games and its first 2 parts (512 files, 0.587B tokens; the data dir is a copy of those arrays with this
+# config in meta.json).
+corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
+         eos: 1, val_files: 2, files: 512, part_files: 256}
+# chess_tpp100's recipe; the validation loss and the log every 1280 steps, the same tokens apart as chess_tpp100's every 10
+pretrain: {context: 1024, batch: 6, step_tokens: 4000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           val_every: 1280, saves: 10, log_every: 1280}
+# per size: a run's share of a GPU and its rows per forward (the whole step)
+pack: {pretrain: {20m: {share: 1.0, chunk: 6}}}

@@ -478,6 +478,28 @@ def test_pt_tpp_plan_edges():
     assert max(sum(T.hours(r[0], r[3], r[4]) for r in rs) for rs in T.pods(18).values()) < 2
 
 
+def test_pt_tpp_plan_edges_again():
+    """Round 19: the 20m at 20 tokens a parameter at a step of 4,000 tokens (6 rows, its own config: the 20m's budget
+    fits its two parts) from 2.5e-4 to 7.07e-4, and at 8,000 at 3.54e-4 and 5e-4: six runs no earlier round has, a pod each."""
+    import plan as base
+    from plans import pt_tpp_plan as T
+    runs = T.runs(19)
+    assert sorted((r[3], r[1]) for r in runs) == [*(("chess_tpp100_b4", lr) for lr in (2.5e-4, 3.54e-4, 5e-4, 7.07e-4)),
+                                                  ("chess_tpp100_b8", 3.54e-4), ("chess_tpp100_b8", 5e-4)]
+    assert all(r[0] == "20m" and r[2] == 0 and r[4] == 20 for r in runs) and not set(runs) & {*T.runs(17), *T.runs(18)}
+    c = base.config("chess_tpp100_b4")
+    same = lambda cfg: {k: v for k, v in cfg["pretrain"].items() if k not in ("batch", "step_tokens", "val_every", "log_every")}
+    assert same(c) == same(base.config("chess_tpp100_b8")) and c["pretrain"]["step_tokens"] == 4000 and c["pretrain"]["batch"] == 6
+    assert c["pretrain"]["val_every"] * 4000 == base.config("chess_tpp100")["pretrain"]["val_every"] * 512000
+    assert T.tokens("20m", 20) <= 293.5e6 * c["corpus"]["files"] // c["corpus"]["part_files"] and "20m" in c["pack"]["pretrain"]
+    plans = T.plans(19)
+    jobs = [j for p in plans.values() for j in p["jobs"]]
+    assert len(plans) == 6 and all(len(p["jobs"]) == 1 for p in plans.values())
+    assert "runs/chess_tpp100_b4/pretrain/20m_0.4091B_lr0.00025_s0" in {j["run"] for j in jobs}
+    train, export, _ = next(j for j in jobs if "b4" in j["run"])["cmds"]
+    assert value(train, "--chunk") == "6" and value(export, "--step") == "102275" and value(train, "--data") == "data/chess_tpp100_b4"
+
+
 def test_pt_tpp_plan(tmp_path, monkeypatch):
     """Pretraining at 100 tokens per non-embedding parameter: the budgets; round 0, seven rates sqrt-2 apart for the 5m ...
     100m (the 5m, 10m and 20m with two seeds); a job trains, exports its last checkpoint and runs the puzzles without CoT;
