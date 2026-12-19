@@ -15,6 +15,122 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; round 21 running)
+
+- **Goal** (user, 2026-12-18: "ok also run those batch size and lr sweeps"; "make a new claude artifact for all sweeps
+  that will help us determine the scaling law for lr and batch size in pretraining and if it extends to different
+  tokens per non embedding param"; "yes add any necessary sweeps"): the law of the 12-12 entry (step = 79.3k x
+  (N / 20.46M)^0.73 tokens, rate = 2.36e-3 x (N / 20.46M)^-0.20, N the non-embedding parameters) was fitted at 100
+  tokens per parameter only, where size, compute and tokens rise together. The 200M at 500 tokens per parameter
+  (101.5B tokens, the corpus entry below) needs a step and a rate. At k x 100 tokens per parameter, is a size's
+  optimum the size's (unchanged), the compute's (step x k^0.365, rate x k^-0.10) or the tokens' (step x k^0.73, rate x
+  k^-0.20)? In one number each: b and d, the exponents of tokens per parameter at fixed size (0, 0.365 or 0.73 for
+  the step; 0, -0.10 or -0.20 for the rate).
+- **Config**: chess_tpp100's recipe (warmup over 5% of the steps, cosine to 10% of the peak rate, weight decay 0.1, one
+  pass over a prefix of the corpus order), seed 0, one GPU a run. Eight sweeps of four steps by four rates (a factor 2
+  and sqrt 2 apart) around the size's optimum at 100: the 5m, 10m and 20m at 200 and 500 tokens per parameter (1.023B /
+  2.558B, 2.302B / 5.754B and 4.091B / 10.23B tokens), the 20m and 50m at 20 (0.4091B, 0.944B). Steps from 16k to 512k
+  tokens (configs `chess_tpp100_b<rows>` and chess_tpp100 itself), rates from 1e-3 to 4e-3. All within the first
+  10.3B tokens of the corpus order.
+- **Code** (all on `jiahaoz`): `plans/pt_tpp_plan.py` round 17 (`OFF`; commit 9a13f04a, test
+  `test_pt_tpp_plan_off_the_line`) and the rounds past the edges of its sweeps, each with a test
+  `test_pt_tpp_plan_edges*`: 18 (`EDGES`, a1b2fa14: the sweeps whose lowest loss, or a cell within 0.5% of it, is on an
+  edge), 19 (`EDGES2`, c3acc8fd: the 20m at 20 at a step of 4,000 tokens, new config `configs/chess_tpp100_b4.yaml`, 6
+  rows), 20 (`EDGES3`, 43c31d63: the 10m at 500), 21 (`EDGES4`, b2ad49a1: the 20m at 500). The rows of every step
+  config were checked to hold every step's games over the budgets it is run at (first-fit decreasing as
+  `corpus.packed`; the 32k step to 10.23B: at most 33 of its 34 rows).
+- **Scripts** (outside git): `figs/tpp500/launch_round.sh <round> <code ref>` (plans into `/tmp/synth/tpp500/plans/`,
+  one supervised pod a plan, ledger `figs/tpp500/ledger.jsonl`), `figs/tpp500/mk_step_data.sh <config>` (a step
+  config's data dir on S3: server-side copies of chess_tpp100's parts and a meta.json with the config),
+  `figs/tpp500/build_page.py` with `page_template.html` (the page; final losses through `figs/tpp100/collect.py`).
+- **Runs**: 164 = 128 (round 17, 24 pods `chess-tpp-r17-0..23`, launched 21:38Z) + 14 (round 18, 6 pods, 23:27Z, done
+  00:26Z) + 6 (round 19, 6 pods, 00:32Z, done 00:57Z) + 8 (round 20, 8 pods, 01:00Z, done 02:12Z) + 8 (round 21, 8
+  pods, 02:22Z), on borrowed GPUs; `runs/<config>/pretrain/<size>_<tokens>B_lr<rate>_s0`. No run failed; the borrowed
+  pods of round 17 were preempted at 23:46Z and 01:50Z and their runs resumed from their saves.
+- **Method**: a sweep's optimum is the geometric mean of the step and of the rate over its cells within 0.5% of its
+  lowest validation loss (as for the law; at 100: 5m 32k at 3.36e-3, 10m 52.5k at 2.56e-3, 20m 64k at 2.0e-3, 50m 149k
+  at 2.24e-3). b and d of a sweep = log(optimum / optimum at 100) / log(tokens per parameter / 100); pooled by least
+  squares through the origin; intervals from 2,000 redraws of every cell with the size's run-to-run sd at 100 (5m
+  0.0063, 10m 0.0043, 20m 0.0032, 50m 0.0008). The loss a rule gives up = the sweep's loss at the rule's step and rate
+  (interpolated in the grid) minus its lowest.
+- **Results** (2026-12-19 02:40Z; one seed a cell):
+
+  | sweep | runs | lowest loss (step, rate) | optimum | b | d | loss given up: unchanged / compute / tokens |
+  |---|---|---|---|---|---|---|
+  | 5m at 200 | 16 | 0.5848 (32k, 2e-3) | 32k at 2.38e-3 | 0.0 | -0.5 | 0.0037 / 0.0028 / 0.0030 |
+  | 5m at 500 | 17 | 0.5606 (64k, 2.83e-3) | 90.5k at 3.36e-3 | 0.65 | 0.0 | 0.0147 / 0.0019 / 0.0029 |
+  | 10m at 200 | 18 | 0.5272 (64k, 4e-3) | 80.6k at 4.0e-3 | 0.62 | 0.64 | 0.0053 / 0.0040 / 0.0043 |
+  | 10m at 500 | 24 | 0.5015 (256k, 4e-3) | 147k at 2.46e-3 | 0.64 | -0.03 | 0.0086 / 0.0048 / 0.0049 |
+  | 20m at 20 | 30 | 0.5679 (8k, 7.07e-4) | 10.1k at 8.9e-4 | 1.15 | 0.50 | 0.0175 / 0.0122 / 0.0115 |
+  | 20m at 200 | 16 | 0.4854 (128k, 2e-3) | 128k at 2.38e-3 | 1.0 | 0.25 | 0.0056 / 0.0038 / 0.0028 |
+  | 20m at 500 | 16 of 24 | 0.4707 (256k, 2e-3) | 256k at 1.89e-3 (provisional) | 0.86 | -0.04 | 0.0087 / 0.0037 / 0.0016 |
+  | 50m at 20 | 19 | 0.4896 (64k, 2.83e-3) | 45.3k at 2.0e-3 | 0.74 | 0.07 | 0.0095 / 0.0025 / 0.0030 |
+
+- **Fit** (all eight sweeps, the 20m at 500 provisional): b = 0.78 (68% 0.67 to 0.90, 95% 0.56 to 1.00): the step
+  follows the tokens (0.73 is inside the interval; 0 and 0.365 are outside). d = 0.10 (68% -0.03 to 0.17, 95% -0.12
+  to 0.27): the rate is about flat in tokens per parameter at fixed size; the tokens' -0.20 is outside the interval,
+  the compute's -0.10 at its lower end. The optima off the line miss the law by a factor 3.0 (rms) in the step when
+  it is written in size alone, 1.9 in compute and 1.4 in tokens; in the rate by 1.5, 1.6 and 1.7. Keeping the recipe
+  of 100 costs 0.004 to 0.018 loss; the step scaled by tokens 0.002 to 0.005 except at the 20m at 20 (0.012, where
+  the measured step is smaller still). Fitted for 500 tokens per parameter (the law at 100 x 5^b and x 5^d): 20m 279k
+  at 2.80e-3, 50m 513k at 2.37e-3, 100m 897k at 2.03e-3, 200m 1.49M at 1.77e-3 (unchanged: 423k at 1.49e-3; the
+  tokens' reading: 1.37M at 1.08e-3). The rate's part is weak.
+- **The 20m at 500** is not bracketed along its valley: the cells of equal step / rate^2 (64k at 1e-3, 128k at
+  1.41e-3, 256k at 2e-3, 512k at 2.83e-3) are 0.4711, 0.4734, 0.4707, 0.4709, level to a seed's 0.003, and the 512k
+  row still falls at its highest rate and the 64k row at its lowest. Round 21: 1,024k tokens a step
+  (`chess_tpp100_b1024`) at 2.83e-3, 4e-3 and 5.66e-3, 512k at 4e-3 and 5.66e-3, 64k at 7.07e-4, 32k at 7.07e-4 and
+  1e-3.
+- **Page**: https://claude.ai/artifact/KHr4WU7weFtcM3qkDqGkLM ("Batch and LR Scaling Law": the exponents with their
+  intervals, the optima against size, compute and tokens, the loss each rule gives up, every sweep's grid).
+- **Status (02:40Z)**: rounds 17 to 20 complete; round 21 (8 runs, about 2 h, its two 32k runs about 3.7 h) running.
+  Next: its results into the fit and the page, then the step and the rate for the runs at 500 tokens per parameter.
+
+## 2026-12-18 — chess pretraining corpus past the release: Lichess 2022 months for 100B+ tokens (released part on S3; the months running)
+
+- **Goal** (user, 2026-12-18: "let's get the extra lichess 2022 data with same filters ... at least 100B and enough for
+  200M to have 500 tokens per non embedding parameter"; "ok drop duplicates to have this"): a corpus of at least
+  101.45B training tokens (202.9M non-embedding parameters x 500) of the same kind as chess_tpp100's 41.4B.
+- **What the release holds** (survey, 2026-12-18): `chess-pre-to-post/pretrain_v1_20b` at revision 07dd1b70 is 47,090
+  files, 53.97B tokens, of which 2,675 files (3.05B tokens; source indices 26,109-26,436 and 28,784-31,130, by the
+  sha256 of every file on the hub) are byte-identical copies of earlier files. chess_tpp100 built files 2-36,097 (141
+  parts, 41.36B tokens, 182.5M games) and holds the copies in parts 101-103 and 112-121, so only the 410m read them.
+  The corpus is ordered in month blocks, not shuffled (0-10.3B February / March / September, 10.6-20.9B November /
+  December, 21.2-25.6B January, then lower-rated February / September, June / August; April, May and July absent),
+  and every run is one pass over a prefix: the models up to the 100m saw only the first block. Only the June / August
+  block (28.5B-41.4B) leaves out the games that reach a released puzzle position.
+- **Corpus `chess_l22`** (`configs/chess_l22.yaml`):
+  - released part: the source to its end without the 2,675 copies (`corpus.skip`): 44,413 files = 174 parts =
+    50,918,234,734 training tokens, 225,036,974 games (224,022,771 distinct). Parts 0-100 (29,689,969,708 tokens) are
+    chess_tpp100's arrays byte for byte (part 100 rebuilt from the source and compared), so every model up to the 200m
+    at 100 tokens per parameter is still an exact prefix. On S3 since 21:20Z:
+    `s3://scale-ml/genai/rl-distill/synth/data/chess_l22/` (val.npy, train-0000..0173, meta.json).
+  - new part, from part 174 on: the 2022 games of the Lichess open database (CC0) in the months the release does not
+    cover or covers in part: January, March, April, May, July, September (178.2 GB compressed, about 551M games), under
+    the release's filters as read off the corpus: no "bullet" in the event, both players rated 800-2999, a movetext of
+    at least 49 characters, standard chess; without the games that reach a released puzzle position (the position or
+    the one after the trigger move; slightly stricter than the release) and without the games the corpus already holds
+    (blake2b-64 of a game's token bytes against `hashes_l22.npy`).
+- **Code** (commit 4be232f2 on `jiahaoz`): `datagen/lichess_corpus.py` (`hashes`: the corpus's game hashes; `month`:
+  one month's dump streamed from Lichess into shards of kept games; `assemble`: the months' shards into parts after
+  the corpus's last, with the ratings); `corpus.py` (`corpus.skip`, a build keeps the parts added after the source's);
+  tests `tests/test_core_lichess_corpus.py` (7) and one in `tests/test_pretrain.py`. Acceptance on 200,000 games of
+  2022-06-01, a day the release covers: 99.975% of the kept games are corpus games and 99.982% of that day's corpus
+  games are reproduced.
+- **Runs** (devbox CPUs, nice 10, 10 workers a month; everything local under `/tmp/jw_chess_corpus2022/`): five months
+  since 20:32Z (Lichess serves five transfers an address, a sixth gets HTTP 429; a transfer is about 1 MB/s, so a
+  month is about 7 hours); May starts when one of them ends (`start_may.sh`). Finished shards go to
+  `s3://scale-ml/genai/rl-distill/synth/chess/corpus22/months/<month>/` and are deleted locally once S3 lists them at
+  the same size (`move_shards.sh`).
+- **Disk incident (21:05Z)**: the rebuild of the released part filled the shared `/tmp` at 5.4 GB a minute (85 GB of
+  source cache and 51 GB of output; another session raised it). The cache was deleted as parts completed and the
+  corpus moved to S3; since then nothing large stays on the devbox disk.
+- **Status (2026-12-19 02:20Z)**: the five months are at about 24.5 GB of their dumps each: 378M games read, 170.6M
+  kept (January 24.2M, March 31.6M, April 44.4M, July 45.6M, September 24.9M), 84 shards (40.4 GB) on S3; May has not
+  started. Next: `assemble` from part 174, the upload of the new parts, the ratings and meta.json to `data/chess_l22`,
+  and the check that the training tokens are at least 101.45B. Open with the user: a global shuffle of the combined
+  corpus (it would end the prefix comparability with the existing models), and adding the B3 puzzle positions to the
+  position filter.
+
 ## 2026-12-16 — chess rounded-law ladders: the 8,192-rollout rung for the 20M and 50M (launched)
 
 - **Goal** (user, 2026-12-16): the 20M's best run is the ladder's largest batch (4,096 rollouts per update) on every
