@@ -35,6 +35,8 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
      (configs/chess_tpp100_b4.yaml) and the rates below.
   20 the 10m at 500: with three of its four steps in, its lowest loss is at the largest step and the highest rate
      (EDGES3): a step of 512k, and the rates past the ends of its rows.
+  21 the 20m at 500: its lowest loss is inside the sweep, but the cells at both ends of the diagonal are level with it
+     and their rows still falling there (EDGES4): a step of 1,024k, and the steps and rates past both ends.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -268,6 +270,16 @@ ROUNDS[19] = (6, {(size, 0, f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(f
 EDGES3 = {("10m", 500): {512: (3, 6), 256: (5, 6), 128: (0, 0), 64: (0, 0)}}
 ROUNDS[20] = (8, {(size, 0, CONFIG if rows == 512 else f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
                   for (size, tpp), rungs in EDGES3.items() for rows, (first, last) in rungs.items()})
+# 2026-12-19: round 20 is in and brackets the 10m at 500 (512k: 0.5149, 0.5103, 0.5077 at 5.66e-3, 0.5106; 256k: 0.5015
+# at 4e-3, 0.5019, 0.5083; 128k and 64k at 1e-3: 0.5092, 0.5104). The 20m at 500, 15 of its 16 runs in: 64k: 0.4711 at
+# 1e-3, 0.4758, 0.4794; 128k: 0.4734, 0.4734, 0.4742, 0.4769; 256k: 0.4743, 0.4719, 0.4707 at 2e-3, 0.4713; 512k: 0.4797,
+# 0.4746, 0.4726, 0.4709 at 2.83e-3. Its lowest loss is inside, but the cells of equal step / rate^2 (64k at 1e-3, 128k
+# at 1.41e-3, 256k at 2e-3, 512k at 2.83e-3) are 0.4711, 0.4734, 0.4707, 0.4709: level to a seed's 0.003 from one corner
+# to the other, the 512k row still falling at its highest rate and the 64k row at its lowest. Round 21: 1,024k tokens
+# (chess_tpp100_b1024) from 2.83e-3 to 5.66e-3, 512k at 4e-3 and 5.66e-3, 64k at 7.07e-4, 32k at 7.07e-4 and 1e-3.
+EDGES4 = {("20m", 500): {1024: (3, 5), 512: (4, 5), 64: (-1, -1), 32: (-1, 0)}}
+ROUNDS[21] = (8, {(size, 0, CONFIG if rows == 512 else f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
+                  for (size, tpp), rungs in EDGES4.items() for rows, (first, last) in rungs.items()})
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates; 4,000 tokens: twice the steps of 8,000, where the 20m

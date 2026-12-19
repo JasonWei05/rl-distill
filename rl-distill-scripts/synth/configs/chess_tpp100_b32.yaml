@@ -4,7 +4,7 @@
 # ~92% of its positions hold games. For plans/pt_tpp_plan.py's round 7 (is a smaller step than round 5's better still?).
 # The same corpus order: chess_tpp100's validation games and its first 35 parts (8,960 files, 10.28B tokens; 8 parts,
 # 2.35B tokens, until 2026-12-18: round 17's 10m at 500 tokens a parameter reads 5.75B; 34 rows hold every step's games
-# of that prefix too, checked step by step).
+# of that prefix too, checked step by step; so they do to 10.23B, round 21's 20m at 500: at most 33 rows a step).
 corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
          eos: 1, val_files: 2, files: 8960, part_files: 256}
 # chess_tpp100's recipe; the validation loss and the log every 160 steps, the same tokens apart as chess_tpp100's every 10
