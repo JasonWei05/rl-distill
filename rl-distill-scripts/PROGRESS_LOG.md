@@ -15,6 +15,62 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 running); then the SFT trace-length ablation
+
+- **Goal** (user, 2026-12-19, in order): "ok let's pretrain all of these models at 500 token per non embedding param"
+  (at the standard step and rate of the entry below, rounded); "let's not do the 400M anymore ... just focus on the up
+  to 200M pretrains. Once 200M pretrain is done, we want to generate SFT data with it. I want to ablate a few different
+  settings to try some short lengths, about 1/2 and 1/4 the current length. So generate 3 datasets like what we
+  currently have and do the SFT the pretrained 5M, 10M, 20M, 50M, 100M, 200M models with that data and our fixes like no
+  eos loss mask. Then eval all models, mainly to compare how the cot length affects performance"; "ideally all data
+  comes from the same distribution, meaning it should be shuffled and we also extract some smaller val dataset"; "we
+  just want the 100B + tokens in general from this general distribution of lichess games"; "once we have all the data
+  shuffle the data, rebuild to be pretraining corpus with train and val, train all models, then do the SFT ablations
+  and eval them using the 200M final pretrain."
+- **Corpus `chess_l22s`** (`configs/chess_l22s.yaml`; `s3://scale-ml/genai/rl-distill/synth/data/chess_l22s/`): every
+  game of chess_l22's released parts (225,027,054 games, 50.918B tokens: the release without its 2,675 repeated files)
+  and of the months' shards (January, March, April, July, September whole; May's first 11 shards, days 1 to 12,
+  22.0M games, 4.987B tokens: its build was stopped once the total passed what the 200m needs), each once, in one
+  random order (seed 0). 1,349,007 games that repeat an earlier one move for move and 46 games of chess_l22's
+  validation set were left out. Result: validation set = the first 10,000 games of the order (2,263,948 tokens: 4,844
+  from the release, 797 / 895 / 1,117 / 475 / 1,184 / 688 from January / March / April / May / July / September);
+  training = 466,423,985 games, 105,824,811,373 tokens in 361 parts of 293.14M (224.0M games from the release, 40.2M,
+  40.0M, 52.4M, 22.0M, 55.7M, 32.2M from the months). `val_released.npy` is chess_l22's validation set (2,294,009
+  tokens), in none of the parts: a loss on it compares with the models before this corpus. Lost by the shuffle: a
+  model is no longer a prefix-continuation of the chess_tpp100 models, and the law was fitted on the release's first
+  block (not re-verified on the mix).
+- **Code** (on `jiahaoz`): `datagen/lichess_corpus.py shuffle` (ae8e41b5, 66327336; test `test_shuffle`),
+  `datagen/cot_gen.py assemble --rollouts K` (589aef3c; test `test_assemble_keeps_fewer_lines_a_candidate`),
+  `plans/pt_tpp_plan.py` `standard()`, rounds 22 and 23 (d8e246f8, ae8e41b5; tests `test_pt_tpp_plan_standard`,
+  `_bases`, `_bases_shuffled`), configs `chess_l22s` (512 rows a step) and `chess_l22s_b64`, `_b128`, `_b256`,
+  `_b1024`. d8e246f8 also fixed `pods()`: a run on several GPUs lost its tokens per parameter and fell back to 100 (a
+  test caught it before the launch).
+- **How the corpus was built**: the shuffle holds every token in memory (106 GB) and writes as many. On the devbox it
+  stalled (the box had 1.1 TB of shared memory in use; new memory came at 0.12 GB/s), so it ran as a job on a
+  2-GPU ScaleTrain pod for its 384 Gi of RAM (TAG `chess-l22s-shuffle`, plan
+  `/tmp/synth/tpp500/plans/l22s/chess-l22s-shuffle.json`: data chess_l22, inputs `chess/corpus22/months`, run dir
+  `data/chess_l22s`): 9 minutes (06:11Z to 06:20Z). The step configs' data dirs are server-side copies
+  (`figs/tpp500/mk_step_data_l22s.sh <config>`).
+- **Rows**: every step config's rows hold every step of its runs (first-fit decreasing as `corpus.packed`, from the
+  parts' game lengths; scratch `extract_lens.py` and `check_rows_lens.py`, whose step grouping was checked equal to
+  `pretrain.Games`'s): 64 rows to 2.558B tokens (5,043 of the 39,968 steps fill all 64), 128 to 10.23B (at most 127
+  used), 256 to 23.6B (252), 512 to 50.74B (503), 1,024 to 101.5B (1,005).
+- **Rounds**: 22 (the 50m and 100m in the corpus as released, `chess-tpp-r22-*`, launched 05:07Z) was stopped at 05:42Z,
+  1.0B and 1.2B tokens in, when the user asked for one distribution (jobs cancelled by id; `runs/chess_l22*/pretrain/`
+  are dead ends). 23: the six models on the shuffled corpus, launched 06:27Z
+  (`figs/tpp500/launch_round.sh 23 92b83a09`, DEADLINE_HOURS=72; borrowed GPUs, priority high): `chess-tpp-r23-3` the 5m
+  (64k at 2.83e-3, 2.558B tokens), `-2` the 10m (128k at 2e-3, 5.754B), `-1` the 20m (128k at 2e-3, 10.23B), `-0` the 50m
+  (256k at 2e-3, 23.6B), one GPU each; `chess-tpp-r23-100m-lr0p00141-l22s` (512k at 1.41e-3, 50.74B, 2 GPUs);
+  `chess-tpp-r23-200m-lr0p00141-b1024` (1,024k at 1.41e-3, 101.5B, 8 GPUs). Runs
+  `runs/<config>/pretrain/<size>_<tokens>B_lr<rate>_s0`; estimated 0.4 h, 1 h, 2 h, 12 h, 20 h and 20 h.
+- **Next** (the user's go covers it): when the 200m is done, `copy_base.sh` the six runs to `chess/bases_pt/`,
+  `plans/cot_gen_plan.py` with the 200m (the same 40k + 937 puzzles, 8 candidates x 10 rollouts), three trace sets from
+  those samples (`cot_gen.py assemble`: all lines, `--rollouts 4`, about half the thinking, `--rollouts 2`, about a
+  quarter; on the cot410tpp samples 65, 30 and 15 lines a trace, 100%, 46% and 23% of the thinking's 1,111 tokens),
+  three datasets (as `chess_cot410tpp_full_noinj`: full solution-line answers, no `<eos>` in the loss), the SFT of the
+  six bases on each at the base's pretraining rate with its evaluation curve (`plans/sft_plan_cot410.py`), and the
+  comparison of pass@1 / pass@16 by size and trace length.
+
 ## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
 
 - **Goal** (user, 2026-12-18: "ok also run those batch size and lr sweeps"; "make a new claude artifact for all sweeps
