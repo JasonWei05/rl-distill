@@ -100,3 +100,34 @@ def test_assemble_rewrites_the_answers(tmp_path):
             trace = got["cot_by_method"]["trajectory_sep"]["cot_format_no_labels"]
             assert trace == row[v].split(" </T>")[0] + " </T>" + want and got["moves_list"] == PUZZLE["moves_list"]
             assert json.load(open(f"{out}_{v}/val-000.json")) == {"results": []}
+
+
+
+def test_assemble_keeps_fewer_lines_a_candidate(tmp_path):
+    """assemble --rollouts K keeps at most K of each candidate's lines, in their order (so two K nest), with the answer
+    and the candidates' order unchanged; the injected solution line stays; the stats count the kept lines."""
+    a, b, c = (["Ng5xf7", "Ng5xf7 Ke8xf7", "Ng5xf7 Ke8xf7 Qd1f3+", "Ng5xf7 Ke8xf7 Bc4xd5+"], ["Bc4xd5", "Bc4xd5 Qd8xd5", "Bc4xd5 Qd8xg5"],
+               ["Pd2d4"])
+    trace = lambda groups: "<T> " + " <sep> ".join(line for g in groups for line in g) + " </T>" + PUZZLE["answer"]
+    row = {**{k: PUZZLE[k] for k in ("index", "split", "band", "rating", "pgn", "moves_list")}, "noinj": trace([b, a, c]),
+           "inj": trace([c, a, b]), "stats": {"lines_inj": 8, "lines_noinj": 8, "plies_noinj": [1, 2, 2, 1, 2, 3, 3, 1], "cands": 3}}
+    os.makedirs(tmp_path / "gen" / "shard-00")
+    with open(tmp_path / "gen" / "shard-00" / "gen.jsonl", "w") as f:
+        f.write(json.dumps(row) + "\n")
+    got = {}
+    for k in (0, 2, 1):
+        out = str(tmp_path / f"k{k}" / "set")
+        os.makedirs(tmp_path / f"k{k}")
+        cot_gen.assemble(argparse.Namespace(gen=str(tmp_path / "gen"), out=out, answers="line", pylib=PYLIB, rollouts=k))
+        got[k] = {v: json.load(open(f"{out}_{v}/train-000.json"))["results"][0]["cot_by_method"]["trajectory_sep"]["cot_format_no_labels"]
+                  for v in ("inj", "noinj")}
+        (stats,) = json.load(open(f"{out}_stats.json"))
+        if k:
+            assert (stats["stats"]["lines_noinj"], stats["stats"]["rollouts_kept"], stats["stats"]["cands"]) == ([0, 3, 5][k], k, 3)
+            assert stats["stats"]["plies_noinj"] == [[], [1, 1, 1], [1, 2, 1, 2, 1]][k]
+    body = lambda t: t.split(" </T>")[0][4:].split(" <sep> ")
+    assert all(t.endswith(" </T>" + LINE) for g in got.values() for t in g.values())
+    assert body(got[0]["noinj"]) == b + a + c and body(got[2]["noinj"]) == b[:2] + a[:2] + c and body(got[1]["noinj"]) == [b[0], a[0], c[0]]
+    # the full solution line (the third of its candidate's lines) stays in the injected variant, in the last kept place
+    assert body(got[2]["inj"]) == c + [a[0], SOLUTION] + b[:2] and body(got[1]["inj"]) == c + [SOLUTION] + [b[0]]
+    assert set(body(got[1]["noinj"])) < set(body(got[2]["noinj"])) < set(body(got[0]["noinj"]))

@@ -19,6 +19,9 @@ Per puzzle (the game up to the solver's first move, and the solution line):
               --answers released: exactly as in the released trace of the same puzzle (the sets cot410 and cot410tpp).
               assemble --answers line also rewrites the answers of rows generated with the released ones (the samples,
               the thinking, are the same)
+              assemble --rollouts K: the same traces with at most K of each candidate's lines (user 2026-12-19: does
+              the thinking's length matter? 4 gives about half the full trace's thinking, 2 about a quarter; 65, 30
+              and 15 lines a trace on the cot410tpp samples), the answer unchanged
 Two variants from the same samples:
   inj   (their --inject_answer) the solution's first move is always a candidate (it replaces a random one, with its own
         10 rollouts, when the model did not sample it) and the full solution line is one of its lines
@@ -298,10 +301,30 @@ def gen(a):
     json.dump({"puzzles": len(done) + len(puzzles), "seconds": time.time() - t0}, open(os.path.join(a.out, "DONE"), "w"))
 
 
+def shortened(trace, k, keep=None):
+    """A trace with at most k of each candidate's lines. Its lines are grouped by candidate (their first move) and
+    shuffled within one, so a candidate's first k are a uniform sample of its distinct lines, and the traces of two k
+    are nested. `keep` (a line: the injected solution line) takes the place of its candidate's last kept line when it is
+    not among them."""
+    body, answer = trace.split(" </T>", 1)
+    assert body.startswith("<T> ") and k >= 1
+    groups = {}
+    for line in body[4:].split(" <sep> "):
+        groups.setdefault(line.split(" ", 1)[0], []).append(line)
+    out = []
+    for own in groups.values():
+        head = own[:k]
+        if keep in own and keep not in head:
+            head[-1] = keep
+        out += head
+    return "<T> " + " <sep> ".join(out) + " </T>" + answer
+
+
 def assemble(a):
     rows = [json.loads(l) for p in sorted(glob.glob(os.path.join(a.gen, "*", "gen.jsonl"))) for l in open(p)]
     assert len({r["index"] for r in rows}) == len(rows)
-    if a.answers == "line":  # the rows of a set generated with the released answers get the full lines' too
+    rollouts = getattr(a, "rollouts", 0)
+    if a.answers == "line" or rollouts:
         sys.path.insert(0, a.pylib)
         sys.path.insert(0, SYNTH)
         import chess
@@ -310,11 +333,21 @@ def assemble(a):
         changed = 0
         for r in rows:
             board = chess.pgn.read_game(io.StringIO(r["pgn"])).end().board()
-            answer = line_answer(solution(chess, _lan_word, board, r["moves_list"][1:]))
-            changed += r["noinj"].split("</T>", 1)[1] != answer
-            for v in ("inj", "noinj"):
-                r[v] = r[v].split("</T>", 1)[0] + "</T>" + answer
-        print("answers: the full solution lines;", changed, "of", len(rows), "rows had another answer")
+            sol = solution(chess, _lan_word, board, r["moves_list"][1:])
+            if a.answers == "line":  # the rows of a set generated with the released answers get the full lines' too
+                answer = line_answer(sol)
+                changed += r["noinj"].split("</T>", 1)[1] != answer
+                for v in ("inj", "noinj"):
+                    r[v] = r[v].split("</T>", 1)[0] + "</T>" + answer
+            if rollouts:  # shorter thinking from the same samples: at most `rollouts` lines a candidate
+                r["inj"], r["noinj"] = shortened(r["inj"], rollouts, " ".join(sol)), shortened(r["noinj"], rollouts)
+                count = lambda t: [len(line.split()) for line in t.split(" </T>", 1)[0][4:].split(" <sep> ")]
+                r["stats"] = {**r["stats"], "lines_inj": len(count(r["inj"])), "lines_noinj": len(count(r["noinj"])),
+                              "plies_noinj": count(r["noinj"]), "rollouts_kept": rollouts}
+        if a.answers == "line":
+            print("answers: the full solution lines;", changed, "of", len(rows), "rows had another answer")
+        if rollouts:
+            print(f"thinking: at most {rollouts} lines a candidate; {sum(r['stats']['lines_noinj'] for r in rows) / len(rows):.1f} lines a trace (noinj)")
     for v in ("inj", "noinj"):
         d = f"{a.out}_{v}"
         os.makedirs(d, exist_ok=True)
@@ -346,6 +379,9 @@ if __name__ == "__main__":
     ap.add_argument("--answers", choices=["line", "released"], default="line",
                     help="gen, assemble: a trace's answer is the puzzle's full solution line (up to 6 solver moves), or "
                          "the released trace's (which stops after the 4th reply); assemble released: the rows' as generated")
+    ap.add_argument("--rollouts", type=int, default=0,
+                    help="assemble: keep at most this many lines of each candidate (default: all, up to 10): shorter "
+                         "thinking from the same samples, nested for two values (shortened())")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
