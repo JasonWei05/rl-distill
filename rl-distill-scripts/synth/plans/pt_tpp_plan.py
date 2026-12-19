@@ -323,7 +323,8 @@ ROUNDS[22] = (1, {("50m", 0, "chess_l22_b256", 500): [RUNG(2)], ("100m", 0, "che
 # 200m's step, 762k against 724k; the 10m's, 93.8k against 90.5k). All six in the shuffled Lichess 2022 corpus
 # (configs/chess_l22s.yaml, 512 rows a step, and chess_l22s_b<rows>.yaml; datagen/lichess_corpus.py shuffle), with
 # chess_tpp100's recipe and a validation every 20.48M tokens. Round 23: the six runs, the 5m to the 50m a one-GPU pod
-# each, the 100m on 2 GPUs, the 200m on 8.
+# each, the 100m on 2 GPUs, the 200m on 8. (The corpus: 105.82B training tokens, 466.4M games, in 361 parts; the rows
+# of every step config hold every step of its runs.)
 BASES = {"5m": 500, "10m": 500, "20m": 500, "50m": 500, "100m": 500, "200m": 500}
 L22 = lambda rows: "chess_l22s" if rows == 512 else f"chess_l22s_b{rows}"  # the shuffled corpus's config of a step
 

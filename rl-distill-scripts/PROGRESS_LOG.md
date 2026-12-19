@@ -15,7 +15,7 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
-## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; round 21 running)
+## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
 
 - **Goal** (user, 2026-12-18: "ok also run those batch size and lr sweeps"; "make a new claude artifact for all sweeps
   that will help us determine the scaling law for lr and batch size in pretraining and if it extends to different
@@ -45,7 +45,7 @@ where they live), results (numbers with units) and status. Dates and times are U
   `figs/tpp500/build_page.py` with `page_template.html` (the page; final losses through `figs/tpp100/collect.py`).
 - **Runs**: 164 = 128 (round 17, 24 pods `chess-tpp-r17-0..23`, launched 21:38Z) + 14 (round 18, 6 pods, 23:27Z, done
   00:26Z) + 6 (round 19, 6 pods, 00:32Z, done 00:57Z) + 8 (round 20, 8 pods, 01:00Z, done 02:12Z) + 8 (round 21, 8
-  pods, 02:22Z), on borrowed GPUs; `runs/<config>/pretrain/<size>_<tokens>B_lr<rate>_s0`. No run failed; the borrowed
+  pods, 02:22Z, done 05:46Z), on borrowed GPUs; `runs/<config>/pretrain/<size>_<tokens>B_lr<rate>_s0`. No run failed; the borrowed
   pods of round 17 were preempted at 23:46Z and 01:50Z and their runs resumed from their saves.
 - **Method**: a sweep's optimum is the geometric mean of the step and of the rate over its cells within 0.5% of its
   lowest validation loss (as for the law; at 100: 5m 32k at 3.36e-3, 10m 52.5k at 2.56e-3, 20m 64k at 2.0e-3, 50m 149k
@@ -53,7 +53,7 @@ where they live), results (numbers with units) and status. Dates and times are U
   squares through the origin; intervals from 2,000 redraws of every cell with the size's run-to-run sd at 100 (5m
   0.0063, 10m 0.0043, 20m 0.0032, 50m 0.0008). The loss a rule gives up = the sweep's loss at the rule's step and rate
   (interpolated in the grid) minus its lowest.
-- **Results** (2026-12-19 02:40Z; one seed a cell):
+- **Results** (2026-12-19 05:56Z, all 164 runs; one seed a cell):
 
   | sweep | runs | lowest loss (step, rate) | optimum | b | d | loss given up: unchanged / compute / tokens |
   |---|---|---|---|---|---|---|
@@ -63,27 +63,43 @@ where they live), results (numbers with units) and status. Dates and times are U
   | 10m at 500 | 24 | 0.5015 (256k, 4e-3) | 147k at 2.46e-3 | 0.64 | -0.03 | 0.0086 / 0.0048 / 0.0049 |
   | 20m at 20 | 30 | 0.5679 (8k, 7.07e-4) | 10.1k at 8.9e-4 | 1.15 | 0.50 | 0.0175 / 0.0122 / 0.0115 |
   | 20m at 200 | 16 | 0.4854 (128k, 2e-3) | 128k at 2.38e-3 | 1.0 | 0.25 | 0.0056 / 0.0038 / 0.0028 |
-  | 20m at 500 | 16 of 24 | 0.4707 (256k, 2e-3) | 256k at 1.89e-3 (provisional) | 0.86 | -0.04 | 0.0087 / 0.0037 / 0.0016 |
+  | 20m at 500 | 24 | 0.4706 (64k, 7.07e-4) | 210k at 1.64e-3 | 0.74 | -0.12 | 0.0088 / 0.0038 / 0.0017 |
   | 50m at 20 | 19 | 0.4896 (64k, 2.83e-3) | 45.3k at 2.0e-3 | 0.74 | 0.07 | 0.0095 / 0.0025 / 0.0030 |
 
-- **Fit** (all eight sweeps, the 20m at 500 provisional): b = 0.78 (68% 0.67 to 0.90, 95% 0.56 to 1.00): the step
-  follows the tokens (0.73 is inside the interval; 0 and 0.365 are outside). d = 0.10 (68% -0.03 to 0.17, 95% -0.12
-  to 0.27): the rate is about flat in tokens per parameter at fixed size; the tokens' -0.20 is outside the interval,
-  the compute's -0.10 at its lower end. The optima off the line miss the law by a factor 3.0 (rms) in the step when
-  it is written in size alone, 1.9 in compute and 1.4 in tokens; in the rate by 1.5, 1.6 and 1.7. Keeping the recipe
-  of 100 costs 0.004 to 0.018 loss; the step scaled by tokens 0.002 to 0.005 except at the 20m at 20 (0.012, where
-  the measured step is smaller still). Fitted for 500 tokens per parameter (the law at 100 x 5^b and x 5^d): 20m 279k
-  at 2.80e-3, 50m 513k at 2.37e-3, 100m 897k at 2.03e-3, 200m 1.49M at 1.77e-3 (unchanged: 423k at 1.49e-3; the
-  tokens' reading: 1.37M at 1.08e-3). The rate's part is weak.
-- **The 20m at 500** is not bracketed along its valley: the cells of equal step / rate^2 (64k at 1e-3, 128k at
-  1.41e-3, 256k at 2e-3, 512k at 2.83e-3) are 0.4711, 0.4734, 0.4707, 0.4709, level to a seed's 0.003, and the 512k
-  row still falls at its highest rate and the 64k row at its lowest. Round 21: 1,024k tokens a step
-  (`chess_tpp100_b1024`) at 2.83e-3, 4e-3 and 5.66e-3, 512k at 4e-3 and 5.66e-3, 64k at 7.07e-4, 32k at 7.07e-4 and
-  1e-3.
+- **Fit** (all eight sweeps): b = 0.76 (68% 0.64 to 0.89, 95% 0.52 to 1.01): at a fixed size the best step follows
+  the tokens (0.73 is inside the interval; 0 and the compute's 0.365 are outside). d = 0.09 (68% -0.04 to 0.16, 95%
+  -0.14 to 0.26): the rate is about flat in tokens per parameter; the tokens' -0.20 is outside the interval, the
+  compute's -0.10 inside. The optima off the line miss the law by a factor 3.0 (rms) in the step when it is written
+  in size alone, 1.9 in compute and 1.4 in tokens; in the rate by 1.5, 1.6 and 1.7. Fitted for 500 tokens per
+  parameter (the law at 100 x 5^b and x 5^d): 20m 269k at 2.73e-3, 50m 495k at 2.31e-3, 100m 865k at 1.98e-3, 200m
+  1.44M at 1.72e-3 (the compute's reading: 762k at 1.27e-3; the tokens': 1.37M at 1.08e-3; unchanged: 423k at 1.49e-3).
+- **But the loss is flat around the optimum**, so the rules differ little in what they cost. One formula from the
+  law's line (not from each size's own optimum), scored in every sweep (scratch `one_formula.py` on
+  `build_page.py`'s grid interpolation), loss above the sweep's lowest: at 200 and 500 tokens per parameter the law
+  continued in the compute gives up 0.0031 on average (0.0013 to 0.0049), continued in the tokens 0.0025 (to
+  0.0048), the tokens' step with the size's rate 0.0028 (to 0.0063), the exponents fitted to these very sweeps 0.0031
+  (to 0.0063), the recipe of 100 unchanged 0.0075 (to 0.0129); a seed moves a cell by 0.003 to 0.006. On the 100 line
+  the law itself gives up 0.0006 to 0.0018. At 20 tokens per parameter every rule is worse for the 20m (0.0139 the
+  compute, 0.0089 the fitted exponents) and fine for the 50m (0.0030).
+- **The 20m at 500**, complete: 32k: 0.4747, 0.4774 (at 7.07e-4, 1e-3); 64k: 0.4706 (7.07e-4), 0.4711, 0.4758, 0.4794,
+  0.4854; 128k: 0.4734, 0.4734, 0.4742, 0.4769; 256k: 0.4743, 0.4719, 0.4707 (2e-3), 0.4714; 512k: 0.4797, 0.4746,
+  0.4726, 0.4709 (2.83e-3), 0.4737, 0.4744; 1,024k: 0.4804, 0.4818, 0.4760 (2.83e-3 to 5.66e-3). A valley level to
+  0.0003 from 64k at 7.07e-4 to 512k at 2.83e-3 (a factor of 8 in the step, the rate about its square root), closed at
+  32k (0.004 worse) and at 1,024k (0.005 worse).
+- **Decision (user, 2026-12-19: "I want to standardize on one way to calculate batch size and lr. since deepseek did
+  compute, if using compute for us works well we should just follow that"; "and we should do the rounding")**: one
+  formula for every run, the law continued in the compute C = parameters x tokens and rounded as the rounded law was:
+  step = 79.3k x (C / C0)^0.365 tokens to the nearest power of two, rate = 2.36e-3 x (C / C0)^-0.10 to the nearest
+  sqrt-2 rung (C0: the 20m at 100 tokens per parameter). `plans/pt_tpp_plan.py` `standard(size, budget)`, test
+  `test_pt_tpp_plan_standard`: at 100 it is the rounded law's recipes; at 500: 5m 64k at 2.83e-3, 10m and 20m 128k at
+  2e-3, 50m 256k at 2e-3, 100m 512k at 1.41e-3, 200m 1,024k at 1.41e-3. The rounded cells that the sweeps hold are
+  0.0000 to 0.0036 above their sweep's lowest (5m at 500: the lowest itself; 10m at 500: 0.0022; 20m at 500: 0.0036).
+  Not tested: any size above the 20m at 500, anything outside 20 to 500 tokens per parameter (the formula's step is
+  about half the fitted one at 500, and the gap grows away from 100).
 - **Page**: https://claude.ai/artifact/KHr4WU7weFtcM3qkDqGkLM ("Batch and LR Scaling Law": the exponents with their
   intervals, the optima against size, compute and tokens, the loss each rule gives up, every sweep's grid).
-- **Status (02:40Z)**: rounds 17 to 20 complete; round 21 (8 runs, about 2 h, its two 32k runs about 3.7 h) running.
-  Next: its results into the fit and the page, then the step and the rate for the runs at 500 tokens per parameter.
+- **Status (2026-12-19 05:56Z)**: complete, 164 of 164 runs, none failed; page version 9. What follows: the models
+  at 500 tokens per parameter at the standard step and rate (the entry above).
 
 ## 2026-12-18 — chess pretraining corpus past the release: Lichess 2022 months for 100B+ tokens (released part on S3; the months running)
 
