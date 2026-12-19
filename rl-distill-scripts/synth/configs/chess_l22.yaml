@@ -10,3 +10,13 @@
 #             "lichess" in meta.json).
 corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
          eos: 1, val_files: 2, files: 44413, part_files: 256, skip: [[26109, 26436], [28784, 31130]]}
+# the recipe of its runs (plans/pt_tpp_plan.py, BASES: the models at 500 tokens a parameter, each at the standard step and
+# rate; this config is the 512-row step, chess_l22_b<rows>.yaml the others): chess_tpp100's (a step is 512 rows of
+# 1024 holding the games that begin in 512,000 tokens of the corpus order; warmup over 5% of the steps, cosine to 10% of
+# the peak lr; weight decay 0.1; a checkpoint 10 times a run), the validation loss and the log every 40 steps (a quarter
+# as often as chess_tpp100's: these runs are five times as long). The rows hold every step of the 100m's 50.74B tokens
+# (99,101 steps: at most 503 rows of a step are used from 29.6B on; to there the steps are chess_tpp100's, which its 410m ran).
+pretrain: {context: 1024, batch: 512, step_tokens: 512000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           val_every: 40, saves: 10, log_every: 40}
+# the 100m's share of a GPU and its rows per forward (on each of its 2 GPUs)
+pack: {pretrain: {100m: {share: 1.0, chunk: 32}}}

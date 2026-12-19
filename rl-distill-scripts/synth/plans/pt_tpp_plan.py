@@ -37,6 +37,9 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
      (EDGES3): a step of 512k, and the rates past the ends of its rows.
   21 the 20m at 500: its lowest loss is inside the sweep, but the cells at both ends of the diagonal are level with it
      and their rows still falling there (EDGES4): a step of 1,024k, and the steps and rates past both ends.
+  22 the models at 500 tokens a parameter, at the standard step and rate (standard(): the law continued in the compute
+     and rounded; BASES): the 50m and the 100m, in the Lichess 2022 corpus (configs/chess_l22*.yaml). The 5m, 10m and
+     20m at 500 are runs of round 17.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -50,6 +53,7 @@ runs shortest first (pack.py runs a one-GPU pod's runs in order).
 import argparse
 import functools
 import json
+import math
 import os
 import sys
 
@@ -280,6 +284,51 @@ ROUNDS[20] = (8, {(size, 0, CONFIG if rows == 512 else f"{CONFIG}_b{rows}", tpp)
 EDGES4 = {("20m", 500): {1024: (3, 5), 512: (4, 5), 64: (-1, -1), 32: (-1, 0)}}
 ROUNDS[21] = (8, {(size, 0, CONFIG if rows == 512 else f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
                   for (size, tpp), rungs in EDGES4.items() for rows, (first, last) in rungs.items()})
+# 2026-12-19 (user: "I want to standardize on one way to calculate batch size and lr. since deepseek did compute, if using
+# compute for us works well we should just follow that"; "and we should do the rounding"). Rounds 17 to 21 (164 runs off
+# the law's line, 162 of them in): at one size the best step moves with the tokens about as k^0.76 (95%: 0.53 to 0.99),
+# faster than the compute's k^0.365, but the loss is flat around it. The law continued in the compute, scored as one
+# formula in every sweep, gives up 0.0031 at 200 and 500 tokens a parameter (0.0013 to 0.0049 a sweep), against 0.0025
+# continued in the tokens, 0.0031 with the exponents fitted to these sweeps and 0.0075 unchanged; a seed moves a cell by
+# 0.003 to 0.006. (The 20m at 500 is level, 0.4706 to 0.4709, from 64k tokens at 7.07e-4 to 512k at 2.83e-3.) So one
+# formula for every run, the law's line in the compute C = parameters x tokens:
+#   step = 79.3k x (C / C0)^0.365 tokens,  rate = 2.36e-3 x (C / C0)^-0.10   (C0: the 20m's at 100 tokens a parameter)
+# rounded as the rounded law of 2026-12-14 was: the step to the nearest power of two, the rate to the nearest rung of the
+# ladder, both in the logarithm. At 100 tokens a parameter it is that rounded law (5m 32k at 2.83e-3, 10m 64k at
+# 2.83e-3, 20m 64k at 2e-3, 50m 128k at 2e-3, 100m 256k at 2e-3, 200m and 410m 512k at 1.41e-3).
+STEP0, RATE0 = (79.3e3, 0.73), (2.36e-3, -0.20)  # the law: the 20m's step and rate at 100 tokens a parameter, the size's exponents
+
+
+def standard(size, budget):
+    """(rows, peak rate) of a run of `budget` tokens: the standard step (rows of 1024, 1,000 tokens of games each) and rate."""
+    c = parameters(size)[1] * budget / (TPP * parameters("20m")[1] ** 2)  # its compute over the 20m's at 100 tokens a parameter
+    return (2 ** round(math.log2(STEP0[0] / 1000 * c ** (STEP0[1] / 2))),
+            RUNG(round(2 * math.log2(RATE0[0] / 1e-3 * c ** (RATE0[1] / 2)))))
+
+
+# 2026-12-19 (user: "let's pretrain all of these models at 500 token per non embedding param. And for 410, let's do the
+# same amount of pretraining tokens as 200M, and also use compute optimal batch size and lr (it will have about double
+# the compute than 200M)"). BASES: size -> its tokens a parameter (the 410m: the 200m's 101.5B tokens, 247 a parameter).
+# Their standard steps and rates: 5m 64k at 2.83e-3, 10m and 20m 128k at 2e-3 (runs of round 17, within the first 10.3B
+# tokens of the corpus order: nothing to train), 50m 256k at 2e-3, 100m 512k at 1.41e-3, 200m 1,024k at 1.41e-3, 410m
+# 1,024k at 1e-3. Close calls of the rounding: the 50m's rate, 1.70e-3 against the rungs' boundary at 1.68e-3; the
+# 410m's, 1.183e-3 against 1.189e-3; the 200m's step, 762k against 724k. The four to train read past chess_tpp100's
+# data, so they are in the Lichess 2022 corpus (configs/chess_l22.yaml, 512 rows a step, and chess_l22_b<rows>.yaml:
+# chess_tpp100's first 29.7B tokens byte for byte, the release to its end without its repeated files to 50.9B, then
+# the new months), with chess_tpp100's recipe and a validation a quarter as often. Round 22: the 50m (23.6B tokens) and
+# the 100m (50.74B), both within the released part, which is on S3.
+BASES = {"5m": 500, "10m": 500, "20m": 500, "50m": 500, "100m": 500, "200m": 500,
+         "410m": tokens("200m", 500) / parameters("410m")[1]}
+L22 = lambda rows: "chess_l22" if rows == 512 else f"chess_l22_b{rows}"  # the Lichess 2022 corpus's config of a step
+
+
+def base(size):
+    """A model of BASES as a key of ROUNDS and its rates: seed 0, at its standard step and rate, in the Lichess 2022 corpus."""
+    rows, lr = standard(size, tokens(size, BASES[size]))
+    return (size, 0, L22(rows), BASES[size]), [lr]
+
+
+ROUNDS[22] = (1, dict(base(size) for size in ("50m", "100m")))
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates; 4,000 tokens: twice the steps of 8,000, where the 20m
@@ -303,8 +352,8 @@ def hours(size, cfg=None, tpp=TPP):
 def pods(rnd=0):
     """pod -> its runs: a pod per run on several GPUs; the one-GPU runs over the round's one-GPU pods, the longest first,
     each to the pod with the least time so far, a pod's runs shortest first."""
-    out = {f"pt-tpp-r{rnd}-{size}-lr{lr:g}" + (f"-s{seed}" if seed else "") + ("" if cfg == config(size, rnd) else "-" + cfg.rsplit("_", 1)[1]):
-           [(size, lr, seed, cfg)] for size, lr, seed, cfg in (r[:4] for r in runs(rnd)) if GPUS[size] > 1}
+    out = {f"pt-tpp-r{rnd}-{r[0]}-lr{r[1]:g}" + (f"-s{r[2]}" if r[2] else "") + ("" if r[3] == config(r[0], rnd) else "-" + r[3].rsplit("_", 1)[1]):
+           [r] for r in runs(rnd) if GPUS[r[0]] > 1}  # the whole run: its tokens a parameter too (round 22)
     cost = (lambda r: hours(r[0], r[3], *r[4:])) if rnd >= GRID_FROM else (lambda r: hours(r[0]))
     single = [[] for _ in range(ROUNDS[rnd][0])]
     for r in sorted((r for r in runs(rnd) if GPUS[r[0]] == 1), key=lambda r: -cost(r)):

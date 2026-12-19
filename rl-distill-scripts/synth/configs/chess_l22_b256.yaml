@@ -1,0 +1,14 @@
+# chess_l22.yaml at half its step, for the 50m at 500 tokens a parameter (plans/pt_tpp_plan.py, BASES: its standard step):
+# 256 rows of 1024 a step, holding the games that begin in 256,000 tokens of the corpus order, so the 50m's 23.6B tokens
+# are 92,187 steps (the rows hold every one: at most 252 are used from 10.2B on; to there the steps are
+# chess_tpp100_b256's, which the 20m ran at 500 tokens a parameter). The same corpus order: chess_l22's validation games
+# and its first 82 parts (20,992 files, 24.1B tokens, all within the part that is chess_tpp100's arrays; the data dir is
+# a copy of those arrays with this config in meta.json).
+corpus: {repo: chess-pre-to-post/pretrain_v1_20b, revision: 07dd1b7090ca5f0fb05ef624c26b20bff19483c8, vocab: 81, bos: 0,
+         eos: 1, val_files: 2, files: 20992, part_files: 256, skip: [[26109, 26436], [28784, 31130]]}
+# chess_l22's recipe (warmup over 5% of the steps, cosine to 10% of the peak lr, weight decay 0.1); the validation loss
+# and the log every 80 steps, the same tokens apart as chess_l22's every 40
+pretrain: {context: 1024, batch: 256, step_tokens: 256000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           val_every: 80, saves: 10, log_every: 80}
+# the 50m's share of a GPU and its rows per forward
+pack: {pretrain: {50m: {share: 1.0, chunk: 64}}}
