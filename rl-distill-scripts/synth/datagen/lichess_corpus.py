@@ -57,6 +57,9 @@ shuffled over all months by --seed, as corpus.py's parts, the two ratings of eve
 in memory (about 1.2 bytes a token). An --out that is a corpus corpus.py built (its meta.json has the config) is
 extended: the parts are numbered on from its last and its meta.json gets their token counts and, under "lichess", this
 step's record (corpus.build keeps both). Any other --out gets the parts from --first-part on and a meta.json of its own.
+shuffle: instead of assemble, one corpus of one distribution: the games of a built corpus (--corpus: its training parts)
+and of the months, each once, in one random order; the first --val-games are its validation set, the rest its parts
+(shuffle()). It holds all tokens in memory and writes as many.
 Needs python-chess (PYTHONPATH=/tmp/jw_chess/pylib), curl
 and zstd.
 """
@@ -73,10 +76,15 @@ import sys
 import threading
 import time
 
-import chess
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+try:
+    import chess
+except ImportError:  # hashes, assemble and shuffle need no python-chess (a ScaleTrain pod has none); month does
+    chess = None
+
+SYNTH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, SYNTH)  # synth/: its modules, from any directory
 
 from files import atomic, read_json, write_json
 from tasks import Chess
@@ -409,6 +417,110 @@ def assemble(a):
           f"{meta['in_corpus_dropped']:,} as games of {a.hashes}")
 
 
+def write_part(k):
+    """Part k of a shuffle: its games back to back, to train-<k>.npy; (its tokens, its games). The arrays are the parent's
+    (SHUFFLE, set before the pool forks)."""
+    tokens, starts, lens, train, cuts, out = SHUFFLE
+    games = train[cuts[k]:cuts[k + 1]]
+    array = gather(tokens, starts[games], lens[games])
+
+    def write(tmp):
+        with open(tmp, "wb") as f:
+            np.save(f, array)
+    atomic(os.path.join(out, f"train-{k:04d}.npy"), write)
+    return len(array), len(games)
+
+
+def shuffle(a):
+    """One corpus, of one distribution, from a built corpus's training parts and the months' shards (user 2026-12-19: "all
+    data comes from the same distribution, meaning it should be shuffled and we also extract some smaller val dataset"):
+    every game once (a game that repeats an earlier one move for move is dropped, the built corpus's games first; so are
+    the games of the built corpus's validation set, which stays held out as val_released.npy), in one random order by
+    --seed. Its first --val-games are the validation set (val.npy; val_games.npz: each one's origin, 0 the built corpus
+    and 1, 2, ... the months in order, and its two ratings, 0 where the corpus has none), the rest the training parts of
+    about --part-tokens. meta.json: --config, the counts, and this step's record under "shuffled"."""
+    path = os.path.join(a.out, "meta.json")
+    if os.path.exists(path):
+        sys.exit(f"{path} exists: give another --out")
+    src = read_json(os.path.join(a.corpus, "meta.json"))
+    if "lichess" in src or "shuffled" in src:
+        sys.exit(f"{a.corpus} is not a corpus as corpus.py built it (it has added or shuffled parts)")
+    from data import load_config
+    names = [os.path.join(a.corpus, f"train-{k:04d}.npy") for k in range(len(src["parts"]))]
+    months = sorted(m for m in os.listdir(a.inp) if os.path.isdir(os.path.join(a.inp, m)))
+    done = {m: read_json(os.path.join(a.inp, m, "DONE")) for m in months}  # every month there is built
+    assert len({d["hashes"]["entries"] for d in done.values()}) <= 1 and not any(d["limit_games"] for d in done.values()), done
+    tokens, at = np.empty(sum(src["parts"]) + sum(d["kept_tokens"] for d in done.values()), np.uint8), 0
+    starts, columns = [], collections.defaultdict(list)
+
+    def add(t, h, white, black, origin):
+        nonlocal at
+        tokens[at:at + len(t)] = t
+        starts.append(at + np.flatnonzero(t == BOS))
+        assert len(starts[-1]) == len(h), (origin, len(starts[-1]), len(h))
+        for name, v in (("hash", h), ("white", white), ("black", black), ("origin", np.full(len(h), origin, np.uint8))):
+            columns[name].append(v)
+        at += len(t)
+
+    with multiprocessing.get_context("fork").Pool(a.workers) as pool:  # the built corpus's games: their hashes, a part a task
+        for k, h in enumerate(pool.imap(array_hashes, names, chunksize=1)):
+            t = np.load(names[k])
+            assert len(t) == src["parts"][k], names[k]
+            add(t, h, np.zeros(len(h), np.uint16), np.zeros(len(h), np.uint16), 0)
+    n_src = sum(map(len, columns["hash"]))
+    for i, m in enumerate(months):
+        before, games = at, 0
+        for k in range(done[m]["shards"]):
+            with np.load(os.path.join(a.inp, m, f"shard-{k:04d}.npz")) as shard:
+                add(shard["tokens"], shard["hash"], shard["white"], shard["black"], i + 1)
+                games += len(shard["hash"])
+        assert (at - before, games) == (done[m]["kept_tokens"], done[m]["kept_games"]), (m, at - before, games)
+    assert at == len(tokens)
+    white, black, origin, hashes = (np.concatenate(columns[name]) for name in ("white", "black", "origin", "hash"))
+    starts = np.concatenate(starts)
+    lens = np.diff(starts, append=at)
+    assert (tokens[starts + lens - 1] == EOS).all()
+    first = np.sort(np.unique(hashes, return_index=True)[1])  # a game that repeats an earlier one, move for move, is dropped
+    released = np.load(os.path.join(a.corpus, "val.npy"))
+    kept = first[~member(hashes[first], np.unique(game_hashes(released)))]  # the built corpus's validation games stay out
+    order = kept[np.random.default_rng(a.seed).permutation(len(kept))]
+    assert 0 < a.val_games < len(order), (a.val_games, len(order))
+    val, train = order[:a.val_games], order[a.val_games:]
+    ends = np.cumsum(lens[train])
+    parts = max(1, round(ends[-1] / a.part_tokens))
+    cuts = np.searchsorted(ends, ends[-1] * np.arange(parts + 1) / parts, side="right")  # part k: games cuts[k] to cuts[k + 1]
+    cuts[-1] = len(train)
+    os.makedirs(a.out, exist_ok=True)
+    for name, array in (("val", gather(tokens, starts[val], lens[val])), ("val_released", released)):
+        def write(tmp):
+            with open(tmp, "wb") as f:
+                np.save(f, array)
+        atomic(os.path.join(a.out, f"{name}.npy"), write)
+    save_shard(os.path.join(a.out, "val_games.npz"), {"origin": origin[val], "white": white[val], "black": black[val]})
+    global SHUFFLE
+    SHUFFLE = (tokens, starts, lens, train, cuts, a.out)
+    with multiprocessing.get_context("fork").Pool(min(a.workers, a.write_workers)) as pool:
+        sizes = pool.map(write_part, range(parts), chunksize=1)
+    assert [n for n, _ in sizes] == [int(lens[train[cuts[k]:cuts[k + 1]]].sum()) for k in range(parts)]
+    sources = ["corpus", *months]
+    count = lambda games: {name: int(n) for name, n in zip(sources, np.bincount(origin[games], minlength=len(sources)))}
+    record = {"corpus": {"config": src["config"]["name"], "parts": len(src["parts"]), "tokens": sum(src["parts"]), "games": n_src,
+                         "val_released": len(released)},
+              "months": {m: {k: d[k] for k in ("games_read", "dropped", "kept_games", "kept_tokens", "seconds", "partial") if k in d}
+                         for m, d in done.items()},  # partial: a month whose build was stopped (its first shards)
+              "sources": [d["url"] for d in done.values()], "filters": FILTERS,
+              "hashes": done[months[0]]["hashes"] if months else None,
+              "puzzle_positions": done[months[0]]["puzzle_positions"] if months else None,
+              "seed": a.seed, "part_tokens": a.part_tokens, "val_games": a.val_games, "games": [g for _, g in sizes],
+              "kept_games": len(order), "tokens": int(lens[order].sum()), "repeats_dropped": len(hashes) - len(first),
+              "held_out_dropped": len(first) - len(kept), "train_games": count(train), "val_games_by_source": count(val)}
+    cfg = load_config(a.config if os.path.exists(a.config) else os.path.join(SYNTH, "configs", f"{a.config}.yaml"))
+    write_json(path, {"config": cfg, "val": int(lens[val].sum()), "parts": [n for n, _ in sizes], "shuffled": record})
+    print(f"{parts} parts, {len(train):,} games, {int(ends[-1]):,} training tokens; validation: {len(val):,} games, "
+          f"{int(lens[val].sum()):,} tokens; {record['repeats_dropped']:,} games dropped as repeats, "
+          f"{record['held_out_dropped']:,} as games of the built corpus's validation set")
+
+
 def arrays(corpus):
     """The token arrays of a built corpus (corpus.py: val.npy and the train-<k>.npy), as paths or S3 URIs."""
     corpus = corpus.rstrip("/")
@@ -464,8 +576,18 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--first-part", type=int, default=0, help="the number of the first part written (an --out of its own)")
     p.add_argument("--hashes", help="a file of `hashes`: games in it are dropped too")
+    p = sub.add_parser("shuffle", help="a built corpus's games and the months', as one shuffled corpus with its validation set")
+    p.add_argument("--corpus", required=True, help="a corpus.py output directory (its training parts, val.npy and meta.json)")
+    p.add_argument("--in", dest="inp", required=True, help="the months' directory")
+    p.add_argument("--out", required=True)
+    p.add_argument("--config", required=True, help="the new corpus's config (a yaml path, or a name of configs/): stored in its meta.json")
+    p.add_argument("--val-games", type=int, default=10_000, help="the games held out as the validation set")
+    p.add_argument("--part-tokens", type=int, default=293_000_000)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--workers", type=int, default=64, help="processes hashing the built corpus's parts")
+    p.add_argument("--write-workers", type=int, default=8, help="processes writing the parts (each holds a part's index: ~7 GB)")
     a = ap.parse_args()
-    {"hashes": hashes, "month": month, "assemble": assemble}[a.step](a)
+    {"hashes": hashes, "month": month, "assemble": assemble, "shuffle": shuffle}[a.step](a)
 
 
 if __name__ == "__main__":

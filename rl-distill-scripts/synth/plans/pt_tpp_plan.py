@@ -38,8 +38,10 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
   21 the 20m at 500: its lowest loss is inside the sweep, but the cells at both ends of the diagonal are level with it
      and their rows still falling there (EDGES4): a step of 1,024k, and the steps and rates past both ends.
   22 the models at 500 tokens a parameter, at the standard step and rate (standard(): the law continued in the compute
-     and rounded; BASES): the 50m and the 100m, in the Lichess 2022 corpus (configs/chess_l22*.yaml). The 5m, 10m and
-     20m at 500 are runs of round 17.
+     and rounded): the 50m and the 100m, in the Lichess 2022 corpus in its order of release (configs/chess_l22.yaml,
+     chess_l22_b256.yaml). Stopped after 1.0B and 1.2B tokens: the user wants every model on one distribution.
+  23 the six models at 500 tokens a parameter (BASES: 5m to 200m) at their standard steps and rates in the shuffled
+     Lichess 2022 corpus (configs/chess_l22s*.yaml: one random order of all its games, a validation set held out of it).
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -306,29 +308,33 @@ def standard(size, budget):
             RUNG(round(2 * math.log2(RATE0[0] / 1e-3 * c ** (RATE0[1] / 2)))))
 
 
-# 2026-12-19 (user: "let's pretrain all of these models at 500 token per non embedding param. And for 410, let's do the
-# same amount of pretraining tokens as 200M, and also use compute optimal batch size and lr (it will have about double
-# the compute than 200M)"). BASES: size -> its tokens a parameter (the 410m: the 200m's 101.5B tokens, 247 a parameter).
-# Their standard steps and rates: 5m 64k at 2.83e-3, 10m and 20m 128k at 2e-3 (runs of round 17, within the first 10.3B
-# tokens of the corpus order: nothing to train), 50m 256k at 2e-3, 100m 512k at 1.41e-3, 200m 1,024k at 1.41e-3, 410m
-# 1,024k at 1e-3. Close calls of the rounding: the 50m's rate, 1.70e-3 against the rungs' boundary at 1.68e-3; the
-# 410m's, 1.183e-3 against 1.189e-3; the 200m's step, 762k against 724k. The four to train read past chess_tpp100's
-# data, so they are in the Lichess 2022 corpus (configs/chess_l22.yaml, 512 rows a step, and chess_l22_b<rows>.yaml:
-# chess_tpp100's first 29.7B tokens byte for byte, the release to its end without its repeated files to 50.9B, then
-# the new months), with chess_tpp100's recipe and a validation a quarter as often. Round 22: the 50m (23.6B tokens) and
-# the 100m (50.74B), both within the released part, which is on S3.
-BASES = {"5m": 500, "10m": 500, "20m": 500, "50m": 500, "100m": 500, "200m": 500,
-         "410m": tokens("200m", 500) / parameters("410m")[1]}
-L22 = lambda rows: "chess_l22" if rows == 512 else f"chess_l22_b{rows}"  # the Lichess 2022 corpus's config of a step
+# 2026-12-19 (user: "let's pretrain all of these models at 500 token per non embedding param"). Round 22: the 50m (256k at
+# 2e-3, 23.6B tokens) and the 100m (512k at 1.41e-3, 50.74B) in the Lichess 2022 corpus as released (chess_tpp100's
+# first 29.7B tokens, then the rest of the release; the 5m, 10m and 20m at 500 were runs of round 17 in its first 10.3B).
+# Launched 05:07Z and stopped at 05:42Z, 1.0B and 1.2B tokens in (user: "ideally all data comes from the same
+# distribution, meaning it should be shuffled and we also extract some smaller val dataset"): that corpus is in blocks
+# of months and ratings, so a model's data depended on its budget.
+ROUNDS[22] = (1, {("50m", 0, "chess_l22_b256", 500): [RUNG(2)], ("100m", 0, "chess_l22", 500): [RUNG(1)]})
+# 2026-12-19 (user: "once we have all the data shuffle the data, rebuild to be pretraining corpus with train and val,
+# train all models"; and, of a 410m on the 200m's tokens to sample the SFT traces, "let's not do the 400M anymore ...
+# just focus on the up to 200M pretrains": the 200m will sample them). BASES: size -> its tokens a parameter. Their
+# standard steps and rates: 5m 64k at 2.83e-3, 10m and 20m 128k at 2e-3, 50m 256k at 2e-3, 100m 512k at 1.41e-3, 200m
+# 1,024k at 1.41e-3 (close calls of the rounding: the 50m's rate, 1.70e-3 against the rungs' boundary at 1.68e-3; the
+# 200m's step, 762k against 724k; the 10m's, 93.8k against 90.5k). All six in the shuffled Lichess 2022 corpus
+# (configs/chess_l22s.yaml, 512 rows a step, and chess_l22s_b<rows>.yaml; datagen/lichess_corpus.py shuffle), with
+# chess_tpp100's recipe and a validation every 20.48M tokens. Round 23: the six runs, the 5m to the 50m a one-GPU pod
+# each, the 100m on 2 GPUs, the 200m on 8.
+BASES = {"5m": 500, "10m": 500, "20m": 500, "50m": 500, "100m": 500, "200m": 500}
+L22 = lambda rows: "chess_l22s" if rows == 512 else f"chess_l22s_b{rows}"  # the shuffled corpus's config of a step
 
 
 def base(size):
-    """A model of BASES as a key of ROUNDS and its rates: seed 0, at its standard step and rate, in the Lichess 2022 corpus."""
+    """A model of BASES as a key of ROUNDS and its rates: seed 0, at its standard step and rate, in the shuffled corpus."""
     rows, lr = standard(size, tokens(size, BASES[size]))
     return (size, 0, L22(rows), BASES[size]), [lr]
 
 
-ROUNDS[22] = (1, dict(base(size) for size in ("50m", "100m")))
+ROUNDS[23] = (4, dict(base(size) for size in BASES))
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates; 4,000 tokens: twice the steps of 8,000, where the 20m

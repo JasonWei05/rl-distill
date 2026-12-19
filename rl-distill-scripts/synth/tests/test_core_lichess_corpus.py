@@ -317,3 +317,69 @@ def test_assemble_extends_a_corpus(tmp_path):
     with pytest.raises(SystemExit, match="games are added once"):
         lc.assemble(args)
 
+
+def test_shuffle(tmp_path):
+    """shuffle: one corpus from a built corpus's training parts and the months' shards. Every game once (a repeat of an
+    earlier game and the games of the built corpus's validation set are left out), in an order the seed alone decides and
+    that mixes the sources; its first --val-games are the validation set, apart from the training parts; the built
+    corpus's validation set is kept beside it; the meta's counts add up; Corpus reads the result."""
+    moves = random_games(40, 7)
+    stream = lambda ms: np.frombuffer(b"".join(lc.encode(m.split()) for m in ms), np.uint8)
+    # the built corpus: a validation file (games 0 and 1) and two training files (2 to 9; 10 to 15 and game 3 again)
+    source = [stream(moves[0:2]), stream(moves[2:10]), stream(moves[10:16] + [moves[3]])]
+    cfg = load_config(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "chess_pretrain.yaml"))
+    cfg["corpus"].update(val_files=1, files=2, part_files=1)
+    src, months = str(tmp_path / "corpus"), str(tmp_path / "months")
+    build(cfg, src, lambda i: source[i], workers=1)
+    april = [(m, 1000 + i, 2000 + i) for i, m in enumerate(moves[16:28])] + [(moves[5], 7, 8)]  # its last game is one of the corpus
+    may = [(m, 1100 + i, 2100 + i) for i, m in enumerate(moves[28:40])] + [(moves[1], 9, 10)]   # its last: a held-out validation game
+    shard_dir(months, "2022-04", april, 5)
+    shard_dir(months, "2022-05", may, 100)
+    enc = lambda m: lc.encode(m.split())
+    pool = sorted(enc(m) for m in moves[2:])  # the 38 games of the new corpus
+    rated = {**{enc(m): (0, 0, 0) for m in moves[2:16]}, **{enc(m): (1, w, b) for m, w, b in april[:-1]},
+             **{enc(m): (2, w, b) for m, w, b in may[:-1]}}
+    with open(tmp_path / "new.yaml", "w") as f:
+        f.write("corpus: {vocab: 81, bos: 0, eos: 1}\n")
+    total = sum(map(len, pool))
+
+    def shuffle(out, seed=0, val_games=6, part_tokens=total // 4):
+        lc.shuffle(argparse.Namespace(corpus=src, inp=months, out=str(tmp_path / out), config=str(tmp_path / "new.yaml"),
+                                      val_games=val_games, part_tokens=part_tokens, seed=seed, workers=2, write_workers=2))
+        meta = read_json(tmp_path / out / "meta.json")
+        parts = [np.load(tmp_path / out / f"train-{k:04d}.npy") for k in range(len(meta["parts"]))]
+        assert sorted(os.listdir(tmp_path / out)) == sorted(
+            ["meta.json", "val.npy", "val_released.npy", "val_games.npz"] + [f"train-{k:04d}.npy" for k in range(len(parts))])
+        return meta, parts, np.load(tmp_path / out / "val.npy")
+
+    meta, parts, val = shuffle("a")
+    train, held = [g for p in parts for g in games_of(p)], games_of(val)
+    assert len(held) == 6 and len(train) == 32 and sorted(train + held) == pool  # each of the 38 once, whole
+    assert all(p.dtype == np.uint8 and p[0] == lc.BOS and p[-1] == lc.EOS for p in [*parts, val])
+    assert meta["config"] == {"name": "new", "corpus": {"vocab": 81, "bos": 0, "eos": 1}}
+    assert meta["val"] == len(val) and meta["parts"] == [len(p) for p in parts] and len(parts) == 3
+    record = meta["shuffled"]
+    assert (record["kept_games"], record["repeats_dropped"], record["held_out_dropped"], record["tokens"]) == (38, 2, 1, total)
+    assert record["games"] == [len(games_of(p)) for p in parts] and record["val_games"] == 6 and record["seed"] == 0
+    assert record["corpus"] == {"config": "chess_pretrain", "parts": 2, "tokens": len(source[1]) + len(source[2]), "games": 15,
+                                "val_released": len(source[0])}
+    origin = lambda games: [sum(rated[g][0] == i for g in games) for i in range(3)]
+    assert list(record["train_games"].values()) == origin(train) and list(record["val_games_by_source"].values()) == origin(held)
+    assert list(record["train_games"]) == ["corpus", "2022-04", "2022-05"] and min(origin(train)) > 0
+    assert [rated[g][0] for g in train] != sorted(rated[g][0] for g in train)  # the sources are mixed
+    assert np.array_equal(np.load(tmp_path / "a" / "val_released.npy"), source[0])
+    with np.load(tmp_path / "a" / "val_games.npz") as z:
+        assert [(int(o), int(w), int(b)) for o, w, b in zip(z["origin"], z["white"], z["black"])] == [rated[g] for g in held]
+    corpus = Corpus(str(tmp_path / "a"))
+    assert len(corpus.parts) == 3 and np.array_equal(corpus.val, val) and corpus.cfg["name"] == "new"
+    again, other = shuffle("b"), shuffle("c", seed=1)
+    order = lambda r: [g for p in r[1] for g in games_of(p)]
+    assert order(again) == train and games_of(again[2]) == held
+    assert order(other) != train and sorted(order(other) + games_of(other[2])) == pool
+    assert len(shuffle("d", part_tokens=10 ** 9)[1]) == 1 and len(games_of(shuffle("e", val_games=1)[2])) == 1
+    with pytest.raises(SystemExit, match="meta.json exists"):
+        shuffle("b")
+    with pytest.raises(SystemExit, match="not a corpus as corpus.py built it"):
+        lc.shuffle(argparse.Namespace(corpus=str(tmp_path / "a"), inp=months, out=str(tmp_path / "f"), config=str(tmp_path / "new.yaml"),
+                                      val_games=1, part_tokens=10 ** 9, seed=0, workers=1, write_workers=1))
+

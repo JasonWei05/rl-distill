@@ -1,0 +1,12 @@
+# chess_l22s.yaml (the shuffled Lichess 2022 corpus) at a step of 64 rows of 1024, holding the games that begin in
+# 64,000 tokens of the corpus order: the standard step of the 5m at 500 tokens a parameter
+# (plans/pt_tpp_plan.py, BASES); the 5m's 2.558B tokens are 39,968 steps. The same corpus order: chess_l22s's
+# validation set and its first 10 parts (corpus.parts; the data dir is a copy of those arrays with this config in meta.json).
+corpus: {vocab: 81, bos: 0, eos: 1, source: chess_l22, months: ["2022-01", "2022-03", "2022-04", "2022-05", "2022-07", "2022-09"],
+         val_games: 10000, seed: 0, part_tokens: 293000000, parts: 10}
+# chess_l22s's recipe (warmup over 5% of the steps, cosine to 10% of the peak lr, weight decay 0.1); the validation loss
+# and the log every 320 steps, the same tokens apart as chess_l22s's every 40
+pretrain: {context: 1024, batch: 64, step_tokens: 64000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           val_every: 320, saves: 10, log_every: 320}
+# per size: its share of a GPU and its rows per forward
+pack: {pretrain: {5m: {share: 1.0, chunk: 64}}}

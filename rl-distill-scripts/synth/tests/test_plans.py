@@ -539,15 +539,15 @@ def test_pt_tpp_plan_edges_20m_500():
 def test_pt_tpp_plan_standard():
     """The standard step and rate: the law continued in the compute (parameters x tokens) and rounded to a power of two
     and a rung. At 100 tokens a parameter the rounded law's recipes; at 500 the 5m, 10m and 20m are cells round 17 ran;
-    the 410m on the 200m's tokens (twice its compute) keeps its step at a rung less."""
+    a 410m on the 200m's tokens (twice its compute; not trained) would keep the step at a rung less."""
     from plans import pt_tpp_plan as T
     assert {size: T.standard(size, T.tokens(size)) for size in T.GPUS} == {
         "5m": (32, 2.83e-3), "10m": (64, 2.83e-3), "20m": (64, 2e-3), "50m": (128, 2e-3), "100m": (256, 2e-3),
         "200m": (512, 1.41e-3), "410m": (512, 1.41e-3)}
     assert {size: T.standard(size, T.tokens(size, tpp)) for size, tpp in T.BASES.items()} == {
         "5m": (64, 2.83e-3), "10m": (128, 2e-3), "20m": (128, 2e-3), "50m": (256, 2e-3), "100m": (512, 1.41e-3),
-        "200m": (1024, 1.41e-3), "410m": (1024, 1e-3)}
-    assert T.tokens("410m", T.BASES["410m"]) == T.tokens("200m", 500) == 101.5e9
+        "200m": (1024, 1.41e-3)}
+    assert T.tokens("200m", 500) == 101.5e9 and T.standard("410m", 101.5e9) == (1024, 1e-3)
     assert T.standard("20m", T.tokens("20m")) == T.standard("50m", T.tokens("50m", 100 * (20455424 / 47201792) ** 2))  # one compute
     done = set(T.runs(17))
     for size in ("5m", "10m", "20m"):
@@ -556,31 +556,46 @@ def test_pt_tpp_plan_standard():
 
 
 def test_pt_tpp_plan_bases():
-    """Round 22: the 50m and the 100m at 500 tokens a parameter at their standard step and rate, in the Lichess 2022
-    corpus's configs: the 50m alone in a one-GPU pod, the 100m on 2 GPUs; each config holds its run's tokens and its rows
-    divide over the GPUs' forwards."""
-    import plan as base
+    """Round 22 (stopped): the 50m and the 100m at 500 tokens a parameter at their standard step and rate in the Lichess
+    2022 corpus as released: the 50m alone in a one-GPU pod, the 100m on 2 GPUs with its own token budget."""
     from plans import pt_tpp_plan as T
     assert sorted(T.runs(22)) == [("100m", 1.41e-3, 0, "chess_l22", 500), ("50m", 2e-3, 0, "chess_l22_b256", 500)]
     plans = T.plans(22)
     assert sorted(plans) == ["pt-tpp-r22-0", "pt-tpp-r22-100m-lr0.00141-l22"]
-    jobs = {pod: p["jobs"] for pod, p in plans.items()}
-    assert all(len(j) == 1 for j in jobs.values())
-    small, big = jobs["pt-tpp-r22-0"][0], jobs["pt-tpp-r22-100m-lr0.00141-l22"][0]
+    (small,), (big,) = plans["pt-tpp-r22-0"]["jobs"], plans["pt-tpp-r22-100m-lr0.00141-l22"]["jobs"]
     assert (small["run"], small["gpus"]) == ("runs/chess_l22_b256/pretrain/50m_23.6B_lr0.002_s0", 1)
-    assert (big["run"], big["gpus"]) == ("runs/chess_l22/pretrain/100m_50.74B_lr0.00141_s0", 2)
+    assert (big["run"], big["gpus"]) == ("runs/chess_l22/pretrain/100m_50.74B_lr0.00141_s0", 2)  # not the 10.15B of 100 a parameter
     assert small["cmds"][1][:5] == ["export.py", "--run", small["run"], "--step", "92187"] and big["cmds"][1][4] == "99101"
-    assert plans["pt-tpp-r22-0"]["data"] == ["chess_l22_b256", "chess_nocot"]
-    l22, b256 = base.config("chess_l22"), base.config("chess_l22_b256")
-    same = lambda c: {k: v for k, v in c["corpus"].items() if k != "files"}
-    assert same(l22) == same(b256) and b256["corpus"]["files"] == 82 * b256["corpus"]["part_files"]
-    assert 82 * 293.5e6 > 23.6e9 and 50.74e9 < 50_918_234_734  # the tokens of 82 parts; of the released part of chess_l22
-    for c, size in ((l22, "100m"), (b256, "50m")):
-        p, tpp = c["pretrain"], base.config("chess_tpp100")["pretrain"]
-        assert p["batch"] * 1000 == p["step_tokens"] and p["batch"] % (c["pack"]["pretrain"][size]["chunk"] * T.GPUS[size]) == 0
-        assert p["val_every"] * p["step_tokens"] == 4 * tpp["val_every"] * tpp["step_tokens"] and p["log_every"] == p["val_every"]
-        assert {k: v for k, v in p.items() if k not in ("batch", "step_tokens", "val_every", "log_every")} == \
-               {k: v for k, v in tpp.items() if k not in ("batch", "step_tokens", "val_every", "log_every")}
+
+
+def test_pt_tpp_plan_bases_shuffled():
+    """Round 23: the six models at 500 tokens a parameter, each at its standard step and rate in the shuffled Lichess 2022
+    corpus's config of that step: the 5m to the 50m a one-GPU pod each, the 100m on 2 GPUs, the 200m on 8. Every config
+    has chess_tpp100's recipe at its step with a validation every 20.48M tokens, rows that divide over the GPUs'
+    forwards, and (corpus.parts) the parts its runs read."""
+    import plan as base
+    from plans import pt_tpp_plan as T
+    want = {"5m": ("chess_l22s_b64", 2.83e-3, "2.558B", 39968, 1), "10m": ("chess_l22s_b128", 2e-3, "5.754B", 44953, 1),
+            "20m": ("chess_l22s_b128", 2e-3, "10.23B", 79921, 1), "50m": ("chess_l22s_b256", 2e-3, "23.6B", 92187, 1),
+            "100m": ("chess_l22s", 1.41e-3, "50.74B", 99101, 2), "200m": ("chess_l22s_b1024", 1.41e-3, "101.5B", 99121, 8)}
+    assert sorted(T.runs(23)) == sorted((size, lr, 0, cfg, 500) for size, (cfg, lr, *_) in want.items())
+    plans = T.plans(23)
+    assert sorted(plans) == sorted(["pt-tpp-r23-0", "pt-tpp-r23-1", "pt-tpp-r23-2", "pt-tpp-r23-3", "pt-tpp-r23-100m-lr0.00141-l22s",
+                                    "pt-tpp-r23-200m-lr0.00141-b1024"])
+    jobs = {j["run"].split("/")[-1].split("_")[0]: (pod, j) for pod, p in plans.items() for j in p["jobs"]}
+    assert all(len(p["jobs"]) == 1 for p in plans.values()) and sorted(jobs) == sorted(want)
+    ref = base.config("chess_tpp100")["pretrain"]
+    rest = lambda p: {k: v for k, v in p.items() if k not in ("batch", "step_tokens", "val_every", "log_every")}
+    for size, (cfg, lr, budget, steps, gpus) in want.items():
+        pod, job = jobs[size]
+        assert (job["run"], job["gpus"]) == (f"runs/{cfg}/pretrain/{size}_{budget}_lr{lr:g}_s0", gpus)
+        assert job["cmds"][1][job["cmds"][1].index("--step") + 1] == str(steps) and plans[pod]["data"] == [cfg, "chess_nocot"]
+        c = base.config(cfg)
+        p = c["pretrain"]
+        assert p["batch"] * 1000 == p["step_tokens"] and p["batch"] % (c["pack"]["pretrain"][size]["chunk"] * gpus) == 0
+        assert p["val_every"] * p["step_tokens"] == 20_480_000 and p["log_every"] == p["val_every"] and rest(p) == rest(ref)
+        assert {k: v for k, v in c["corpus"].items() if k != "parts"} == base.config("chess_l22s")["corpus"]
+        assert c["corpus"].get("parts", 10 ** 6) * 290e6 > T.tokens(size, 500)  # a part is about 293M tokens
 
 
 def test_pt_tpp_plan(tmp_path, monkeypatch):
