@@ -105,8 +105,8 @@ DATE = re.compile(rb'\n\[UTCDate "(\d{4})\.(\d\d)\.(\d\d)"\]')
 STRIP = re.compile(r"\{[^}]*\}|\d+\.(?:\.\.)?|[?!]+|1-0|0-1|1/2-1/2|\*")  # what a movetext holds besides its SAN moves
 IDS = {w: i for i, w in enumerate(Chess.WORDS)}
 BOS, EOS = IDS["<bos>"], IDS["<eos>"]
-PIECE = [None] + [IDS[chess.piece_symbol(p).upper()] for p in chess.PIECE_TYPES]  # by python-chess piece type
-SQUARE = [IDS[chess.square_name(s)] for s in chess.SQUARES]
+PIECE = chess and [None] + [IDS[chess.piece_symbol(p).upper()] for p in chess.PIECE_TYPES]  # by python-chess piece type
+SQUARE = chess and [IDS[chess.square_name(s)] for s in chess.SQUARES]
 POSITIONS, HASHES = frozenset(), np.zeros(0, np.uint64)  # what work() drops against: month() sets them before the pool forks
 
 
