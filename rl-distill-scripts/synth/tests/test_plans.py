@@ -500,6 +500,23 @@ def test_pt_tpp_plan_edges_again():
     assert value(train, "--chunk") == "6" and value(export, "--step") == "102275" and value(train, "--data") == "data/chess_tpp100_b4"
 
 
+def test_pt_tpp_plan_edges_10m_500():
+    """Round 20: the 10m at 500 tokens a parameter past the ends of its sweep: 512k tokens a step (chess_tpp100) from
+    2.83e-3 to 8e-3, 256k at 5.66e-3 and 8e-3, 128k and 64k at 1e-3; eight runs no earlier round has, a pod each."""
+    import plan as base
+    from plans import pt_tpp_plan as T
+    runs = T.runs(20)
+    assert sorted((r[3], r[1]) for r in runs) == sorted([*(("chess_tpp100", lr) for lr in (2.83e-3, 4e-3, 5.66e-3, 8e-3)),
+        ("chess_tpp100_b256", 5.66e-3), ("chess_tpp100_b256", 8e-3), ("chess_tpp100_b128", 1e-3), ("chess_tpp100_b64", 1e-3)])
+    assert all(r[0] == "10m" and r[2] == 0 and r[4] == 500 for r in runs) and not set(runs) & {r for k in (17, 18, 19) for r in T.runs(k)}
+    for _, _, _, cfg, tpp in runs:
+        c = base.config(cfg)
+        assert "10m" in c["pack"]["pretrain"] and T.tokens("10m", tpp) == 5.754e9 <= 293.5e6 * c["corpus"]["files"] // c["corpus"]["part_files"]
+    plans = T.plans(20)
+    assert len(plans) == 8 and all(len(p["jobs"]) == 1 and p["jobs"][0]["gpus"] == 1 for p in plans.values())
+    assert "runs/chess_tpp100/pretrain/10m_5.754B_lr0.008_s0" in {p["jobs"][0]["run"] for p in plans.values()}
+
+
 def test_pt_tpp_plan(tmp_path, monkeypatch):
     """Pretraining at 100 tokens per non-embedding parameter: the budgets; round 0, seven rates sqrt-2 apart for the 5m ...
     100m (the 5m, 10m and 20m with two seeds); a job trains, exports its last checkpoint and runs the puzzles without CoT;

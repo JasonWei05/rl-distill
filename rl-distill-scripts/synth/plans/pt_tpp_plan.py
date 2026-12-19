@@ -33,6 +33,8 @@ Rounds (ROUNDS: per size and seed, the peak rates on the sqrt-2 ladder through 1
      the rate past that edge.
   19 the 20m at 20 again: round 18 moved its lowest loss to the new corner (8k tokens at 7.07e-4), so a step of 4k
      (configs/chess_tpp100_b4.yaml) and the rates below.
+  20 the 10m at 500: with three of its four steps in, its lowest loss is at the largest step and the highest rate
+     (EDGES3): a step of 512k, and the rates past the ends of its rows.
 
 A job is pretrain.py, then export.py of the last checkpoint (<run>/hf) and pretrain_eval.py on it (<run>/NOCOT.json, the
 job's done marker: the B1-B5 puzzles without CoT). Runs under runs/<its config>/pretrain/ (chess_tpp100; from round 5
@@ -257,6 +259,15 @@ ROUNDS[18] = (6, {(size, 0, f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(f
 EDGES2 = {("20m", 20): {4: (-4, -1), 8: (-3, -2)}}
 ROUNDS[19] = (6, {(size, 0, f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
                   for (size, tpp), rungs in EDGES2.items() for rows, (first, last) in rungs.items()})
+# 2026-12-19: round 19 is in and brackets the 20m at 20 (4k tokens: 0.5837, 0.5792, 0.5760 at 5e-4, 0.5773; 8k: 0.5812,
+# 0.5746, 0.5679 at 7.07e-4, 0.5704). The 10m at 500, three of its four steps in (the 32k runs are at 40%): 64k:
+# 0.5026 at 1.41e-3, 0.5093, 0.5067, 0.5201; 128k: 0.5017 at 1.41e-3, 0.5037, 0.5064, 0.5093; 256k: 0.5135, 0.5101,
+# 0.5109, 0.5015 at 4e-3. The lowest loss is at the largest step and the highest rate, the 256k row still falling there,
+# and the 64k and 128k rows are lowest at their lowest rate: a valley along the diagonal that is open at both ends.
+# Round 20: 512k tokens (chess_tpp100 itself) from 2.83e-3 to 8e-3, 256k at 5.66e-3 and 8e-3, 128k and 64k at 1e-3.
+EDGES3 = {("10m", 500): {512: (3, 6), 256: (5, 6), 128: (0, 0), 64: (0, 0)}}
+ROUNDS[20] = (8, {(size, 0, CONFIG if rows == 512 else f"{CONFIG}_b{rows}", tpp): [RUNG(k) for k in range(first, last + 1)]
+                  for (size, tpp), rungs in EDGES3.items() for rows, (first, last) in rungs.items()})
 # a one-GPU job's minutes (training, export and puzzles; medians of rounds 0 to 11's pod logs) at 64 rows and up, and
 # how much longer a smaller step takes (5m: 6.6 at 64 rows, 11.1 at 34, 8.3 at 18; 10m: 12.9, 22.9; 20m: 24.2, 39.9; the
 # 18 rows of the 10m and 20m and the 5m's 10 rows are estimates; 4,000 tokens: twice the steps of 8,000, where the 20m
