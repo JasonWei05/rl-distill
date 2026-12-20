@@ -198,9 +198,25 @@ where they live), results (numbers with units) and status. Dates and times are U
     12,949, 5: 2,229, 6: 521. No puzzle is in the 2^20 bands or the released SFT pool; 3,000 sampled solutions replay
     legally.
   - samples: `launch_cotgen_320.sh 200m_101.5B_lr0.00141_s0_l22s 4d0bfdcb` at 10:05Z, eight four-GPU pods
-    `chess-tpp5-cotgen320-{0..7}`, 32 shards of about 10,029 puzzles (`chess/cot320/gen/`).
-- **Status (2026-12-20 10:00Z)**: round 23 complete; the 40,000-trace ablation complete (24 runs); the 320,000-trace
-  supply downloaded for B3 and B1, B2 in its last minutes. Next: the pool, the samples,
+    `chess-tpp5-cotgen320-{0..7}`, 32 shards of about 10,029 puzzles (`chess/cot320/gen/`, 1.82 GB), done 10:42Z (about
+    1,500 s a shard; one pod was admitted 10 minutes late).
+  - datasets (`build_traces_320.sh`, 10:43Z to 11:23Z; 320,000 training and 900 validation traces each, none dropped;
+    on S3 at `data/chess_<set>_noinj` and `chess/traces/<set>_noinj`):
+
+    | dataset | lines a trace | response tokens, mean (99%, max) |
+    |---|---|---|
+    | `chess_cot320_noinj` | 64.3 | 1,113.1 (1,487, 1,730) |
+    | `chess_cot320k4_noinj` | 30.3 | 528.3 (683, 830) |
+    | `chess_cot320k2_noinj` | 15.4 | 275.0 (371, 486) |
+
+    Prompts: mean 189.5 tokens, at most 513 with the <bos> (the RL filter).
+  - SFT and evaluation: `launch_sft_320.sh 4d0bfdcb <set>` as each dataset reached S3 (cot320 10:58Z, cot320k4 11:10Z,
+    cot320k2 11:24Z): 18 two-GPU pods `chess-tpp5-sft-<set>-<size>` (borrowed, priority high), `sft.py` 5,000 steps at
+    the base's pretraining rate (warmup 250: the 5m's rate at step 5 is 5.66e-5 = 2.83e-3 x 5 / 250) and
+    `eval_curve.py --every 1000`. Runs `runs/chess_<set>_noinj/{sft,sft_eval}/<run>_l22s_sftlr<rate>`.
+- **Status (2026-12-20 11:30Z)**: round 23 complete; the 40,000-trace ablation complete (24 runs); the 18 SFT runs on
+  320,000 traces running (first results: 5m full 12.1 / 46.9 against 9.6 / 41.9 on 40,000; half 5m 12.7 / 46.4, 10m
+  17.7 / 54.7, 20m 24.2 / 60.9 against 10.7 / 44.6, 13.9 / 50.1, 19.8 / 57.1). Next: the pool, the samples,
   the three datasets, 18 SFT runs of 5,000 steps; pass@1 / pass@16 by size, length and trace count.
 
 ## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
