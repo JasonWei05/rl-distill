@@ -904,6 +904,14 @@ def test_sft_on_320k_traces_outside_the_rl_sets(tmp_path, monkeypatch):
     job = json.load(open(tmp_path / "gen" / "cotgen-cot320-2.json"))["jobs"][1]
     assert job["run"] == "chess/cot320/gen/shard-06" and job["inputs"] == [f"chess/bases_pt/{run}", "chess/pylib", "chess/cot320/in"]
     assert value(job["cmds"][0], "--puzzles") == "chess/cot320/in/puzzles.json" and "--candidates" not in job["cmds"][0]
+    (tmp_path / "gen32").mkdir()
+    script("plans/cot_gen_plan.py", [str(tmp_path / "gen32"), run, "cot320", "8"], monkeypatch, env=[("PUZZLES", "chess/cot320/in"), ("SHARDS", "32")])
+    monkeypatch.delenv("PUZZLES")
+    monkeypatch.delenv("SHARDS")
+    wide = [json.load(open(tmp_path / "gen32" / f)) for f in sorted(os.listdir(tmp_path / "gen32"))]
+    assert len(wide) == 8 and all(len(p["jobs"]) == 4 for p in wide)
+    assert sorted(j["run"] for p in wide for j in p["jobs"]) == [f"chess/cot320/gen/shard-{k:02d}" for k in range(32)]
+    assert all(value(j["cmds"][0], "--shards") == "32" for p in wide for j in p["jobs"])
     script("plans/sft_plan_cot410.py", [str(tmp_path / "sft"), run], monkeypatch, env=[("VARIANTS", "noinj"), ("TRACES", "cot320k4"), ("EVERY", "1000")])
     monkeypatch.delenv("EVERY")
     sft, ev = json.load(open(tmp_path / "sft" / "cot320k4-100m-50.74B.json"))["jobs"]
