@@ -36,7 +36,7 @@ the 109,580 corpus games of the stretch (those of 30 plies or more, which no oth
 Tokens: the released tokenizer's (chess_hf/tokenizer.py _pgn_to_tokens): <bos>, per move its piece, from-square, [x],
 to-square, [= piece], [+ or #] (a castling: O-O or O-O-O, [+ or #]), <eos>.
 
-    python datagen/lichess_corpus.py hashes --corpus s3://scale-ml/genai/rl-distill/synth/data/chess_tpp100 \
+    python datagen/lichess_corpus.py hashes --corpus <the study's S3 root, drivers/paths.py>/data/chess_tpp100 \
         --out /tmp/jw_chess_corpus2022/hashes_tpp100.npy
     python datagen/lichess_corpus.py month --month 2022-04 --hashes /tmp/jw_chess_corpus2022/hashes_tpp100.npy \
         --puzzles /tmp/jw_chess/hf --out /tmp/jw_chess_corpus2022/months   # -> months/2022-04/{shard-<k>.npz, DONE}

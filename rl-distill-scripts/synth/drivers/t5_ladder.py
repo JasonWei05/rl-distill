@@ -1,0 +1,139 @@
+"""The 500-token RL ladders under a GPU cap: rl_scale_plan.t5_runs' runs of bands B1-B3 (4 sizes x 2 rates x 10 batch
+sizes from the bases chess/bases/cot320k4x2_<size>@10000, on the 2^20-puzzle bands built against their SFT config,
+chess_rl5_<band>; fastrl --reward strict), packed as drivers/rnd_ladder.py --solo packs: every run alone on a GPU with
+its job's own memory settings, and the 10m's, 20m's and 50m's standard-budget runs, the longest, data-parallel on two
+GPUs (fastrl --gpus 2: each rank half of every mini-batch's prompts); 4-GPU pods of like duration,
+chess-t5-<band>-p<k>, every pod on borrowed capacity.
+
+    python drivers/t5_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2 b3] [--cap 120] [--also LEDGER.jsonl] [--launch]
+
+A call is one pass. Without --launch it prints the pods and what a pass would launch, and writes nothing. With it, the
+first pass writes the pod plans to DIR/plans/ and the ledger DIR/t5_ladder.json (the code ref and every pod: tag, plan,
+GPUs, runs, when launched); every pass then launches, in ledger order (the bands in turn, a band's pods longest
+first), the pods not launched yet whose bases and band data are on S3, while the GPUs in use stay within --cap (user
+2026-12-20: 120 borrowed). In use: the GPUs of the ledger's pods and of the pods in --also (lines of {"tag", "gpus"}:
+this study's other pods) whose supervisor is up. A pod is launched once: a tag with a supervisor state dir is taken as
+launched. Run it again until the ledger's pods are all launched; it exits 0 with nothing to do.
+"""
+import argparse
+import itertools
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
+from drivers import pack_ladder as K, pods  # noqa: E402
+from drivers.rnd_ladder import TWO_SPEED, in_use, on_s3  # noqa: E402
+from files import read_json, write_json  # noqa: E402
+from plans import rl_scale_plan as P  # noqa: E402
+
+CAP = 120  # borrowed GPUs (user 2026-12-20)
+TWO = ("10m", "20m", "50m")  # the sizes whose standard-budget runs take two GPUs
+# hours per 1M training rollouts alone on a GPU: a guess from pack_ladder.HPM (rollouts of full-length traces) for the
+# half-length traces of these bases; it only orders the pods and groups runs of like duration
+HPM = {"10m": 1.2, "20m": 1.6, "50m": 3.0, "100m": 3.3}
+
+
+def hours(size, rollouts, budget):
+    """Estimated wall hours of a run alone on a GPU: its training rollouts and its validations' (300 puzzles x 32)."""
+    nval = len([x for x in P.F_AT if x % (P.MINIBATCHES * rollouts) == 0 and x < budget]) + 1
+    return HPM[size] * (budget + 0.5 * nval * 300 * 32) / 2 ** 20 * (1.5 if rollouts <= 128 else 1.0)
+
+
+def rows(band):
+    """A band's runs, each with band, gpus, h (estimated wall hours), its job without the startup test and its ledger row."""
+    out = []
+    for size, b, lr in P.t5_runs(band):
+        j, budget = P.t5_job(size, band, b, lr), P.t5_budget(size, b)
+        gpus = 2 if size in TWO and budget == P.T5_BUDGET[size] else 1
+        c = [*j["cmds"][1], *(["--gpus", "2"] if gpus == 2 else [])]
+        out.append({"band": band, "gpus": gpus, "h": hours(size, b, budget) / (TWO_SPEED if gpus == 2 else 1),
+                    "job": {**j, "share": 1.0, "gpus": gpus, "cmds": [c]},
+                    "row": {"run": j["run"].rsplit("/", 1)[1], "size": size, "B": b, "lr": lr, "budget": budget, "share": 1.0,
+                            **({"gpus": 2} if gpus == 2 else {})}})
+    return out
+
+
+def pack(d, band):
+    """One band's pods in launch order: its two-GPU runs two to a pod, then its other runs four to a pod, each kind
+    longest first; pods chess-t5-<band>-p<k>."""
+    packed, rs = [], rows(band)
+    for gpus in (2, 1):
+        kind = sorted((r for r in rs if r["gpus"] == gpus), key=lambda r: -r["h"])
+        for i in range(0, len(kind), K.GPUS // gpus):
+            g, tag = kind[i:i + K.GPUS // gpus], f"chess-t5-{band}-p{len(packed)}"
+            packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": sum(r["gpus"] for r in g),
+                           "h": round(max(r["h"] for r in g), 1), "plan": {"data": [P.t5_data(band)], "jobs": [r["job"] for r in g]},
+                           "rows": [r["row"] for r in g]})
+    return packed
+
+
+def ladder(d, bands):
+    """The pods in launch order: the bands in turn, a band's pods longest first."""
+    return [pod for turn in itertools.zip_longest(*(pack(d, band) for band in bands)) for pod in turn if pod]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--state-dir", required=True, help="where the plans and the ledger go; must exist")
+    ap.add_argument("--code-ref", required=True, help="the commit of the main checkout the pods run")
+    ap.add_argument("--bands", nargs="+", default=list(P.RND_BANDS), choices=P.RND_BANDS)
+    ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the --also pods")
+    ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
+    ap.add_argument("--launch", action="store_true")
+    a = ap.parse_args(argv)
+    if not os.path.isdir(a.state_dir):
+        ap.error(f"--state-dir {a.state_dir} is not a directory")
+    d = os.path.abspath(a.state_dir)
+    path, packed = f"{d}/t5_ladder.json", []
+    if os.path.exists(path):
+        ledger = read_json(path)
+        if ledger["code"] != a.code_ref:
+            sys.exit(f"{path} was launched at code {ledger['code']}, not {a.code_ref}")
+    else:
+        packed = ladder(d, a.bands)
+        ledger = {"code": a.code_ref, "bands": a.bands, "pods": [{**{k: v for k, v in pod.items() if k != "plan"}, "launched": None} for pod in packed]}
+    if a.launch and packed:
+        os.makedirs(f"{d}/plans", exist_ok=True)
+        for pod in packed:
+            write_json(pod["path"], pod["plan"])
+        write_json(path, ledger)
+    also = [(row["tag"], row["gpus"]) for name in a.also for row in map(json.loads, open(name))]
+    used, failed, there = in_use(ledger, also), [], {}
+    print(f"{sum(len(pod['rows']) for pod in ledger['pods'])} runs in {len(ledger['pods'])} pods, "
+          f"{sum(bool(pod['launched']) for pod in ledger['pods'])} launched; {used} of {a.cap} GPUs in use")
+    for pod in ledger["pods"]:
+        if pod["launched"]:
+            continue
+        if a.launch and pods.known([pod["tag"]]):  # launched by an earlier pass that did not get to write the ledger
+            pod["launched"] = "before"
+            continue
+        needs = sorted({f"{P.t5_base(row['size'])}/config.json" for row in pod["rows"]}) + [f"data/{P.t5_data(pod['band'])}/meta.json"]
+        for x in needs:
+            if x not in there:
+                there[x] = on_s3(x)
+        missing = [x.rsplit("/", 1)[0] for x in needs if not there[x]]
+        if missing or used + pod["gpus"] > a.cap:
+            print(f"  {pod['tag']}: {pod['gpus']} GPUs, {len(pod['rows'])} runs, ~{pod['h']:.0f} h: waits for "
+                  + (" ".join(missing) if missing else "GPUs"))
+            continue
+        used += pod["gpus"]
+        if not a.launch:
+            print(f"  {pod['tag']}: {pod['gpus']} GPUs, {len(pod['rows'])} runs, ~{pod['h']:.0f} h: would launch")
+            continue
+        rc, line = pods.launch(pod["tag"], pod["path"], pod["gpus"], True, a.code_ref, K.DEADLINE)
+        print(f"  {pod['tag']}: {line[:100]}")
+        if rc:
+            failed.append(pod["tag"])
+            used -= pod["gpus"]
+        else:
+            pod["launched"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    if a.launch:
+        write_json(path, ledger)
+    if failed:
+        sys.exit(f"not submitted: {' '.join(failed)}: the next pass tries them again")
+
+
+if __name__ == "__main__":
+    main()

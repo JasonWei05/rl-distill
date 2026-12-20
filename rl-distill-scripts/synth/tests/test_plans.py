@@ -42,6 +42,7 @@ def families(tmp):
             **{f"five_b_{s}": P.five_b_plans(s, P.BAND_LRS[s]) for s in P.FIVE_B_MICRO},  # the rates phase A picked
             "ext": P.ext_plans(), **{f"band_{b}": P.band_plans(b) for b in ("b2", "b3", "b4")},
             **{f"rnd_{b}": P.rnd_plans(b) for b in P.RND_BANDS}, **{f"rnd_small_{b}": P.rnd_small_plans(b) for b in P.RND_BANDS},
+            **{f"t5_{b}": P.t5_plans(b) for b in P.RND_BANDS},
             "ev_s0": one(P.ev_jobs(0)), "ev_s1": one(P.ev_jobs(1)),
             "opd": O.opd_plans(), "opd_node": {"node": O.node_plan()[0]}, "opd_node1": {"node1": O.node1_plan()},
             "opd_node2": {"node2": O.node2_plan(f"{tmp}/teachers.json")[0]},
@@ -78,6 +79,9 @@ EXPECT = {
     "rnd_small_b1": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "ab71611778c4"),
     "rnd_small_b2": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "19fc05547de6"),
     "rnd_small_b3": (12, 12, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6}, "a3b1e5046e86"),
+    "t5_b1": (80, 80, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6, 2 ** 19: 8, 2 ** 20: 8, 2 ** 21: 16, 2 ** 22: 14, 2 ** 23: 12, 2 ** 24: 10}, "401fb3aca84c"),
+    "t5_b2": (80, 80, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6, 2 ** 19: 8, 2 ** 20: 8, 2 ** 21: 16, 2 ** 22: 14, 2 ** 23: 12, 2 ** 24: 10}, "3ff6e917163a"),
+    "t5_b3": (80, 80, 1, 1.0, {2 ** 16: 2, 2 ** 17: 4, 2 ** 18: 6, 2 ** 19: 8, 2 ** 20: 8, 2 ** 21: 16, 2 ** 22: 14, 2 ** 23: 12, 2 ** 24: 10}, "05059a4b1371"),
     "ev_s0": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "18084626421e"),
     "ev_s1": (1, 108, None, None, {2 ** 18: 12, 2 ** 21: 96}, "9cc35e94e2eb"),
     "opd": (52, 52, 1, 1.0, {8000: 26, 32000: 26}, "9b07353b843c"),
@@ -120,7 +124,7 @@ def test_every_family_is_covered(fam):
     assert set(fam) == set(EXPECT)
     builders = {n for n in vars(P) if n.endswith("_plans") or n in ("plans", "ev_jobs")}
     assert builders == {"plans", "redo_plans", "cont_plans", "mid_plans", "wide_plans", "b5_plans", "big_plans", "big_extra_plans",
-                        "lv_plans", "giant_a_plans", "giant_b_plans", "five_a_plans", "five_b_plans", "ext_plans", "band_plans", "rnd_plans", "rnd_small_plans", "ev_jobs"}
+                        "lv_plans", "giant_a_plans", "giant_b_plans", "five_a_plans", "five_b_plans", "ext_plans", "band_plans", "rnd_plans", "rnd_small_plans", "t5_plans", "ev_jobs"}
 
 
 @pytest.mark.parametrize("name", sorted(EXPECT))
@@ -917,6 +921,40 @@ def test_sft_on_320k_traces_outside_the_rl_sets(tmp_path, monkeypatch):
     sft, ev = json.load(open(tmp_path / "sft" / "cot320k4-100m-50.74B.json"))["jobs"]
     assert sft["cmds"][0][:3] == ["sft.py", "--data", "data/chess_cot320k4_noinj"] and value(sft["cmds"][0], "--lr") == "0.00141"
     assert value(ev["cmds"][0], "--every") == "1000" and ev["inputs"] == [sft["run"]]
+
+
+def test_the_500_token_ladders():
+    """The RL ladders of the 500-token bases (user 2026-12-20): the 10m, 20m, 50m and 100m; ten doubling batch sizes a
+    size, 32 ... 16,384 rollouts per update for the 10m and a rung down with each size up; the 10m's budget is the
+    band's 2^20 puzzles once at 16 samples, the others the standard ones; the 10m runs at the 20m's rates; a run stops
+    at 4,096 steps where that is earlier; batches under 16 are one prompt whose group is the batch."""
+    from plans import rl_scale_plan as P
+    assert list(P.T5_LRS) == ["10m", "20m", "50m", "100m"] and P.T5_LRS["10m"] == P.T5_LRS["20m"] == P.BAND_LRS["20m"] == (8e-5, 1.13e-4)
+    assert P.T5_LRS["50m"] == P.T5_LRS["100m"] == P.BAND_LRS["50m"] == P.BAND_LRS["100m"] == (5.66e-5, 8e-5)
+    assert P.T5_BUDGET == {"10m": 16 * 2 ** 20, "20m": 2 ** 23, "50m": 2 ** 22, "100m": 2 ** 21}
+    assert {size: (b[0], b[-1], len(b)) for size in P.T5_LRS for b in [P.t5_batches(size)]} == {
+        "10m": (32, 16384, 10), "20m": (16, 8192, 10), "50m": (8, 4096, 10), "100m": (4, 2048, 10)}
+    assert all(b[i + 1] == 2 * b[i] for size in P.T5_LRS for b in [P.t5_batches(size)] for i in range(9))
+    assert [P.t5_cell(b) for b in (4, 8, 16, 32, 16384)] == [(1, 4), (1, 8), (1, 16), (2, 16), (1024, 16)]
+    for band in ("b1", "b2", "b3"):
+        runs = P.t5_runs(band)
+        assert len(runs) == 80 == len(P.t5_plans(band)) and len(set(runs)) == 80
+        for size, b, lr in runs:
+            j = P.t5_job(size, band, b, lr)
+            c, (prompts, n) = j["cmds"][1], P.t5_cell(b)
+            steps, budget = int(value(c, "--steps")), int(value(c, "--val-rollouts"))
+            assert j["run"] == f"runs/chess_rl5_{band}/rls/{size}_t5_{band.upper()}_b{prompts}x4_n{n}_lr{lr:g}_lv" and j["inputs"] == [f"chess/bases/cot320k4x2_{size}@10000"]
+            assert (value(c, "--base"), value(c, "--data"), value(c, "--out")) == (j["inputs"][0], f"data/chess_rl5_{band}", j["run"])
+            assert (int(value(c, "--batch")), value(c, "--minibatches"), int(value(c, "--n")), float(value(c, "--lr"))) == (4 * prompts, "4", n, lr)
+            assert budget == steps * 4 * b == min(P.T5_BUDGET[size], 4096 * 4 * b) == P.t5_budget(size, b) and steps <= 4096
+            assert c[-2:] == ["--reward", "strict"] and "--save-val-ckpts" in c and "--pad" not in c and value(c, "--wandb-id") == f"rls-{j['run'].rsplit('/', 1)[1]}"
+            at = [int(x) for x in c[c.index("--val-at") + 1:c.index("--val-n")]]
+            assert at == sorted(at) and all(x % (4 * b) == 0 and x < budget for x in at) and len(at) >= 8
+        full = [(size, b) for size, b, lr in runs if P.t5_budget(size, b) == P.T5_BUDGET[size]]
+        assert collections.Counter(size for size, _ in full) == {size: 10 for size in P.T5_LRS}  # five batch sizes x two rates reach the budget
+    early = P.t5_job("100m", "b1", 4, 8e-5)["cmds"][1]  # a teacher size's one-prompt cells validate from its first distilled checkpoint
+    assert early[early.index("--val-at") + 1] == "2048" and P.t5_job("10m", "b1", 32, 8e-5)["cmds"][1][P.t5_job("10m", "b1", 32, 8e-5)["cmds"][1].index("--val-at") + 1] == "4096"
+    assert P.rnd_job("20m", "b1", 2, 8e-5)["run"] == "runs/chess_rlm_b1/rls/20m_rnd_B1_b2x4_n16_lr8e-05_lv"  # the rounded-law ladder is as it was
 
 
 def test_sft_twice_as_long_on_two_traces_a_puzzle(tmp_path, monkeypatch):

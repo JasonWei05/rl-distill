@@ -637,6 +637,73 @@ def rnd_small_plans(band):
     return {j["run"].rsplit("/", 1)[1]: {"data": [f"chess_rlm_{band.lower()}"], "jobs": [j]} for j in jobs}
 
 
+# The 500-token ladders (user 2026-12-20: "switch to using 10M 20M 50M 100M as our main 4 models, and 10M can go to
+# 16M rollouts (using all the data exactly once with group size 16), 20M can go to 8M, 50M go to 4M, and 100M go to
+# 2M ... rl vs distill on B1 - B3 as usual ... let's move all batch sizes down a rung so 32 to 16k for 10M ... same lrs
+# for 10M and 20M ... no rl for 5m and 200m"). Bases: each size pretrained on 500 tokens of games per non-embedding
+# parameter of the shuffled Lichess 2022 corpus (chess_l22s), then SFT'd for 10,000 steps on two half-length traces of
+# each of 320,000 puzzles of the RL supply (chess_cot320k4x2_noinj), final step: chess/bases/cot320k4x2_<size>@10000.
+# Data: chess_rl5_<band>, the 2^20-puzzle bands again, built against that SFT config (rl_band_data.py). The equal
+# ladders one rung down: ten batch sizes a size, doubling, the range halving with each size up: the 10m 32 ... 16,384
+# rollouts per update, the 20m 16 ... 8,192, the 50m 8 ... 4,096, the 100m 4 ... 2,048. From 32 rollouts on a batch is
+# prompts of 16 samples; 16, 8 and 4 are one prompt whose group is the batch (fastrl --n), as the rounded-law
+# ladders' small-batch cells. Budgets: 2^24 rollouts for the 10m (each of the band's 2^20 puzzles once), 2^23, 2^22,
+# 2^21; a run stops at 4,096 steps (2^14 x its rollouts per update) where that is earlier, as before. rnd_job's flags:
+# fastrl --reward strict, F_AT validations with the weights kept; the one-prompt cells of the 50m and 100m validate
+# from the size's first distilled checkpoint on (rnd_at).
+T5_LRS = {"10m": (8e-5, 1.13e-4), "20m": (8e-5, 1.13e-4), "50m": (5.66e-5, 8e-5), "100m": (5.66e-5, 8e-5)}
+T5_BUDGET = {"10m": 2 ** 24, "20m": 2 ** 23, "50m": 2 ** 22, "100m": 2 ** 21}
+T5_TOP = {"10m": 2 ** 14, "20m": 2 ** 13, "50m": 2 ** 12, "100m": 2 ** 11}  # size: its largest batch, rollouts per update
+T5_MICRO = {"10m": MICRO, **{size: BAND_MICRO[size] for size in ("20m", "50m", "100m")}}
+T5_STEPS, T5_RUNGS = 4096, 10
+
+
+def t5_base(size):
+    return f"chess/bases/cot320k4x2_{size}@10000"
+
+
+def t5_data(band):
+    return f"chess_rl5_{band.lower()}"
+
+
+def t5_batches(size):
+    """The size's ten batch sizes, rollouts per update, smallest first."""
+    return [T5_TOP[size] >> k for k in range(T5_RUNGS - 1, -1, -1)]
+
+
+def t5_cell(rollouts):
+    """(prompts per update, samples per prompt) of a batch of `rollouts` per update."""
+    assert rollouts in (4, 8) or rollouts % N == 0, rollouts
+    return (rollouts // N, N) if rollouts >= N else (1, rollouts)
+
+
+def t5_budget(size, rollouts):
+    return min(T5_BUDGET[size], MINIBATCHES * T5_STEPS * rollouts)
+
+
+def t5_name(size, band, rollouts, lr):
+    prompts, n = t5_cell(rollouts)
+    return f"{size}_t5_{band.upper()}_b{prompts}x{MINIBATCHES}_n{n}_lr{lr:g}_lv"
+
+
+def t5_job(size, band, rollouts, lr):
+    (prompts, n), at = t5_cell(rollouts), rnd_at(size) if size in RND_FIRST and rollouts <= N else F_AT
+    j = lv_job(t5_base(size), T5_MICRO[size], t5_name(size, band, rollouts, lr), prompts, lr, t5_budget(size, rollouts), at,
+               data=t5_data(band), n=n)
+    return {**j, "cmds": [j["cmds"][0], [*j["cmds"][1], "--reward", "strict"]]}
+
+
+def t5_runs(band):
+    """(size, rollouts per update, rate) of every run of a band's ladder: 4 sizes x 2 rates x 10 batch sizes."""
+    return [(size, b, lr) for size, lrs in T5_LRS.items() for lr in lrs for b in t5_batches(size)]
+
+
+def t5_plans(band):
+    """tag suffix -> plan: every run of a band's 500-token ladder, one run per one-GPU pod."""
+    jobs = [t5_job(*cell[:1], band, *cell[1:]) for cell in t5_runs(band)]
+    return {j["run"].rsplit("/", 1)[1]: {"data": [t5_data(band)], "jobs": [j]} for j in jobs}
+
+
 # The rounded-law start-matched ladder (user 2026-12-15; as the 5B bases' B3 start-matched ladder of 2026-12-02): the
 # 50m, 100m and 200m start RL at the 20m's level. Their bases are forward-KL students of the rounded-law 20m base
 # (fkl.py on 320,000 traces of the 20m, one of each of 106,667 distinct RL train prompts of B1, B2 and B3; 5,000 steps

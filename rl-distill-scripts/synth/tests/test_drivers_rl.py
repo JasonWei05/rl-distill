@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SYNTH = os.path.dirname(HERE)
 sys.path.insert(0, SYNTH)
 
-from drivers import ev_sweep as E, pack_ladder as K, paths, pods, racer as R, rnd_ladder as L, split_pods as S  # noqa: E402
+from drivers import ev_sweep as E, pack_ladder as K, paths, pods, racer as R, rnd_ladder as L, split_pods as S, t5_ladder as T5  # noqa: E402
 from plans import rl_scale_plan as P  # noqa: E402
 
 LAUNCH_ENV = ("CODE_REF", "TAG", "GPUS", "PLAN", "ALLOW_BORROWING", "DEADLINE_HOURS")
@@ -1240,3 +1240,65 @@ def test_rnd_rerun_repeats_the_named_runs_with_keep_pad(d, world, tmp_path, caps
     assert json.load(open(f"{d}/plans/chess-rndkp-b3-p0.json")) == packed[1]["plan"]
     L.main(["--state-dir", d, "--code-ref", CODE, "--cap", "8", "--launch"])  # nothing more: no small-batch pod joins a rerun ledger
     assert [p["tag"] for p in json.load(open(f"{d}/rnd_ladder.json"))["pods"]] == [p["tag"] for p in packed] and len(world.launched) == 3
+
+
+def test_t5_ladder_runs_one_per_gpu_and_the_longest_on_two(d):
+    """The 500-token ladder of a band: its 80 runs (rl_scale_plan.t5_runs) each alone on a GPU with t5_job's own flags,
+    the 10m's, 20m's and 50m's standard-budget runs on two (fastrl --gpus 2), two to a pod, the others four to a pod,
+    each kind longest first; the bands take turns."""
+    packed = T5.pack(d, "b2")
+    jobs = [j for p in packed for j in p["plan"]["jobs"]]
+    assert sorted(j["run"].rsplit("/", 1)[1] for j in jobs) == sorted(P.t5_plans("b2")) and len(jobs) == 80
+    assert [p["tag"] for p in packed] == [f"chess-t5-b2-p{k}" for k in range(28)]
+    for p in packed:
+        assert sum(j["gpus"] for j in p["plan"]["jobs"]) == p["gpus"] <= 4 and len({j["gpus"] for j in p["plan"]["jobs"]}) == 1
+        assert [j["run"].rsplit("/", 1)[1] for j in p["plan"]["jobs"]] == [r["run"] for r in p["rows"]] and p["plan"]["data"] == ["chess_rl5_b2"]
+        assert p["path"] == f"{d}/plans/{p['tag']}.json"
+        for j, r in zip(p["plan"]["jobs"], p["rows"]):
+            (c,), own = j["cmds"], P.t5_job(r["size"], "b2", r["B"], r["lr"])["cmds"][1]
+            two = r["size"] in ("10m", "20m", "50m") and r["budget"] == P.T5_BUDGET[r["size"]]
+            assert j["share"] == r["share"] == 1.0 and j["gpus"] == r.get("gpus", 1) == 1 + two and c == own + ["--gpus", "2"] * two
+            assert int(c[c.index("--batch") + 1]) // 4 % j["gpus"] == 0  # a rank's share of a mini-batch's prompts
+            assert int(c[c.index("--batch") + 1]) // 4 * int(c[c.index("--n") + 1]) == r["B"]  # rollouts per update
+    assert collections.Counter(j["gpus"] for j in jobs) == {2: 30, 1: 50} and sum(p["gpus"] for p in packed) == 110
+    for kind in (2, 1):
+        hs = [p["h"] for p in packed if p["plan"]["jobs"][0]["gpus"] == kind]
+        assert hs == sorted(hs, reverse=True)
+    both = T5.ladder(d, ["b1", "b3"])
+    assert [p["tag"] for p in both] == [f"chess-t5-{b}-p{k}" for k in range(28) for b in ("b1", "b3")]
+
+
+def test_t5_ladder_passes_keep_to_the_cap_and_wait_for_bases_and_data(d, world, tmp_path, capsys):
+    args = ["--state-dir", d, "--code-ref", CODE, "--bands", "b1", "b2"]
+    T5.main(args)  # a dry pass prints the pods and writes nothing
+    assert os.listdir(d) == [] and not world.launched and "waits for chess/bases/cot320k4x2_" in capsys.readouterr().out
+    world.s3 |= {f"{paths.S3}/{P.t5_base(size)}/config.json" for size in P.T5_LRS} | {f"{paths.S3}/data/chess_rl5_b1/meta.json"}
+    world.sessions.add("rl-chess-tpp5-sft-x")  # 2 GPUs of another ledger are in use
+    also = tmp_path / "also.jsonl"
+    also.write_text('{"tag": "chess-tpp5-sft-x", "gpus": 2}\n{"tag": "chess-tpp5-sft-y", "gpus": 2}\n')
+    args += ["--also", str(also), "--cap", "14", "--launch"]
+    T5.main(args)
+    ledger = json.load(open(f"{d}/t5_ladder.json"))
+    assert ledger["code"] == CODE and [p["tag"] for p in ledger["pods"]] == [p["tag"] for p in T5.ladder(d, ["b1", "b2"])]
+    b1 = [p["tag"] for p in ledger["pods"] if p["band"] == "b1"]
+    assert [x["TAG"] for x in world.launched] == b1[:3] == [p["tag"] for p in ledger["pods"] if p["launched"]]  # 2 + 12 = the cap; b2 has no data yet
+    assert all((x["ALLOW_BORROWING"], x["CODE_REF"], x["DEADLINE_HOURS"], x["GPUS"]) == ("true", CODE, "120", "4") for x in world.launched)
+    assert "chess-t5-b2-p0: 4 GPUs, 2 runs" in capsys.readouterr().out
+    for p in T5.ladder(d, ["b1", "b2"]):
+        assert json.load(open(p["path"])) == p["plan"]
+    T5.main(args)  # the cap is full: nothing more
+    assert len(world.launched) == 3
+    world.sessions.discard(f"rl-{b1[0]}")  # a pod finishes and b2's data lands: the next pod in ledger order is b2's first
+    world.s3.add(f"{paths.S3}/data/chess_rl5_b2/meta.json")
+    T5.main(args)
+    assert [x["TAG"] for x in world.launched[3:]] == ["chess-t5-b2-p0"]
+    world.fail.add("chess-t5-b2-p1")  # the launcher refuses a pod: the pass says so and the next one tries it again
+    world.sessions.discard(f"rl-{b1[1]}")
+    with pytest.raises(SystemExit, match="not submitted: chess-t5-b2-p1"):
+        T5.main(args)
+    after = {p["tag"]: p["launched"] for p in json.load(open(f"{d}/t5_ladder.json"))["pods"]}
+    assert not after["chess-t5-b2-p1"] and after["chess-t5-b2-p2"] and not after[b1[3]]  # the next pod in ledger order takes the 4 GPUs
+    assert [x["TAG"] for x in world.launched[4:]] == ["chess-t5-b2-p1", "chess-t5-b2-p2"]
+    with pytest.raises(SystemExit, match="was launched at code"):
+        T5.main(["--state-dir", d, "--code-ref", "ffff0000", "--launch"])
+
