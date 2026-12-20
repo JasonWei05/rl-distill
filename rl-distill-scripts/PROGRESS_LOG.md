@@ -246,16 +246,33 @@ where they live), results (numbers with units) and status. Dates and times are U
       full 0.5336, 0.5018, 0.4766, 0.4453, 0.4334, 0.4221 (5m to 200m; at step 4,000: 0.5403, 0.5098, 0.4839, 0.4517,
       0.4392, 0.4280); half 0.5602, 0.5249, 0.4956, 0.4608, 0.4465, 0.4333; quarter 0.6174, 0.5793, 0.5469, 0.5060,
       0.4883, 0.4741. No run has levelled off: more traces or a second pass would likely add more (not run).
+    - noise (`build_bases_page.paired`: paired bootstrap over the 1,480 puzzles, 4,000 resamples, 95%; one training
+      seed a run, so seed-to-seed variation is not covered): every one of the 18 gains has its interval above zero
+      (half-widths 0.6 to 1.2 points, lowest bound +1.1). Between lengths at 320,000, pass@1 points: full minus half
+      -0.5 [-1.1, +0.1], +0.3 [-0.3, +1.0], +1.5 [+0.8, +2.3], +3.3 [+2.4, +4.1], +3.0 [+2.1, +3.8], +2.1 [+1.3, +3.0]
+      (5m to 200m); half minus quarter +0.2 [-0.4, +0.8], +1.1 [+0.4, +1.7], +2.3 [+1.5, +3.0], +3.8 [+3.0, +4.7],
+      +3.0 [+2.1, +3.9], +4.2 [+3.3, +5.1]. So full and half are level at 5m and 10m and longer traces help from the
+      20m up. The last 1,000 steps' gain is above zero in 16 of the 18 runs (not the 10m on full traces, +0.5 [-0.2,
+      +1.1], nor the 5m on quarter traces, +0.5 [-0.1, +1.0]).
+    - against the earlier SFT of the same size (100-tokens bases, 40,000 full traces of the 410m; `sft_compare.py`, now
+      with the cot320 sets), on the 1,330 puzzles of at most 4 solver moves, pass@1 / pass@16: earlier 6.9 / 37.7,
+      13.0 / 47.9, 19.7 / 58.3, 31.5 / 67.7, 39.2 / 74.1, 45.7 / 74.4; 320,000 full 13.1 / 50.2, 19.4 / 60.4, 27.6 /
+      67.6, 43.3 / 77.5, 48.6 / 79.2, 53.1 / 80.3 (pass@1 +6.2, +6.4, +7.9, +11.8, +9.4, +7.4); half 13.8 / 49.9,
+      19.1 / 58.2, 26.0 / 64.7, 39.7 / 74.1, 45.4 / 77.1, 51.1 / 81.0; quarter 13.6 / 50.4, 17.9 / 55.6, 23.5 / 61.9,
+      35.7 / 72.6, 42.1 / 76.2, 46.6 / 78.0.
     - format at step 5,000: thinking closed and every call well formed in 99.9% or more of the samples of every run;
       strict and lenient scores within 0.03 points.
     - timing: launched 10:58Z to 11:24Z; the last evaluation (200m on full traces, 30 minutes a checkpoint) ended
       13:54Z.
     - page: the section "Fine-tuning on 320,000 traces from the RL puzzle supply" of
-      https://claude.ai/artifact/N6hAuzUvf7UCwg15hkaete (version 11): pass@1 against size for both trace counts, the
-      two tables, pass@1 at every 1,000 steps, and the by-band tables.
+      https://claude.ai/artifact/N6hAuzUvf7UCwg15hkaete (version 12): pass@1 against size for both trace counts, the
+      two tables, the intervals between lengths, the earlier-SFT table, pass@1 at every 1,000 steps, and the by-band
+      tables.
 - **Status (2026-12-20 14:00Z)**: complete. Round 23 (six bases), the 40,000-trace ablation (24 runs) and the 18 SFT
   runs on 320,000 traces are all done; nothing of this entry is running. Not run and not approved: a second pass or
-  more traces, an eighth-length set at 320,000, the SFT rate across lengths, RL from these models (the RL band data
+  more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
+  10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
+  `data.py` a set), an eighth-length set at 320,000, the SFT rate across lengths, RL from these models (the RL band data
   must first be built from these bases' configs with `datagen/rl_band_data.py --base-data`). The user has not
   confirmed the 2022-game choice for B1 / B2 of the pool (`--year2022 keep`).
 
