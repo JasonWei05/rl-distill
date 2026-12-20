@@ -114,6 +114,10 @@ def test_fetch_resumes_and_fetches_only_what_no_record_settles(tmp_path, monkeyp
     S.fetch(b, export=export, task=Task(), df=df)
     recs = [json.loads(line) for line in open(tmp_path / "drop" / "games" / "B1.jsonl")]
     assert recs[0]["drop"] == "pretrain_year" and "game0000" not in sum(asked, []) and sum("drop" not in r for r in recs) == 3
+    c = argparse.Namespace(out=str(tmp_path / "small"), known=str(tmp_path / "known"), year2022="keep", bands=["B1"], train=[1, 0, 0])
+    S.fetch(c, export=export, task=Task(), df=df)  # --train: the band needs 1 train + 1 val, which its first chunk gives
+    assert len(open(tmp_path / "small" / "games" / "B1.jsonl").readlines()) == 2
+    assert S.sizes(c) == {"B1": 1, "B2": 0, "B3": 0} and S.sizes(a) is S.N_TRAIN
 
 
 def test_choose_splits_a_band_and_keeps_a_position_once():

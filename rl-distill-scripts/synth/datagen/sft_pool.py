@@ -31,6 +31,10 @@ rl_bands_1m.py fetch (300 games a request, ~27 games/s).
 
     python datagen/sft_pool.py fetch --out /tmp/jw_chess_sft320   # resumable; games/<band>.jsonl, a line per candidate in take order
     python datagen/sft_pool.py build --out /tmp/jw_chess_sft320   # -> puzzles.json (cot_gen.py gen --puzzles), puzzles.parquet, stats.json
+--train B1 B2 B3 (both steps; default N_TRAIN): another number of train puzzles a band. A larger pool continues an
+earlier fetch: copy its games/ into the new --out (the take order is the same, so its records are the new pool's first
+lines) and fetch settles only what is missing. Supply on 2026-12-20, by the share the first fetch kept: B1 about
+599,000, B2 383,000, B3 165,500 (B3's rest is tier 2).
 A puzzle of puzzles.json: index (its PuzzleId), split (train / val), band, rating, pgn (the game through the trigger
 move, as tasks.Chess writes an RL prompt's game) and moves_list (the trigger move, then the solution line).
 An --out that holds puzzles.json is left as it is: build exits.
@@ -146,6 +150,11 @@ def verdict(task, row, game, keep2022):
     return {**rec, "ctx": ctx, **({} if ok else {"drop": "long_prompt"})}
 
 
+def sizes(a):
+    """band -> its train puzzles: --train's three numbers, else N_TRAIN."""
+    return dict(zip(BANDS, a.train)) if getattr(a, "train", None) else N_TRAIN
+
+
 def candidates(a):
     df = M.candidates(a.db, a.seed)
     return take_order(left(df, rl_puzzles(a.m1, a.rl_sets, M.HF)))
@@ -161,7 +170,7 @@ def fetch(a, export=None, task=None, df=None):
         old = known(f"{a.known}/{band}.jsonl")
         path = f"{a.out}/games/{band}.jsonl"
         done = [json.loads(line) for line in open(path)] if os.path.exists(path) else []
-        kept, need = sum("drop" not in r for r in done), N_TRAIN[band] + N_VAL + SPARE
+        kept, need = sum("drop" not in r for r in done), sizes(a)[band] + N_VAL + SPARE
         todo = rows.iloc[len(done):]  # the jsonl holds the band's candidates in take order
         print(f"{band}: {len(done)} settled, {kept} kept of {need}, {len(todo)} candidates left", flush=True)
         with open(path, "a") as f:
@@ -226,7 +235,7 @@ def build(a):
         sys.exit(f"{a.out}/puzzles.json exists: a built pool is not rebuilt in place")
     df = candidates(a)
     recs = {b: [json.loads(line) for line in open(f"{a.out}/games/{b}.jsonl")] for b in BANDS}
-    kept = choose(df, recs, a.seed, taken=taken(rl_puzzles(a.m1, a.rl_sets, M.HF), M.HF, a.workers))
+    kept = choose(df, recs, a.seed, n_train=sizes(a), taken=taken(rl_puzzles(a.m1, a.rl_sets, M.HF), M.HF, a.workers))
     with multiprocessing.Pool(a.workers) as pool:
         kept["pgn"] = pool.map(game_text, zip(kept._ctx, kept.Moves.str.split().str[0]), chunksize=512)
     kept = kept.sample(frac=1, random_state=a.seed).reset_index(drop=True)  # the bands mixed: gen's shards take every 16th
@@ -258,6 +267,7 @@ def main():
     ap.add_argument("--rl-sets", default="/tmp/jw_chess/rl_sets", help="a directory of <set>/{train,val}.csv: the other RL band sets")
     ap.add_argument("--year2022", choices=("keep", "drop"), default="keep")
     ap.add_argument("--bands", nargs="+", default=list(BANDS), help="fetch: the bands to settle")
+    ap.add_argument("--train", type=int, nargs=3, metavar=("B1", "B2", "B3"), help="train puzzles a band (default: N_TRAIN, 320,000 in all)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=16)
     a = ap.parse_args()
