@@ -15,7 +15,7 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
-## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 complete 2026-12-20); the SFT trace-length ablation (running)
+## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 complete 2026-12-20); the SFT trace-length ablation on 40,000 and 320,000 traces (complete 2026-12-20)
 
 - **Goal** (user, 2026-12-19, in order): "ok let's pretrain all of these models at 500 token per non embedding param"
   (at the standard step and rate of the entry below, rounded); "let's not do the 400M anymore ... just focus on the up
@@ -214,10 +214,50 @@ where they live), results (numbers with units) and status. Dates and times are U
     cot320k2 11:24Z): 18 two-GPU pods `chess-tpp5-sft-<set>-<size>` (borrowed, priority high), `sft.py` 5,000 steps at
     the base's pretraining rate (warmup 250: the 5m's rate at step 5 is 5.66e-5 = 2.83e-3 x 5 / 250) and
     `eval_curve.py --every 1000`. Runs `runs/chess_<set>_noinj/{sft,sft_eval}/<run>_l22s_sftlr<rate>`.
-- **Status (2026-12-20 11:30Z)**: round 23 complete; the 40,000-trace ablation complete (24 runs); the 18 SFT runs on
-  320,000 traces running (first results: 5m full 12.1 / 46.9 against 9.6 / 41.9 on 40,000; half 5m 12.7 / 46.4, 10m
-  17.7 / 54.7, 20m 24.2 / 60.9 against 10.7 / 44.6, 13.9 / 50.1, 19.8 / 57.1). Next: the pool, the samples,
-  the three datasets, 18 SFT runs of 5,000 steps; pass@1 / pass@16 by size, length and trace count.
+  - **results (all 18 complete 13:54Z, one attempt each, none failed; 18 `sft/DONE` and 18 `sft_eval/DONE` on S3)**:
+    pass@1 / pass@16 with thinking at step 5,000, all 1,480 benchmark puzzles, 16 samples, against the same length on
+    40,000 traces at step 1,875 (`figs/tpp500/sft320_table.py`, after `build_bases_page.py` has synced the step files):
+
+    | size | full, 40k -> 320k | half, 40k -> 320k | quarter, 40k -> 320k |
+    |---|---|---|---|
+    | 5m | 9.6 / 41.9 -> 12.1 / 46.9 | 10.7 / 44.6 -> 12.7 / 46.4 | 10.7 / 42.6 -> 12.5 / 47.2 |
+    | 10m | 14.9 / 50.7 -> 18.0 / 57.0 | 13.9 / 50.1 -> 17.7 / 54.7 | 14.7 / 47.8 -> 16.6 / 52.3 |
+    | 20m | 21.8 / 60.6 -> 25.8 / 64.0 | 19.8 / 57.1 -> 24.2 / 60.9 | 19.6 / 55.6 -> 21.9 / 58.4 |
+    | 50m | 33.8 / 68.6 -> 40.8 / 73.8 | 32.7 / 66.6 -> 37.5 / 70.6 | 29.5 / 61.8 -> 33.7 / 69.3 |
+    | 100m | 41.4 / 73.4 -> 45.9 / 76.4 | 39.2 / 70.7 -> 43.0 / 73.8 | 35.5 / 66.4 -> 40.0 / 73.2 |
+    | 200m | 45.1 / 73.4 -> 50.4 / 77.8 | 43.5 / 70.8 -> 48.3 / 77.8 | 39.4 / 67.0 -> 44.1 / 74.9 |
+
+    Every one of the 18 beats its 40,000-trace counterpart: pass@1 by 1.8 to 7.0 points, pass@16 by 1.8 to 7.9. Not a
+    pure trace-count comparison: the 320,000 are other puzzles (the RL supply, B1 to B3 only; the 40,000 are 10,000 a
+    band of B1 to B4 from the released SFT pool) and are seen once, not three times.
+    - length: full > half > quarter from the 10m up (50m 40.8 / 37.5 / 33.7; 200m 50.4 / 48.3 / 44.1); the 5m's three
+      lengths are within 0.6 points. Half on 320,000 beats full on 40,000 at every size (12.7, 17.7, 24.2, 37.5, 43.0,
+      48.3 against 9.6, 14.9, 21.8, 33.8, 41.4, 45.1).
+    - by band, mean change in pass@1 over the six sizes (B1, B2, B3, B4, B5, all): full +7.3, +6.9, +6.0, +1.8, +0.4,
+      +4.4; half +7.0, +7.1, +3.4, +1.6, +0.5, +3.9; quarter +5.8, +5.1, +4.1, +0.9, +0.5, +3.2. The gain is in the
+      three bands the new traces cover. B4, left out of the new traces, changes by -0.5 to +4.3 across the 18 pairs
+      and B5 (in neither set) by -0.2 to +1.2. The 200m on full traces by band: 88.5, 81.0, 56.5, 22.1, 5.6 (40,000:
+      82.9, 73.0, 46.2, 18.6, 5.8).
+    - still rising at the end of the pass: steps 4,000 to 5,000 (rate from 19.5% to 10% of its peak) add 0.5 to 3.4
+      points of pass@1 (full: +0.7, +0.5, +2.0, +3.0, +2.4, +1.8 for 5m to 200m; half +0.8, +1.6, +1.4, +2.2, +2.7,
+      +2.7; quarter +0.5, +1.0, +2.1, +2.3, +3.4, +2.8). Pass@1 at steps 1,000 / 2,000 / 3,000 / 4,000 / 5,000 of the
+      200m on full traces: 23.4, 33.0, 42.8, 48.6, 50.4. The held-out trace loss (900 val traces of the same pool, a
+      trained token) falls to the last step in every run, with no rise as in the large models' third pass over 40,000:
+      full 0.5336, 0.5018, 0.4766, 0.4453, 0.4334, 0.4221 (5m to 200m; at step 4,000: 0.5403, 0.5098, 0.4839, 0.4517,
+      0.4392, 0.4280); half 0.5602, 0.5249, 0.4956, 0.4608, 0.4465, 0.4333; quarter 0.6174, 0.5793, 0.5469, 0.5060,
+      0.4883, 0.4741. No run has levelled off: more traces or a second pass would likely add more (not run).
+    - format at step 5,000: thinking closed and every call well formed in 99.9% or more of the samples of every run;
+      strict and lenient scores within 0.03 points.
+    - timing: launched 10:58Z to 11:24Z; the last evaluation (200m on full traces, 30 minutes a checkpoint) ended
+      13:54Z.
+    - page: the section "Fine-tuning on 320,000 traces from the RL puzzle supply" of
+      https://claude.ai/artifact/N6hAuzUvf7UCwg15hkaete (version 11): pass@1 against size for both trace counts, the
+      two tables, pass@1 at every 1,000 steps, and the by-band tables.
+- **Status (2026-12-20 14:00Z)**: complete. Round 23 (six bases), the 40,000-trace ablation (24 runs) and the 18 SFT
+  runs on 320,000 traces are all done; nothing of this entry is running. Not run and not approved: a second pass or
+  more traces, an eighth-length set at 320,000, the SFT rate across lengths, RL from these models (the RL band data
+  must first be built from these bases' configs with `datagen/rl_band_data.py --base-data`). The user has not
+  confirmed the 2022-game choice for B1 / B2 of the pool (`--year2022 keep`).
 
 ## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
 
