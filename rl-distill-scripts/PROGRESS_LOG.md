@@ -188,8 +188,17 @@ where they live), results (numbers with units) and status. Dates and times are U
     checkpoint every 500 steps; the evaluation curve at every 1,000th step (`EVERY=1000 plans/sft_plan_cot410.py`); the
     samples from the same 200m (`PUZZLES=chess/cot320/in SHARDS=32 plans/cot_gen_plan.py <dir> <base> cot320 8`).
   - scripts (`figs/tpp500/`): `pool320_build.sh`, `launch_cotgen_320.sh`, `build_traces_320.sh`, `launch_sft_320.sh`.
-  - running: `sft_pool.py fetch --out /tmp/jw_chess_sft320 --bands B3 B1 B2` since 07:07Z (B3 settled from the earlier
-    records, 108,685 kept; B1 and B2 through the Lichess bulk export at about 20 games/s, about 3 h).
+  - pool (built 10:03Z; `/tmp/jw_chess_sft320`, S3 `chess/cot320/in/`): `sft_pool.py fetch --bands B3 B1 B2` 07:07Z to
+    10:01Z (B3 settled from the earlier records; B1 and B2 through the Lichess bulk export at about 21 games/s, one
+    request retried), `build`: 320,000 train and 900 val. B1: 110,100 candidates settled, 1,532 over the prompt
+    filter, all 106,967 kept of tier 0 and of 2022 games, rating 800 / 1041 / 1199 (min / median / max),
+    RatingDeviation 75 / 79 / 89 (5 / 50 / 95%); B2: 109,800 settled, 1,147 dropped, all tier 0 and 2022, rating median
+    1416, RatingDeviation 74 / 77 / 84; B3: 111,300 settled, 2,615 dropped, tier 1 77,688 and tier 2 29,278, 17,757 of
+    2022 games, rating median 1785, RatingDeviation 74 / 80 / 100. Solver moves: 1: 36,064, 2: 180,037, 3: 89,100, 4:
+    12,949, 5: 2,229, 6: 521. No puzzle is in the 2^20 bands or the released SFT pool; 3,000 sampled solutions replay
+    legally.
+  - samples: `launch_cotgen_320.sh 200m_101.5B_lr0.00141_s0_l22s 4d0bfdcb` at 10:05Z, eight four-GPU pods
+    `chess-tpp5-cotgen320-{0..7}`, 32 shards of about 10,029 puzzles (`chess/cot320/gen/`).
 - **Status (2026-12-20 10:00Z)**: round 23 complete; the 40,000-trace ablation complete (24 runs); the 320,000-trace
   supply downloaded for B3 and B1, B2 in its last minutes. Next: the pool, the samples,
   the three datasets, 18 SFT runs of 5,000 steps; pass@1 / pass@16 by size, length and trace count.
