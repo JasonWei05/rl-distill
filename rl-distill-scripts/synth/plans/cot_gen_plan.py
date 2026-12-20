@@ -6,6 +6,7 @@ SHARDS = 16 shards of them, one GPU each, over `pods` four-GPU pods (default 4: 
 <out dir>/cotgen-<set>-<i>.json. A shard's rows go to chess/<set>/gen/shard-<k>/gen.jsonl; then on the devbox
 `datagen/cot_gen.py assemble --gen <chess/<set>/gen> --out /tmp/jw_chess/traces/<set>` writes the trace sets <set>_inj
 and <set>_noinj, and data.py builds a config's dataset from one of them (configs/chess_cot410tpp_noinj.yaml).
+CANDIDATES (env) is the number of first moves a search tries (cot_gen.py gen --candidates; default: its 8).
 """
 import json
 import os
@@ -15,20 +16,21 @@ SHARDS = 16
 PUZZLES = "chess/cot410/in"
 
 
-def plans(model, name, pods=4):
+def plans(model, name, pods=4, candidates=None):
     """pod -> its plan: the shards dealt over the pods in order."""
     base = f"chess/bases_pt/{model}"
+    more = ["--candidates", str(candidates)] if candidates else []
     job = lambda k: {"run": f"chess/{name}/gen/shard-{k:02d}", "done": "DONE", "share": 1.0, "gpus": 1,
                      "inputs": [base, "chess/pylib", PUZZLES], "cmds": [[
                          "datagen/cot_gen.py", "gen", "--puzzles", f"{PUZZLES}/puzzles.json", "--model", base, "--pylib", "chess/pylib",
-                         "--shard", str(k), "--shards", str(SHARDS), "--out", f"chess/{name}/gen/shard-{k:02d}"]]}
+                         "--shard", str(k), "--shards", str(SHARDS), "--out", f"chess/{name}/gen/shard-{k:02d}", *more]]}
     return {f"cotgen-{name}-{i}": {"data": [], "jobs": [job(k) for k in range(i, SHARDS, pods)]} for i in range(pods)}
 
 
 if __name__ == "__main__":
     if len(sys.argv) not in (4, 5) or sys.argv[1].startswith("-"):
         sys.exit(__doc__)
-    for pod, p in plans(sys.argv[2], sys.argv[3], *map(int, sys.argv[4:])).items():
+    for pod, p in plans(sys.argv[2], sys.argv[3], *map(int, sys.argv[4:]), candidates=int(os.environ.get("CANDIDATES", 0))).items():
         with open(os.path.join(sys.argv[1], f"{pod}.json"), "w") as f:
             json.dump(p, f, indent=1)
         print(pod, "->", [j["run"] for j in p["jobs"]])

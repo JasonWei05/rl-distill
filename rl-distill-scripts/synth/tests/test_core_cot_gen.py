@@ -24,8 +24,8 @@ PYLIB = os.path.dirname(os.path.dirname(chess.__file__))
 LINE = " Ng5xf7 <call_env> Ke8xf7 Qd1f3+ <call_env>"  # the puzzle's full solution line as an answer
 
 
-def run(seed, shard, answers="released"):
-    g = cot_gen.Gen(argparse.Namespace(seed=seed, shard=shard, answers=answers, pylib=PYLIB))
+def run(seed, shard, answers="released", **more):
+    g = cot_gen.Gen(argparse.Namespace(seed=seed, shard=shard, answers=answers, pylib=PYLIB, **more))
     score = lambda ctx, cands: [-math.log(len(cands))] * len(cands)
     sample = lambda reqs: [[[1]] * n for _, n, _ in reqs]  # <eos> at once: a line is its candidate move alone
     (r,) = g.run([PUZZLE], sample, score)
@@ -53,6 +53,17 @@ def test_traces_of_a_puzzle():
         assert set(firsts) == {line[0] for line in no}
     else:
         assert len(set(firsts) - {line[0] for line in no}) == 1 and ["Ng5xf7"] not in no
+
+
+def test_a_search_over_fewer_first_moves():
+    """--candidates 4: the model's first 4 draws of the 8 a default search of the same seed takes (the same Gumbel keys),
+    10 rollouts each; the solution's first move still joins the injected trace."""
+    r8, r4 = run(0, 0)[0], run(0, 0, candidates=4)[0]
+    no8, no4, st = lines(r8["noinj"]), lines(r4["noinj"]), r4["stats"]
+    assert st["cands"] == 4 and len({line[0] for line in no4}) == 4 and {line[0] for line in no4} < {line[0] for line in no8}
+    assert st["rollouts"] == 40 + 10 * (not st["gt_found"]) and abs(st["cand_mass"] - 4 / 37) < 1e-9
+    firsts = [line[0] for line in lines(r4["inj"])]
+    assert "Ng5xf7" in firsts and len(set(firsts)) == 4 and SOLUTION.split() in lines(r4["inj"])
 
 
 def test_each_shard_has_its_own_draws():

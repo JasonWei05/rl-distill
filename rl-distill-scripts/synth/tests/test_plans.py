@@ -841,7 +841,7 @@ def test_trace_length_ablation(tmp_path, monkeypatch):
     23; each of that round's six models is fine-tuned on each dataset at its pretraining rate, with its evaluation curve."""
     import plan as base
     from plans import pt_tpp_plan as T
-    sets = ("cot200", "cot200k4", "cot200k2")
+    sets = ("cot200", "cot200k4", "cot200k2", "cot200c4k2")  # c4k2: a search over 4 first moves (samples of its own)
     files = lambda d: sorted(os.listdir(d))
     ref = base.config("chess_cot410tpp_full_noinj")
     for name in sets:
@@ -856,6 +856,14 @@ def test_trace_length_ablation(tmp_path, monkeypatch):
     gen = [j for f in files(tmp_path / "gen") for j in json.load(open(tmp_path / "gen" / f))["jobs"]]
     assert sorted(j["run"] for j in gen) == [f"chess/cot200/gen/shard-{k:02d}" for k in range(16)]
     assert all(value(j["cmds"][0], "--model") == j["inputs"][0] == "chess/bases_pt/200m_101.5B_lr0.00141_s0_l22s" for j in gen)
+    assert all("--candidates" not in j["cmds"][0] for j in gen)
+    (tmp_path / "gen4").mkdir()
+    script("plans/cot_gen_plan.py", [str(tmp_path / "gen4"), runs["200m"], "cot200c4"], monkeypatch, env=[("CANDIDATES", "4")])
+    monkeypatch.delenv("CANDIDATES")
+    gen4 = [j for f in files(tmp_path / "gen4") for j in json.load(open(tmp_path / "gen4" / f))["jobs"]]
+    assert sorted(j["run"] for j in gen4) == [f"chess/cot200c4/gen/shard-{k:02d}" for k in range(16)]
+    assert all(j["cmds"][0][-2:] == ["--candidates", "4"] and j["cmds"][0][:-2] == [c.replace("cot200", "cot200c4") for c in g["cmds"][0]]
+               for j, g in zip(sorted(gen4, key=lambda j: j["run"]), sorted(gen, key=lambda j: j["run"])))
     for name in sets:
         (tmp_path / name).mkdir()
         script("plans/sft_plan_cot410.py", [str(tmp_path / name), *runs.values()], monkeypatch, env=[("VARIANTS", "noinj"), ("TRACES", name)])

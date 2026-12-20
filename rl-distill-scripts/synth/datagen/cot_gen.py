@@ -22,6 +22,10 @@ Per puzzle (the game up to the solver's first move, and the solution line):
               assemble --rollouts K: the same traces with at most K of each candidate's lines (user 2026-12-19: does
               the thinking's length matter? 4 gives about half the full trace's thinking, 2 about a quarter; 65, 30
               and 15 lines a trace on the cot410tpp samples), the answer unchanged
+              gen --candidates C: a search over C first moves instead of 8 (user 2026-12-20: "about a 1/8th where we
+              only try 4 first moves and the quarter amount of lines for each move": --candidates 4, then assemble
+              --rollouts 2). A stored trace does not say in which order its candidates were drawn, so the 4 a
+              4-candidate search would have drawn cannot be cut from an 8-candidate sample: these are samples of their own
 Two variants from the same samples:
   inj   (their --inject_answer) the solution's first move is always a candidate (it replaces a random one, with its own
         10 rollouts, when the model did not sample it) and the full solution line is one of its lines
@@ -112,6 +116,7 @@ class Gen:
         self.task = Chess(slot=832, bos=True)
         self.lan = self.task.lan()
         self.answers = a.answers
+        self.cands = getattr(a, "candidates", None) or N_CAND
         self.rng = random.Random(f"{a.seed}-{a.shard}")  # a shard's own draws (candidates, depths, orders), as its sampler's
 
     def ids(self, word):
@@ -170,12 +175,12 @@ class Gen:
             gt = chess.Move.from_uci(p["moves_list"][1])
             assert board.is_legal(gt), p["index"]
             P.append({"p": p, "board": board, "ctx": ctx, "gt": gt})
-        # candidates: 8 legal moves without replacement from the model's distribution over the legal moves
+        # candidates: 8 (--candidates) legal moves without replacement from the model's distribution over the legal moves
         for q in P:
             legal = list(q["board"].legal_moves)
             lp = score(q["ctx"], [self.ids(self.lan_word(q["board"], mv)) for mv in legal])
             keys = [v - math.log(-math.log(self.rng.random() or 1e-300)) for v in lp]  # Gumbel top-k
-            order = sorted(range(len(legal)), key=lambda i: -keys[i])[:N_CAND]
+            order = sorted(range(len(legal)), key=lambda i: -keys[i])[:self.cands]
             q["cands"] = [legal[i] for i in order]
             total = math.log(sum(math.exp(v) for v in lp))
             q["legal_mass"] = math.exp(total)
@@ -382,6 +387,9 @@ if __name__ == "__main__":
     ap.add_argument("--rollouts", type=int, default=0,
                     help="assemble: keep at most this many lines of each candidate (default: all, up to 10): shorter "
                          "thinking from the same samples, nested for two values (shortened())")
+    ap.add_argument("--candidates", type=int, default=N_CAND,
+                    help="gen: the first moves a search tries (default 8): that many sampled without replacement from the "
+                         "model's distribution over the legal moves")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
