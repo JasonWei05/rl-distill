@@ -135,6 +135,41 @@ def test_choose_splits_a_band_and_keeps_a_position_once():
         S.choose(df, recs, 0, n_train={"B1": 3, "B2": 2, "B3": 0}, n_val=1)
 
 
+def test_choose_leaves_out_a_faced_position_that_is_taken():
+    """Two trigger moves can reach one position (here a king stepping to c6 from c7, b6 or d7): the puzzles differ in
+    FEN, position and id, yet the solver plays from the same board. With `taken`, a puzzle facing an RL or benchmark
+    puzzle's position goes, and a faced position is kept once over all bands."""
+    pre = {"c7": "8/2k5/p6p/P6P/1K6/8/8/8 b - - 1 49", "b6": "8/8/pk5p/P6P/1K6/8/8/8 b - - 0 53", "d7": "8/3k4/p6p/P6P/1K6/8/8/8 b - - 0 51",
+           "d3": "8/8/8/6p1/6P1/3K4/7k/8 w - - 0 63", "f3": "8/8/8/6p1/6P1/5K2/7k/8 w - - 2 61", "e3": "8/8/8/6p1/6P1/4K3/7k/8 w - - 0 60"}
+    row = lambda i, fen, moves, band, order: {**rows((i, fen, f"g{i}", band, 0, 80, order)).iloc[0].to_dict(), "Moves": moves}
+    df = S.take_order(pd.DataFrame([row("a0", pre["c7"], "c7c6 b4c4", "B1", 0), row("a1", pre["b6"], "b6c6 b4c4", "B1", 1),
+                                    row("a2", pre["d3"], "d3e4 h2g3", "B1", 2), row("a3", pre["f3"], "f3e3 h2g3", "B1", 3),
+                                    row("b0", pre["d7"], "d7c6 b4c4", "B2", 0), row("b1", pre["e3"], "e3d4 h2g3", "B2", 1)]))
+    face = S.faced(df)
+    assert face[df.PuzzleId.isin(["a0", "a1", "b0"])].nunique() == 1 and face.nunique() == 4 and S.position(df.FEN).nunique() == 6
+    rec = lambda i: {"PuzzleId": i, "game": f"g{i}", "date": "2021.01.01", "event": "e", "time_control": "t", "ctx": "1. e4"}
+    recs = {"B1": [rec(f"a{k}") for k in range(4)], "B2": [rec("b0"), rec("b1")], "B3": []}
+    ids = lambda **kw: sorted(S.choose(df, recs, 0, n_val=0, **kw).PuzzleId)
+    assert ids(n_train={"B1": 4, "B2": 1, "B3": 0}) == ["a0", "a1", "a2", "a3", "b0"]  # unchecked: three puzzles on one board
+    with pytest.raises(AssertionError, match="fetch more"):
+        ids(n_train={"B1": 4, "B2": 0, "B3": 0}, taken=set())  # a1 faces what a0 faces
+    assert ids(n_train={"B1": 3, "B2": 1, "B3": 0}, taken=set()) == ["a0", "a2", "a3", "b1"]  # b0 faces it too, in a later band
+    rl = pd.DataFrame([{"FEN": pre["d3"], "Moves": "d3e4 h2g3"}])  # an RL puzzle that faces what a2 faces
+    assert ids(n_train={"B1": 2, "B2": 1, "B3": 0}, taken=set(S.faced(rl))) == ["a0", "a3", "b1"]
+
+
+def test_taken_reads_the_benchmark_s_faced_positions(tmp_path):
+    """The benchmark's FEN is the position after the trigger move: taken() holds it as it is, next to the RL puzzles'
+    faced positions (a row without moves is skipped)."""
+    d = tmp_path / "chess_puzzle_benchmark" / "think"
+    d.mkdir(parents=True)
+    for b in ("B1", "B2", "B3", "B4", "B5"):
+        fen = AFTER_E4 + " 0 1" if b == "B1" else f"8/8/8/8/8/8/8/K6k w - - 0 {ord(b[1])}"
+        pd.DataFrame({"extra_info": [{"FEN": fen, "original_FEN": START + " 0 1", "Moves": "e2e4 e7e5", "PuzzleId": b}]}).to_parquet(d / f"test_{b}.parquet")
+    rl = pd.DataFrame([{"FEN": START + " 0 1", "Moves": "d2d4 d7d5"}, {"FEN": None, "Moves": None}])
+    assert S.taken(rl, str(tmp_path)) == {" ".join(AFTER_E4.split()[:2]), "8/8/8/8/8/8/8/K6k w", "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b"}
+
+
 def test_game_text_is_the_rl_prompt_s_game():
     """ctx and the trigger move as the task writes the game of an RL prompt: the movetext through the trigger move."""
     assert S.game_text(("1. e4 e5 2. Nf3", "b8c6")) == "1. e4 e5 2. Nf3 Nc6"

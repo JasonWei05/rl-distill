@@ -13,6 +13,13 @@ B3 169,495. The 2^20 bands took tiers 0 and 1 of the games not played in 2022 (B
   B3      2k of tier 0, 80k of tier 1, 90k of tier 2
 A band takes its left puzzles in tier order, a tier in rl_bands_1m's seeded order, tier 2 by RatingDeviation (the most
 settled ratings first).
+build also leaves out a puzzle whose faced position (board and side to move after the trigger move: what the solver
+plays from) is an RL puzzle's, a benchmark puzzle's or an earlier kept puzzle's. The checks above compare the position
+before the trigger move, which misses two trigger moves that reach the same position (king and pawn endings mostly),
+and the benchmark's FEN field is the faced position, which a comparison with the database's FEN never matches. The
+pool of 2026-12-20 (S3 chess/cot320/in) was built before this check: 644 of its 320,900 puzzles (639 train, 5 val)
+face a position an RL puzzle faces, 2 train puzzles one a benchmark puzzle faces (dVLTG, NWOKw), and 113 train
+puzzles share theirs with another of the pool; their games, hence their prompts, differ.
 --year2022 keep (default): whatever the game's year. B1 and B2 are then tier 0 puzzles of 2022 games: the quality of
 the RL bands, but the pretraining corpus is Lichess 2022, so a puzzle's game may be in it (a prompt the SFT trains on,
 not one a model is evaluated on; B3's RL band keeps such games too). --year2022 drop: B1 and B2 leave them out as their
@@ -52,13 +59,42 @@ KEEPS_2022 = ("B3",)  # with --year2022 drop: the bands that keep the puzzles of
 
 
 def rl_puzzles(m1, sets, hf):
-    """PuzzleId, FEN and GameUrl of every RL puzzle: the 2^20 bands under m1, the band sets under `sets`, the released files."""
-    parts = [pd.read_parquet(f"{m1}/{b}/{s}.parquet", columns=["PuzzleId", "FEN", "GameUrl"]) for b in BANDS for s in ("train", "val")]
-    parts += [pd.read_csv(os.path.join(sets, d, f"{s}.csv"), usecols=["PuzzleId", "FEN", "GameUrl"])
-              for d in sorted(os.listdir(sets)) for s in ("train", "val")]
-    parts += [pd.read_csv(f"{hf}/chess_puzzle_training_datasets/rl/{f}", usecols=["PuzzleId", "FEN", "GameUrl"])
-              for f in ("rl_dataset.csv", "rl_dataset_easy_skewed.csv")]
+    """PuzzleId, FEN, Moves and GameUrl of every RL puzzle: the 2^20 bands under m1, the band sets under `sets`, the
+    released files."""
+    cols = ["PuzzleId", "FEN", "Moves", "GameUrl"]
+    parts = [pd.read_parquet(f"{m1}/{b}/{s}.parquet", columns=cols) for b in BANDS for s in ("train", "val")]
+    parts += [pd.read_csv(os.path.join(sets, d, f"{s}.csv"), usecols=cols) for d in sorted(os.listdir(sets)) for s in ("train", "val")]
+    parts += [pd.read_csv(f"{hf}/chess_puzzle_training_datasets/rl/{f}", usecols=cols) for f in ("rl_dataset.csv", "rl_dataset_easy_skewed.csv")]
     return pd.concat(parts, ignore_index=True)
+
+
+def _faced(rows):
+    import chess
+    out = []
+    for fen, moves in rows:
+        board = chess.Board(fen)
+        board.push_uci(moves.split()[0])
+        out.append(" ".join(board.fen().split()[:2]))
+    return out
+
+
+def faced(df, workers=1, chunk=20000):
+    """The position the solver faces in every puzzle of df (FEN before the trigger move, Moves from the trigger move):
+    board and side to move after the trigger move, as position() writes one."""
+    rows = list(zip(df.FEN, df.Moves))
+    if workers == 1 or len(rows) <= chunk:
+        return pd.Series(_faced(rows), index=df.index, dtype=object)
+    with multiprocessing.Pool(workers) as pool:
+        parts = pool.map(_faced, [rows[i:i + chunk] for i in range(0, len(rows), chunk)])
+    return pd.Series([k for part in parts for k in part], index=df.index, dtype=object)
+
+
+def taken(rl, hf, workers=1):
+    """The faced positions no SFT puzzle may share: every RL puzzle's (rl: rl_puzzles) and every benchmark puzzle's (the
+    benchmark's FEN is the position after the trigger move, its original_FEN the one before)."""
+    bench = pd.concat([pd.DataFrame(list(pd.read_parquet(f"{hf}/chess_puzzle_benchmark/think/test_{b}.parquet").extra_info))
+                       for b in ("B1", "B2", "B3", "B4", "B5")])
+    return set(faced(rl.dropna(subset=["FEN", "Moves"]), workers)) | set(position(bench.FEN))
 
 
 def left(df, rl):
@@ -158,9 +194,11 @@ def game_text(args):
         chess.pgn.StringExporter(headers=False, variations=False, comments=False)))).strip()
 
 
-def choose(df, recs, seed, n_train=N_TRAIN, n_val=N_VAL):
+def choose(df, recs, seed, n_train=N_TRAIN, n_val=N_VAL, taken=None):
     """The kept puzzles of every band (its first n_train + n_val in take order, one a position over all bands) with their
-    split: n_val of a band drawn at random as val. recs: band -> its fetch records, in the band's take order."""
+    split: n_val of a band drawn at random as val. recs: band -> its fetch records, in the band's take order. taken (a
+    set of faced positions, taken()): a puzzle that faces one of them goes, and a faced position is kept once over all
+    bands; None leaves the faced positions unchecked."""
     seen, out = set(), []
     for band in BANDS:
         if not n_train[band]:
@@ -169,9 +207,15 @@ def choose(df, recs, seed, n_train=N_TRAIN, n_val=N_VAL):
         got = rows.iloc[:len(recs[band])].reset_index(drop=True).join(pd.DataFrame(recs[band]).drop(columns=["PuzzleId", "game"]).add_prefix("_"))
         kept = got[got._drop.isna()] if "_drop" in got else got
         pos = position(kept.FEN)
-        kept = kept[~pos.isin(seen) & ~pos.duplicated()].head(n_train[band] + n_val)
+        ok = ~pos.isin(seen) & ~pos.duplicated()
+        if taken is not None:
+            face = faced(kept)
+            ok &= ~face.isin(taken) & ~face.duplicated()
+        kept = kept[ok].head(n_train[band] + n_val)
         assert len(kept) == n_train[band] + n_val, (band, len(kept), "fetch more")
         seen |= set(position(kept.FEN))
+        if taken is not None:
+            taken = taken | set(face[kept.index])  # the later bands leave these out too
         val = kept.sample(n_val, random_state=seed).index
         out.append(kept.assign(split=np.where(kept.index.isin(val), "val", "train")))
     return pd.concat(out, ignore_index=True)
@@ -182,7 +226,7 @@ def build(a):
         sys.exit(f"{a.out}/puzzles.json exists: a built pool is not rebuilt in place")
     df = candidates(a)
     recs = {b: [json.loads(line) for line in open(f"{a.out}/games/{b}.jsonl")] for b in BANDS}
-    kept = choose(df, recs, a.seed)
+    kept = choose(df, recs, a.seed, taken=taken(rl_puzzles(a.m1, a.rl_sets, M.HF), M.HF, a.workers))
     with multiprocessing.Pool(a.workers) as pool:
         kept["pgn"] = pool.map(game_text, zip(kept._ctx, kept.Moves.str.split().str[0]), chunksize=512)
     kept = kept.sample(frac=1, random_state=a.seed).reset_index(drop=True)  # the bands mixed: gen's shards take every 16th

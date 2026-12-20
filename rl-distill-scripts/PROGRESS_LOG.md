@@ -268,6 +268,28 @@ where they live), results (numbers with units) and status. Dates and times are U
       https://claude.ai/artifact/N6hAuzUvf7UCwg15hkaete (version 12): pass@1 against size for both trace counts, the
       two tables, the intervals between lengths, the earlier-SFT table, pass@1 at every 1,000 steps, and the by-band
       tables.
+  - **overlap by the faced position (found 14:40Z, after the runs)**: the pool was cleared of the RL sets by PuzzleId,
+    FEN, position before the trigger move and source game, and of the benchmark through `rl_bands_1m.candidates`. Two
+    trigger moves can reach one position (king and pawn endings mostly), and the benchmark's `FEN` field is the
+    position after the trigger move (`original_FEN` the one before; 1,484 of 1,484 rows), so `candidates`' FEN
+    comparison with the benchmark never matches. By the position the solver plays from (board and side to move after
+    the trigger move): 644 of the pool's 320,900 puzzles (639 train, 5 val; 0.2%) face a position an RL puzzle faces
+    (2^20 bands' train: 215 / 270 / 202 pool rows for B1 / B2 / B3; no val puzzle of a band), 2 train puzzles face a
+    benchmark puzzle's with the same solution (dVLTG = benchmark 3tx1x in B1; NWOKw = 1Nx89 in B2: at most 2 of
+    1,480 puzzles, 0.14 points of pass@1), and 57 train rows repeat another pool row's; none is in both train and
+    val. The games differ, hence the prompts (the game's moves) differ. The 686 rows a build with the check would
+    leave out: `chess/cot320/in/faced_overlap.csv` on S3 (PuzzleId, band, split). The datasets and the 18 runs are
+    unchanged: they hold these rows.
+    - fix for later builds: `sft_pool.py` `faced` (the faced positions of a frame, in parallel), `taken` (every RL
+      puzzle's and every benchmark puzzle's) and `choose(..., taken=)`: `build` leaves out a puzzle facing a taken
+      position and keeps a faced position once over all bands; the candidates and their take order are unchanged, so
+      the fetched games stay aligned and nothing is downloaded again. Tests `test_choose_leaves_out_a_faced_position_
+      that_is_taken`, `test_taken_reads_the_benchmark_s_faced_positions`; 149 passed (test_plans, test_core_cot_gen,
+      test_core_sft_pool, test_datagen). On the built pool the functions give 646 + 57 = 686 rows (read only; no
+      rebuild).
+    - the same test on the other sets (read only, not changed): the 2^20 bands' train sets hold the faced position of
+      12 / 4 / 8 benchmark puzzles (B1 / B2 / B3; 20 distinct of 1,484, through 23 / 20 / 25 RL rows), the released
+      SFT pool of 5, the smaller band sets (`rl_bands`, `rl_bands_eq`, `rl_bands_eq_b2`, `rl_bands_full`) of none.
 - **Status (2026-12-20 14:00Z)**: complete. Round 23 (six bases), the 40,000-trace ablation (24 runs) and the 18 SFT
   runs on 320,000 traces are all done; nothing of this entry is running. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
