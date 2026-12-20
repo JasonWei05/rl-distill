@@ -15,7 +15,7 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
-## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 complete 2026-12-20); the SFT trace-length ablation on 40,000 and 320,000 traces (complete 2026-12-20)
+## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 complete 2026-12-20); the SFT trace-length ablation on 40,000 and 320,000 traces (complete 2026-12-20); the doubled half-length SFT (running) and the RL plan
 
 - **Goal** (user, 2026-12-19, in order): "ok let's pretrain all of these models at 500 token per non embedding param"
   (at the standard step and rate of the entry below, rounded); "let's not do the 400M anymore ... just focus on the up
@@ -303,8 +303,51 @@ where they live), results (numbers with units) and status. Dates and times are U
     both deleted locally after the sizes matched. The local copies of `data/chess_cot200k4_noinj`, `_cot200k2_noinj`
     and `_cot200c4k2_noinj` under /tmp/synth/data deleted (file lists and sizes identical to S3); `chess_cot200_noinj`
     stays (`sft_compare.turns` reads it). 4.1 GB freed; the page builds to the same bytes apart from its timestamp.
-- **Status (2026-12-20 14:00Z)**: complete. Round 23 (six bases), the 40,000-trace ablation (24 runs) and the 18 SFT
-  runs on 320,000 traces are all done; nothing of this entry is running. Not run and not approved: a second pass or
+- **The doubled half-length SFT, the RL starting points (launched 17:17Z)**. User (dialog, about 16:50Z): RL goes on
+  from the half-trace models; the 686 overlap rows stay; B1 / B2 keep the 2022 games. Then: "actually I want to double
+  the amount of training at half size and use that as our starting RL ckpts. Would an easy way to double the training
+  data be to just reshuffle the cot traces? Is that how we order the cot traces. it would be some simple data
+  augmentation", and after the recap "Yes do that launch for all the SFT".
+  - how a trace is ordered (`cot_gen.py` `Gen.finish`): the candidates in a shuffled order, each candidate's distinct
+    lines shuffled within it; the half set keeps a candidate's first 4 (`shortened`). A candidate has 8.2 distinct lines
+    (shard 00: 1 to 4 lines 7.7% of the candidates, 8 or more 74.7%), so the half set leaves about half unused.
+  - the second trace: `cot_gen.py assemble --rollouts 4 --copies 2` (913e4571): a train puzzle's copy 1 takes each
+    candidate's lines 5 to 8, topped up to 4 (or to all it has) with a random pick of its other lines, the candidates
+    and each one's lines in a new order (rng seeded by the puzzle and the copy); index `<PuzzleId>#1`, the prompt and
+    the answer the puzzle's; the val puzzles keep one trace. On the cot320 samples: 320,000 more traces, 30.3 lines a
+    trace, 87.1% of their lines not in copy 0. Tests `test_assemble_copies_cut_other_lines_in_a_new_order`,
+    `test_sft_twice_as_long_on_two_traces_a_puzzle`.
+  - dataset `chess_cot320k4x2_noinj` (`figs/tpp500/build_traces_320x2.sh`, 16:58Z to 17:16Z; S3 `data/`, traces
+    `chess/traces/cot320k4x2_noinj`): 640,000 training traces (none dropped; response 528.3 tokens mean, 684 p99, 830
+    max, as the half set) and the half set's 900 validation traces. Config: 10,000 steps of 64 (one pass; an epoch is
+    one permutation of all rows), warmup 500, cosine to 10%, checkpoints every 1,000, validation loss every 100.
+  - runs: `figs/tpp500/launch_sft_320x2.sh 913e4571` at 17:17Z: six two-GPU pods `chess-tpp5-sft-cot320k4x2-<size>`
+    (borrowed, priority high), each base at its pretraining rate, `eval_curve.py --every 2000`; runs
+    `runs/chess_cot320k4x2_noinj/{sft,sft_eval}/<run>_l22s_sftlr<rate>`. Estimate: the 200m about 2 hours.
+- **RL versus distillation on the new models: the plan the user confirmed (17:05Z to 17:10Z; nothing launched)**. "switch
+  to using 10M 20M 50M 100M as our main 4 models, and 10M can go to 16M rollouts (using all the data exactly once with
+  group size 16), 20M can go to 8M, 50M go to 4M, and 100M go to 2M ... rl vs distill on B1 - B3 as usual ... follow our
+  batch sizes we used previously"; after my recap: "let's move all batch sizes down a rung so 32 to 16k for 10M, ... same
+  lrs for 10M and 20M so we dont use untested stuff. and distill can be the same 4x rule based on 20M lrs. no rl for
+  5m and 200m. we can limit to 120 borrowed and 16 dedicated (where dedicated should be priority normal)".
+  - ladder (240 runs = 4 sizes x 2 rates x 10 batch sizes x B1 to B3; `rl_scale_plan.t5_*`, a43a8e70), rollouts per
+    update: 10m 32 to 16,384; 20m 16 to 8,192; 50m 8 to 4,096; 100m 4 to 2,048 (16, 8 and 4 are one prompt whose group
+    is the batch). Budgets 2^24 (the band's 2^20 puzzles once at 16 samples), 2^23, 2^22, 2^21; a run stops at 4,096
+    steps where that is earlier, so a size's five largest batches reach its budget. Rates: 10m and 20m 8e-5 and
+    1.13e-4; 50m and 100m 5.66e-5 and 8e-5. `fastrl --reward strict`, `--pad end` (the default), F_AT validations with
+    the weights kept. Bases `chess/bases/cot320k4x2_<size>@10000` (to export when the SFT is done); data
+    `chess_rl5_<band>` (to build with `rl_band_data.py --base-data` on the new SFT config: fastrl requires the data's
+    task, max_response, data and sft sections to equal the base's).
+  - driver `drivers/t5_ladder.py` (a43a8e70; tests `test_t5_ladder_*`, `test_the_500_token_ladders`, families
+    `t5_b1..3` in `test_plans.py`): every run alone on a GPU, the 10m's, 20m's and 50m's standard-budget runs on two;
+    28 four-GPU pods a band `chess-t5-<band>-p<k>` (110 GPU slots a band), borrowed, launched in ledger order under
+    `--cap 120`; a pod waits for its bases and its band's data on S3.
+  - distillation as before (rkl, the 4x rule, teachers picked per compute bin from the RL checkpoints): students 10m,
+    20m, 50m; teachers 20m, 50m, 100m; the 10m at the 20m's rates. Its driver and pages are still to be adapted.
+- **Status (2026-12-20 17:20Z)**: the six doubled half-length SFT runs are training (launched 17:17Z). Next: export
+  the 10m, 20m, 50m and 100m step-10,000 checkpoints as RL bases, build `chess_rl5_b1..3`, launch the RL ladder
+  (`t5_ladder.py --cap 120`), adapt the distillation driver and the pages. Earlier (14:00Z): round 23 (six bases), the
+  40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
   `data.py` a set), an eighth-length set at 320,000, the SFT rate across lengths, RL from these models (the RL band data
