@@ -111,8 +111,24 @@ where they live), results (numbers with units) and status. Dates and times are U
     pretraining rate (5m 2.83e-3; 10m, 20m, 50m 2e-3; 100m, 200m 1.41e-3; 1,875 steps of 64 traces, no `<eos>` target)
     and `eval_curve.py` (B1-B5, n 16, every 250th step and the last). Runs
     `runs/chess_<set>_noinj/{sft,sft_eval}/<run>_l22s_sftlr<rate>`. Ledger `figs/tpp500/ledger.jsonl`.
-- **Status (2026-12-20 05:40Z)**: round 23 complete; the 18 SFT pods running (with the 410m traces a 200m took 0.8 h of
-  SFT and 3.9 h of evaluation). Next: pass@1 / pass@16 by size and trace length (the page's last section fills from S3).
+  - a fourth set, about an eighth (user 06:10Z: "lets also add a about a 1/8th where we only try 4 first moves and the
+    quarter amount of lines for each move"): a search over 4 first moves, at most 2 lines each. A stored trace does not
+    record the order its candidates were drawn in, so the 4 a narrower search would have drawn cannot be cut from the
+    8-candidate samples: `cot_gen.py gen --candidates 4` (commit f610318d; test
+    `test_a_search_over_fewer_first_moves`; `CANDIDATES=4 plans/cot_gen_plan.py`), samples of its own from the same 200m
+    on the same puzzles (`launch_cotgen_c4.sh`, pods `chess-tpp5-cotgenc4-{0..3}`, 06:16Z to 06:23Z, about 260 s a shard;
+    `chess/cot200c4/gen/`). `build_traces_c4.sh` -> `chess_cot200c4k2_noinj`: 7.8 lines a trace, 152.1 response tokens
+    (99% 217, max 273), 14% of the full. The solution's first move is among the 4 candidates for B1 95.8%, B2 90.0%, B3
+    85.7%, B4 81.9% of the training puzzles (among the 8 of cot200: 99.2, 96.8, 95.3, 94.1). SFT and evaluation:
+    `launch_sft.sh f610318d cot200c4k2 <bases>` at 06:27Z, six two-GPU pods `chess-tpp5-sft-cot200c4k2-<size>`.
+  - against the earlier SFT of the same size (`figs/tpp500/sft_compare.py`): the rounded-law bases at 100 tokens a
+    parameter on the 410m's traces (`runs/chess_cot410tpp_noinj/sft_eval/`: 6.2 / 34.0, 11.7 / 43.0, 17.7 / 52.5, 28.3 /
+    60.8, 35.2 / 66.6, 41.1 / 66.9 pass@1 / pass@16, 5m to 200m). Their answers stop after the 4th reply, so the
+    like-for-like view is the 1,330 test puzzles of at most 4 solver moves (of 1,480: 153, 449, 471, 257 with 1 to 4
+    solver moves, 122 and 28 with 5 and 6), where they score 6.9 / 37.7, 13.0 / 47.9, 19.7 / 58.3, 31.5 / 67.7, 39.2 /
+    74.1, 45.7 / 74.4.
+- **Status (2026-12-20 06:30Z)**: round 23 complete; 24 SFT pods (four trace sets x six sizes) running or done, none
+  failed. Next: pass@1 / pass@16 by size and trace length (the page's last section fills from S3).
 
 ## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
 
