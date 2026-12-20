@@ -127,6 +127,27 @@ where they live), results (numbers with units) and status. Dates and times are U
     like-for-like view is the 1,330 test puzzles of at most 4 solver moves (of 1,480: 153, 449, 471, 257 with 1 to 4
     solver moves, 122 and 28 with 5 and 6), where they score 6.9 / 37.7, 13.0 / 47.9, 19.7 / 58.3, 31.5 / 67.7, 39.2 /
     74.1, 45.7 / 74.4.
+- **Results of the 40,000-trace ablation** (complete 2026-12-20 09:54Z: 24 runs, every pod on its first attempt; pass@1 /
+  pass@16 with thinking on the benchmark's 1,480 puzzles, 16 samples a puzzle, the last checkpoint, step 1,875; "before"
+  is the base without thinking, pass@1 / pass@16 of `NOCOT.json`):
+
+  | size | before | full (64.3 lines) | half (30.3) | quarter (15.4) | eighth (4 candidates, 7.8) |
+  |---|---|---|---|---|---|
+  | 5m | 4.3 / 24.1 | 9.6 / 41.9 | 10.7 / 44.6 | 10.7 / 42.6 | 9.9 / 41.9 |
+  | 10m | 8.4 / 36.1 | 14.9 / 50.7 | 13.9 / 50.1 | 14.7 / 47.8 | 13.2 / 47.8 |
+  | 20m | 11.8 / 43.4 | 21.8 / 60.6 | 19.8 / 57.1 | 19.6 / 55.6 | 17.4 / 52.2 |
+  | 50m | 19.6 / 58.3 | 33.8 / 68.6 | 32.7 / 66.6 | 29.5 / 61.8 | 24.5 / 57.8 |
+  | 100m | 24.2 / 63.9 | 41.4 / 73.4 | 39.2 / 70.7 | 35.5 / 66.4 | 30.7 / 64.5 |
+  | 200m | 28.7 / 69.2 | 45.1 / 73.4 | 43.5 / 70.8 | 39.4 / 67.0 | 35.6 / 63.3 |
+
+  The full traces are the best from the 10m up; the 5m gains a point from shorter ones. Against the full traces, in
+  pass@1 points over the six sizes: half -2.2 to +1.2, a quarter -5.9 to +1.1, an eighth -10.6 to +0.3; the cost grows
+  with the size (50m, 100m, 200m: half -1.1, -2.2, -1.6; a quarter -4.3, -5.9, -5.7; an eighth -9.3, -10.7, -9.5). With
+  16 samples the eighth's 200m (63.3) is below its base without thinking (69.2), and the quarter's (67.0) too.
+  Against the earlier SFT of the same size on the 1,330 puzzles of at most 4 solver moves (earlier -> full / half /
+  quarter / eighth, pass@1): 5m 6.9 -> 10.4 / 11.6 / 11.6 / 10.7; 10m 13.0 -> 16.1 / 15.1 / 15.9 / 14.3; 20m 19.7 ->
+  23.4 / 21.2 / 21.1 / 18.6; 50m 31.5 -> 35.8 / 34.7 / 31.3 / 25.9; 100m 39.2 -> 44.0 / 41.4 / 37.5 / 32.5; 200m 45.7 ->
+  47.8 / 46.0 / 41.8 / 37.7.
 - **Is the SFT long enough?** (user 06:40Z: "is performance still rsiing during sft? do we want to sft for longer?")
   pass@1 still rises at the end of every run, slowly: +0.5 to +1.9 points over the last 375 steps, at most 1 over the
   last 125; the large step is 1,250 -> 1,500 (+2.5 to +8), where the rate falls from 35% to 19% of its peak. The loss on
@@ -169,8 +190,8 @@ where they live), results (numbers with units) and status. Dates and times are U
   - scripts (`figs/tpp500/`): `pool320_build.sh`, `launch_cotgen_320.sh`, `build_traces_320.sh`, `launch_sft_320.sh`.
   - running: `sft_pool.py fetch --out /tmp/jw_chess_sft320 --bands B3 B1 B2` since 07:07Z (B3 settled from the earlier
     records, 108,685 kept; B1 and B2 through the Lichess bulk export at about 20 games/s, about 3 h).
-- **Status (2026-12-20 07:45Z)**: round 23 complete; the 40,000-trace ablation: 22 of 24 runs evaluated (the full-length
-  200m and one more still evaluating), none failed; the 320,000-trace supply downloading. Next: the pool, the samples,
+- **Status (2026-12-20 10:00Z)**: round 23 complete; the 40,000-trace ablation complete (24 runs); the 320,000-trace
+  supply downloaded for B3 and B1, B2 in its last minutes. Next: the pool, the samples,
   the three datasets, 18 SFT runs of 5,000 steps; pass@1 / pass@16 by size, length and trace count.
 
 ## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
