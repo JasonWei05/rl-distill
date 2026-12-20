@@ -265,7 +265,7 @@ where they live), results (numbers with units) and status. Dates and times are U
       79.2; 45.9 / 76.4) is level on pass@1. On all 1,480 puzzles the earlier models: 6.2 / 34.0, 11.7 / 43.0, 17.7 /
       52.5, 28.3 / 60.8, 35.2 / 66.6, 41.1 / 66.9 (pass@1 to 320,000 full: +5.9, +6.3, +8.1, +12.5, +10.7, +9.4). Page
       version 14 has this as "Against the earlier fine-tuned models" (two charts, both tables, pass@1 by band; user
-      15:20Z: "is there a claude artifact for all of this and can you compare with old sft models").
+      about 16:35Z: "is there a claude artifact for all of this and can you compare with old sft models").
     - format at step 5,000: thinking closed and every call well formed in 99.9% or more of the samples of every run;
       strict and lenient scores within 0.03 points.
     - timing: launched 10:58Z to 11:24Z; the last evaluation (200m on full traces, 30 minutes a checkpoint) ended
