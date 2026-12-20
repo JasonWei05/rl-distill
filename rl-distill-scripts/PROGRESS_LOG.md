@@ -15,7 +15,7 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
-## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 running); then the SFT trace-length ablation
+## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 complete 2026-12-20); the SFT trace-length ablation (running)
 
 - **Goal** (user, 2026-12-19, in order): "ok let's pretrain all of these models at 500 token per non embedding param"
   (at the standard step and rate of the entry below, rounded); "let's not do the 400M anymore ... just focus on the up
@@ -63,13 +63,56 @@ where they live), results (numbers with units) and status. Dates and times are U
   (256k at 2e-3, 23.6B), one GPU each; `chess-tpp-r23-100m-lr0p00141-l22s` (512k at 1.41e-3, 50.74B, 2 GPUs);
   `chess-tpp-r23-200m-lr0p00141-b1024` (1,024k at 1.41e-3, 101.5B, 8 GPUs). Runs
   `runs/<config>/pretrain/<size>_<tokens>B_lr<rate>_s0`; estimated 0.4 h, 1 h, 2 h, 12 h, 20 h and 20 h.
-- **Next** (the user's go covers it): when the 200m is done, `copy_base.sh` the six runs to `chess/bases_pt/`,
-  `plans/cot_gen_plan.py` with the 200m (the same 40k + 937 puzzles, 8 candidates x 10 rollouts), three trace sets from
-  those samples (`cot_gen.py assemble`: all lines, `--rollouts 4`, about half the thinking, `--rollouts 2`, about a
-  quarter; on the cot410tpp samples 65, 30 and 15 lines a trace, 100%, 46% and 23% of the thinking's 1,111 tokens),
-  three datasets (as `chess_cot410tpp_full_noinj`: full solution-line answers, no `<eos>` in the loss), the SFT of the
-  six bases on each at the base's pretraining rate with its evaluation curve (`plans/sft_plan_cot410.py`), and the
-  comparison of pass@1 / pass@16 by size and trace length.
+- **Results of round 23** (2026-12-20 05:15Z; every run on its first attempt, no preemption; 233 GPU-hours: 0.4, 0.7,
+  1.7, 10.8, 19.9 h on the one- and two-GPU pods, 22.4 h on 8 GPUs). Validation loss on chess_l22s's set (logged) and
+  on the released set (`figs/tpp500/val_loss.py`: pretrain.py's val_loss from the export, on a devbox GPU; it gives
+  every logged loss of both suites to 0.0001), next to the same size at 100 tokens a parameter (the rounded-law runs
+  of chess_tpp100; their loss on the released set); puzzles without CoT on B1-B5 (1,484), greedy / pass@1 / pass@16:
+
+  | size | tokens | step, rate | loss, own set | loss, released set (at 100) | puzzles without CoT (at 100) |
+  |---|---|---|---|---|---|
+  | 5m | 2.558B | 64k, 2.83e-3 | 0.5588 | 0.5603 (0.6147) | 9.6 / 4.3 / 24.1 (7.4 / 2.4 / 17.0) |
+  | 10m | 5.754B | 128k, 2e-3 | 0.4992 | 0.4998 (0.5493) | 16.3 / 8.4 / 36.1 (11.2 / 4.9 / 26.5) |
+  | 20m | 10.23B | 128k, 2e-3 | 0.4752 | 0.4745 (0.5038) | 21.0 / 11.8 / 43.4 (16.2 / 8.3 / 35.8) |
+  | 50m | 23.6B | 256k, 2e-3 | 0.4327 | 0.4304 (0.4514) | 29.9 / 19.6 / 58.3 (24.5 / 14.8 / 51.0) |
+  | 100m | 50.74B | 512k, 1.41e-3 | 0.4145 | 0.4110 (0.4263) | 35.3 / 24.2 / 63.9 (31.6 / 20.7 / 59.6) |
+  | 200m | 101.5B | 1,024k, 1.41e-3 | 0.4015 | 0.3973 (0.4094) | 40.2 / 28.7 / 69.2 (35.3 / 24.5 / 63.9) |
+
+  The 410m at 100: 0.3995, 38.8 / 27.8 / 68.0, so the 200m at 500 (1.2x its compute) is above it on both. Against the
+  100-token line read at equal compute (parameters x tokens; straight between its points in log compute), greedy is
+  0.5 to 3.2 points lower for the 5m to the 100m at 500 and 1.0 higher for the 200m (the line extended 1.2x past the
+  410m). The models at 100 on chess_l22s's set: 0.6138, 0.5490, 0.5045, 0.4535, 0.4298, 0.4127, 0.4031 (5m to 410m);
+  both suites shift between the two sets by the same amounts (-0.001 to +0.004).
+- **Loss against size** (least squares in the loss; N the non-embedding parameters, T the tokens a parameter; one
+  seed a point): at 500 on its own set L = 0.3565 + 0.0587 (N / 100M)^-0.416 (6 runs, largest miss 0.005; leaving one
+  run out: floor 0.346 to 0.368, exponent 0.38 to 0.48); at 500 on the released set 0.347 + 0.0649 (N / 100M)^-0.401;
+  at 100 on the released set 0.3525 + 0.0771 (N / 100M)^-0.416 (7 runs, 0.007). Both suites together (13 runs,
+  released set): L = 0.353 + 0.0769 (N / 100M)^-0.416 (T / 100)^-0.159 (largest miss 0.007). A power law without a
+  floor misses by 0.015 (500: 0.4165 (N / 100M)^-0.0895) and 0.024 (100).
+- **Page**: https://claude.ai/artifact/N6hAuzUvf7UCwg15hkaete ("Chess Pretraining Runs";
+  `figs/tpp500/build_bases_page.py` with `bases_template.html` and `valcmp.json`).
+- **SFT trace-length ablation** (2026-12-20; code 79cfdc2d: configs `chess_cot200_noinj`, `chess_cot200k4_noinj`,
+  `chess_cot200k2_noinj`, test `test_trace_length_ablation`; scripts in `figs/tpp500/`):
+  - bases: the six exports copied to `chess/bases_pt/<run>_l22s` (`copy_bases.sh`).
+  - samples: `launch_cotgen.sh 200m_101.5B_lr0.00141_s0_l22s 79cfdc2d` at 05:17Z (`plans/cot_gen_plan.py`, set cot200:
+    16 shards on four 4-GPU pods `chess-tpp5-cotgen-{0..3}`, done 05:26Z, about 400 s a shard; `chess/cot200/gen/`).
+  - trace sets and datasets (`build_traces.sh`: `cot_gen.py assemble`, `--rollouts 4`, `--rollouts 2`; `data.py`): 40,000
+    training and 937 validation traces each, the answers the full solution lines, the same samples:
+
+    | dataset | lines a trace | response tokens, mean (99%, max) | of the full |
+    |---|---|---|---|
+    | `chess_cot200_noinj` | 64.3 | 1,121.8 (1,492, 1,725) | 100% |
+    | `chess_cot200k4_noinj` | 30.3 | 532.2 (688, 816) | 47% |
+    | `chess_cot200k2_noinj` | 15.4 | 277.6 (373, 442) | 25% |
+
+    On S3 at `data/chess_<set>_noinj` and `chess/traces/<set>_{inj,noinj}`, `chess/traces/<set>_stats.json`.
+  - SFT and evaluation: `launch_sft_all.sh 79cfdc2d` at 05:33Z (`plans/sft_plan_cot410.py`, VARIANTS=noinj
+    TRACES=<set>): 18 two-GPU pods `chess-tpp5-sft-<set>-<size>` (borrowed, priority high), each `sft.py` at the base's
+    pretraining rate (5m 2.83e-3; 10m, 20m, 50m 2e-3; 100m, 200m 1.41e-3; 1,875 steps of 64 traces, no `<eos>` target)
+    and `eval_curve.py` (B1-B5, n 16, every 250th step and the last). Runs
+    `runs/chess_<set>_noinj/{sft,sft_eval}/<run>_l22s_sftlr<rate>`. Ledger `figs/tpp500/ledger.jsonl`.
+- **Status (2026-12-20 05:40Z)**: round 23 complete; the 18 SFT pods running (with the 410m traces a 200m took 0.8 h of
+  SFT and 3.9 h of evaluation). Next: pass@1 / pass@16 by size and trace length (the page's last section fills from S3).
 
 ## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
 
