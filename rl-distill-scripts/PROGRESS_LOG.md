@@ -268,7 +268,7 @@ where they live), results (numbers with units) and status. Dates and times are U
       https://claude.ai/artifact/N6hAuzUvf7UCwg15hkaete (version 12): pass@1 against size for both trace counts, the
       two tables, the intervals between lengths, the earlier-SFT table, pass@1 at every 1,000 steps, and the by-band
       tables.
-  - **overlap by the faced position (found 14:40Z, after the runs)**: the pool was cleared of the RL sets by PuzzleId,
+  - **overlap by the faced position (found 14:20Z, after the runs)**: the pool was cleared of the RL sets by PuzzleId,
     FEN, position before the trigger move and source game, and of the benchmark through `rl_bands_1m.candidates`. Two
     trigger moves can reach one position (king and pawn endings mostly), and the benchmark's `FEN` field is the
     position after the trigger move (`original_FEN` the one before; 1,484 of 1,484 rows), so `candidates`' FEN
@@ -290,6 +290,13 @@ where they live), results (numbers with units) and status. Dates and times are U
     - the same test on the other sets (read only, not changed): the 2^20 bands' train sets hold the faced position of
       12 / 4 / 8 benchmark puzzles (B1 / B2 / B3; 20 distinct of 1,484, through 23 / 20 / 25 RL rows), the released
       SFT pool of 5, the smaller band sets (`rl_bands`, `rl_bands_eq`, `rl_bands_eq_b2`, `rl_bands_full`) of none.
+  - **cleanup of the devbox (14:33Z; /tmp is at 100%)**: the corpus build's detached `move_shards.sh` (pid 1617486,
+    started 12-18 21:14Z) was still polling every 5 minutes, since May stayed partial and its end condition (six DONE
+    files) never came: stopped by PID, no shard was left locally. `hashes_tpp100.npy` uploaded to
+    `chess/corpus22/hashes_tpp100.npy` (1,347,774,800 bytes) next to `hashes_l22.npy` (1,792,182,296, already there);
+    both deleted locally after the sizes matched. The local copies of `data/chess_cot200k4_noinj`, `_cot200k2_noinj`
+    and `_cot200c4k2_noinj` under /tmp/synth/data deleted (file lists and sizes identical to S3); `chess_cot200_noinj`
+    stays (`sft_compare.turns` reads it). 4.1 GB freed; the page builds to the same bytes apart from its timestamp.
 - **Status (2026-12-20 14:00Z)**: complete. Round 23 (six bases), the 40,000-trace ablation (24 runs) and the 18 SFT
   runs on 320,000 traces are all done; nothing of this entry is running. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
