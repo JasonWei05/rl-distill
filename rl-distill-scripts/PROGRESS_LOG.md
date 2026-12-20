@@ -127,8 +127,51 @@ where they live), results (numbers with units) and status. Dates and times are U
     like-for-like view is the 1,330 test puzzles of at most 4 solver moves (of 1,480: 153, 449, 471, 257 with 1 to 4
     solver moves, 122 and 28 with 5 and 6), where they score 6.9 / 37.7, 13.0 / 47.9, 19.7 / 58.3, 31.5 / 67.7, 39.2 /
     74.1, 45.7 / 74.4.
-- **Status (2026-12-20 06:30Z)**: round 23 complete; 24 SFT pods (four trace sets x six sizes) running or done, none
-  failed. Next: pass@1 / pass@16 by size and trace length (the page's last section fills from S3).
+- **Is the SFT long enough?** (user 06:40Z: "is performance still rsiing during sft? do we want to sft for longer?")
+  pass@1 still rises at the end of every run, slowly: +0.5 to +1.9 points over the last 375 steps, at most 1 over the
+  last 125; the large step is 1,250 -> 1,500 (+2.5 to +8), where the rate falls from 35% to 19% of its peak. The loss on
+  the 937 held-out traces still falls at the end for the 5m to the 20m (cot200: 5m 0.5826 at step 1,250, 0.5641 at
+  1,875, training loss 0.5365) and has turned up for the large models after the second pass (200m: 0.4656 at 1,250,
+  0.4747 at 1,875, training loss 0.3655; on cot200k2 0.5394 -> 0.5884): they memorise the 40,000 traces.
+- **SFT on 320,000 traces of the RL puzzle supply** (user 06:45Z: "let's drammatically increase the number of traces to
+  320,000 total of unique prompts so we can do 5k total steps on it. Let's source so there is no overlap with RL data
+  but it's from the B1-B3 distributions. What warmup do we do?"; 07:05Z: "move SFT game supply to only come from the same
+  distirbution as RL unused puzzles, and not from the SFT specific dataset. This way we match sft and rl distributions
+  exactly and also we want to map everyhing exactly like loss mask etc"; "loss mask and response mask and anything
+  related"). Code 7b6102cc, 4d0bfdcb.
+  - supply: the released SFT pool is 91,619 puzzles, so the puzzles come from the Lichess puzzle database as the
+    2^20-puzzle RL bands do (`datagen/sft_pool.py`; tests `tests/test_core_sft_pool.py`): its B1-B3 puzzles outside
+    the SFT pool and the benchmark (`rl_bands_1m.candidates`: 1,665,528 / 1,441,740 / 1,221,407) without every puzzle
+    that shares its PuzzleId, FEN, position or source game with an RL set (the 2^20 bands' train and val, `rl_bands`,
+    `rl_bands_eq`, `rl_bands_eq_b2`, `rl_bands_full`, the released RL files: 3,188,024 distinct puzzles). Left: B1
+    607,321, B2 387,139, B3 169,495. The RL bands took tiers 0 and 1 of the games not played in 2022 (B3: any year),
+    so the left ones are, for B1 and B2, the puzzles of 2022 games (tier 0: 160,226 and 182,299; none has a stored
+    ctx: the earlier fetch dropped a 2022 game unread) and lower tiers (tier 2, RatingDeviation > 90: 409k and 140k),
+    for B3 2,297 / 77,941 / 89,257 of tiers 0 / 1 / 2 with their ctx.
+  - choice for B1 and B2 (mine, reported to the user, theirs to overrule): `--year2022 keep`, the tier 0 puzzles of 2022
+    games. Against the RL band they are the closer set on what a prompt and its answer look like (B2: median rating
+    1402 RL / 1416 these / 1369 the others in take order; solver moves 2.30 / 2.37 / 2.13; mateIn1 7.2% / 7.3% / 16.3%;
+    long 27.6% / 32.7% / 21.1%; B1: rating 1035 / 1041 / 965, mateIn1 23.3% / 22.9% / 25.8%); the pretraining corpus is
+    Lichess 2022, so their games may be in it (B3's RL band keeps such games too). B3's left puzzles: rating 1785
+    against 1782, solver moves 2.54 / 2.58, mate 14.2% / 12.5%.
+  - sizes: 106,667 + 106,667 + 106,666 train (320,000 = 5,000 steps of 64, one pass) and 300 val a band; the val traces
+    of these datasets are of this pool too. A band takes its left puzzles in tier order (tier 2 by RatingDeviation),
+    under the RL prompt filter (512 tokens), one puzzle a position.
+  - SFT and RL on the same footing (checked on three real puzzles with `tasks.Chess`, `cot_gen.line_answer`,
+    `sft.py`'s mask rule and `model.sampled_mask`): an SFT row and an RL row of one puzzle have the same prompt tokens
+    (<bos>, the game through the trigger move, <T>; `task.bos` true), the same answer tokens from </T> on, and the same
+    trained tokens: every token the model emits, none of the environment's; the trace's <eos> is not a target and a
+    rollout ends at its last call.
+  - recipe: configs `chess_cot320_noinj`, `chess_cot320k4_noinj`, `chess_cot320k2_noinj` = `chess_cot200_noinj` with
+    5,000 steps, warmup 250 (5%, as 94 of 1,875 and as pretraining), cosine to 10% of the base's pretraining rate, a
+    checkpoint every 500 steps; the evaluation curve at every 1,000th step (`EVERY=1000 plans/sft_plan_cot410.py`); the
+    samples from the same 200m (`PUZZLES=chess/cot320/in SHARDS=32 plans/cot_gen_plan.py <dir> <base> cot320 8`).
+  - scripts (`figs/tpp500/`): `pool320_build.sh`, `launch_cotgen_320.sh`, `build_traces_320.sh`, `launch_sft_320.sh`.
+  - running: `sft_pool.py fetch --out /tmp/jw_chess_sft320 --bands B3 B1 B2` since 07:07Z (B3 settled from the earlier
+    records, 108,685 kept; B1 and B2 through the Lichess bulk export at about 20 games/s, about 3 h).
+- **Status (2026-12-20 07:45Z)**: round 23 complete; the 40,000-trace ablation: 22 of 24 runs evaluated (the full-length
+  200m and one more still evaluating), none failed; the 320,000-trace supply downloading. Next: the pool, the samples,
+  the three datasets, 18 SFT runs of 5,000 steps; pass@1 / pass@16 by size, length and trace count.
 
 ## 2026-12-18 — chess pretraining: the step and rate law away from 100 tokens per parameter (rounds 17 to 21; complete 2026-12-19)
 
