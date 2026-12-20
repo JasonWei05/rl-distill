@@ -1,0 +1,27 @@
+# The trace-length ablation (user 2026-12-19: "generate 3 datasets like what we currently have and do the SFT [of] the
+# pretrained 5M, 10M, 20M, 50M, 100M, 200M models with that data and our fixes like no eos loss mask ... to compare how
+# the cot length affects performance"). Three datasets from ONE set of samples, chess/cot200/gen: the search traces of
+# the 200m at 500 tokens a parameter on the shuffled Lichess 2022 corpus (chess/bases_pt/200m_101.5B_lr0.00141_s0_l22s,
+# round 23 of plans/pt_tpp_plan.py) on the 40k + 937 puzzles of chess/cot410/in (plans/cot_gen_plan.py <dir> <base> cot200):
+#   chess_cot200_noinj     every line (8 candidates x 10 rollouts less the repeats)   <- this config
+#   chess_cot200k4_noinj   at most 4 lines a candidate, about half the thinking
+#   chess_cot200k2_noinj   at most 2 lines a candidate, about a quarter
+# The three differ in task.traces only (as chess_cot410tpp_full_noinj otherwise: the full solution line as the answer,
+# sft.eos_loss false, the same SFT steps, blocks and decode budget), and a shorter set's lines are a subset of a longer's.
+#     python datagen/cot_gen.py assemble --gen /tmp/jw_chess/cot200/gen --out /tmp/jw_chess/traces/cot200
+task: {name: chess, slot: 832, bench: /tmp/jw_chess/hf/chess_puzzle_benchmark/think, bos: true,
+       traces: /tmp/jw_chess/traces/cot200_noinj,
+       rl: /tmp/jw_chess/hf/chess_puzzle_training_datasets/rl/rl_dataset_easy_skewed.csv}
+max_response: 2304           # trace responses (prompt + response <= their 3072-token SFT block)
+data: {seed_base: 0}
+# as chess_cot410tpp_full_noinj: 3 epochs of the 40k traces at 64 per step = 1875 steps, linear warmup over 94, cosine to 10%
+# of the peak lr (the run's pretraining lr, sft.py --lr); a checkpoint every 125 steps, the validation loss every 25, a
+# k 1 screen every 375
+sft: {batch: 64, group: 4, lr: 2.0e-3, min_lr_frac: 0.1, warmup: 94, decay_steps: 1875, context: 3072, dtype: bfloat16,
+      decay_norms: false, data_seed: 0, max_steps: 1875, log_every: 5, save_every: 125, screen_every: 375, screen_k: 1,
+      stop_at: 2.0, val_every: 25, screen_split: test, eos_loss: false}
+# their multi-turn rollout: 2560 sampled tokens, 3072 tokens of context (prompt + response), T 1
+decode: {max_new: 2624, mem_gb: 24.0, budget: 2560, max_ctx: 3072}  # mem_gb: 2 evals per GPU (pack.eval 0.5)
+rl: {split: rl, val_split: test, val_stride: 3, val_prompts: 494, val_n: 4, n: 16, lr: 5.0e-5, warmup: 20, tis_cap: 2.0,
+     patience: 100, test_freq: 20}
+pack: {sft: 1.0, eval: 0.5}

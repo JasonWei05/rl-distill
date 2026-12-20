@@ -1,0 +1,19 @@
+# chess_cot200_noinj.yaml (the trace-length ablation, described there) with at most 2 lines a candidate: about a
+# quarter of the thinking, from the same samples.
+#     python datagen/cot_gen.py assemble --gen /tmp/jw_chess/cot200/gen --out /tmp/jw_chess/traces/cot200k2 --rollouts 2
+task: {name: chess, slot: 832, bench: /tmp/jw_chess/hf/chess_puzzle_benchmark/think, bos: true,
+       traces: /tmp/jw_chess/traces/cot200k2_noinj,
+       rl: /tmp/jw_chess/hf/chess_puzzle_training_datasets/rl/rl_dataset_easy_skewed.csv}
+max_response: 2304           # trace responses (prompt + response <= their 3072-token SFT block)
+data: {seed_base: 0}
+# as chess_cot410tpp_full_noinj: 3 epochs of the 40k traces at 64 per step = 1875 steps, linear warmup over 94, cosine to 10%
+# of the peak lr (the run's pretraining lr, sft.py --lr); a checkpoint every 125 steps, the validation loss every 25, a
+# k 1 screen every 375
+sft: {batch: 64, group: 4, lr: 2.0e-3, min_lr_frac: 0.1, warmup: 94, decay_steps: 1875, context: 3072, dtype: bfloat16,
+      decay_norms: false, data_seed: 0, max_steps: 1875, log_every: 5, save_every: 125, screen_every: 375, screen_k: 1,
+      stop_at: 2.0, val_every: 25, screen_split: test, eos_loss: false}
+# their multi-turn rollout: 2560 sampled tokens, 3072 tokens of context (prompt + response), T 1
+decode: {max_new: 2624, mem_gb: 24.0, budget: 2560, max_ctx: 3072}  # mem_gb: 2 evals per GPU (pack.eval 0.5)
+rl: {split: rl, val_split: test, val_stride: 3, val_prompts: 494, val_n: 4, n: 16, lr: 5.0e-5, warmup: 20, tis_cap: 2.0,
+     patience: 100, test_freq: 20}
+pack: {sft: 1.0, eval: 0.5}

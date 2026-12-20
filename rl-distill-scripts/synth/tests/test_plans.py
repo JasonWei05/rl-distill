@@ -835,6 +835,43 @@ def test_scripts_write_their_plans(tmp_path, monkeypatch, capsys):
                             "--pylib", "chess/pylib", "--shard", "9", "--shards", "16", "--out", "chess/cot410tpp/gen/shard-09"]]
 
 
+def test_trace_length_ablation(tmp_path, monkeypatch):
+    """The trace-length ablation (2026-12-19): the three datasets differ in their traces only and are
+    chess_cot410tpp_full_noinj otherwise (full answers, no <eos> in the SFT loss); the traces come from the 200m of round
+    23; each of that round's six models is fine-tuned on each dataset at its pretraining rate, with its evaluation curve."""
+    import plan as base
+    from plans import pt_tpp_plan as T
+    sets = ("cot200", "cot200k4", "cot200k2")
+    files = lambda d: sorted(os.listdir(d))
+    ref = base.config("chess_cot410tpp_full_noinj")
+    for name in sets:
+        c = base.config(f"chess_{name}_noinj")
+        assert c["task"]["traces"] == f"/tmp/jw_chess/traces/{name}_noinj" and c["sft"]["eos_loss"] is False
+        assert {**c, "name": ref["name"], "task": {**c["task"], "traces": ref["task"]["traces"]}} == ref
+    runs = {j["run"].split("/")[-1].split("_")[0]: j["run"].split("/")[-1] + "_l22s" for p in T.plans(23).values() for j in p["jobs"]}
+    assert runs == {"5m": "5m_2.558B_lr0.00283_s0_l22s", "10m": "10m_5.754B_lr0.002_s0_l22s", "20m": "20m_10.23B_lr0.002_s0_l22s",
+                    "50m": "50m_23.6B_lr0.002_s0_l22s", "100m": "100m_50.74B_lr0.00141_s0_l22s", "200m": "200m_101.5B_lr0.00141_s0_l22s"}
+    (tmp_path / "gen").mkdir()
+    script("plans/cot_gen_plan.py", [str(tmp_path / "gen"), runs["200m"], "cot200"], monkeypatch)
+    gen = [j for f in files(tmp_path / "gen") for j in json.load(open(tmp_path / "gen" / f))["jobs"]]
+    assert sorted(j["run"] for j in gen) == [f"chess/cot200/gen/shard-{k:02d}" for k in range(16)]
+    assert all(value(j["cmds"][0], "--model") == j["inputs"][0] == "chess/bases_pt/200m_101.5B_lr0.00141_s0_l22s" for j in gen)
+    for name in sets:
+        (tmp_path / name).mkdir()
+        script("plans/sft_plan_cot410.py", [str(tmp_path / name), *runs.values()], monkeypatch, env=[("VARIANTS", "noinj"), ("TRACES", name)])
+        assert len(files(tmp_path / name)) == 6
+        for size, run in runs.items():
+            plan = json.load(open(tmp_path / name / f"{name}-{size}-{run.split('_')[1]}.json"))
+            sft, ev = plan["jobs"]
+            lr = run.split("_lr")[1].split("_")[0]
+            assert plan["data"] == [f"chess_{name}_noinj"] and sft["run"] == f"runs/chess_{name}_noinj/sft/{run}_sftlr{lr}"
+            assert ev["run"] == f"runs/chess_{name}_noinj/sft_eval/{run}_sftlr{lr}" and ev["inputs"] == [sft["run"]]
+            c = sft["cmds"][0]
+            assert c[:3] == ["sft.py", "--data", f"data/chess_{name}_noinj"] and value(c, "--init") == f"chess/bases_pt/{run}" == sft["inputs"][0]
+            assert value(c, "--lr") == lr and value(c, "--chunk") == ("8" if size in ("100m", "200m") else "16")
+            assert value(ev["cmds"][0], "--n") == "16" and value(ev["cmds"][0], "--every") == "250"
+
+
 @pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py",
                                   "plans/pt_iso_plan.py", "plans/pt_tpp_plan.py", "plans/cot_gen_plan.py"])
 @pytest.mark.parametrize("argv", [[], ["--help"], ["-h", "node"]])
