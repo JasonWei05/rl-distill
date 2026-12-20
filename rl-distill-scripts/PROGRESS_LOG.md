@@ -259,7 +259,13 @@ where they live), results (numbers with units) and status. Dates and times are U
       13.0 / 47.9, 19.7 / 58.3, 31.5 / 67.7, 39.2 / 74.1, 45.7 / 74.4; 320,000 full 13.1 / 50.2, 19.4 / 60.4, 27.6 /
       67.6, 43.3 / 77.5, 48.6 / 79.2, 53.1 / 80.3 (pass@1 +6.2, +6.4, +7.9, +11.8, +9.4, +7.4); half 13.8 / 49.9,
       19.1 / 58.2, 26.0 / 64.7, 39.7 / 74.1, 45.4 / 77.1, 51.1 / 81.0; quarter 13.6 / 50.4, 17.9 / 55.6, 23.5 / 61.9,
-      35.7 / 72.6, 42.1 / 76.2, 46.6 / 78.0.
+      35.7 / 72.6, 42.1 / 76.2, 46.6 / 78.0. The earlier 410m (41.11B tokens, fine-tuned on its own traces;
+      `sft_compare.OLD410`): 48.8 / 76.0 on the 1,330 and 43.9 / 68.3 on all 1,480 (by band 79.3, 68.6, 48.9, 19.9,
+      4.1), so the new 200m on 320,000 full traces (53.1 / 80.3; 50.4 / 77.8) is ahead of it and the new 100m (48.6 /
+      79.2; 45.9 / 76.4) is level on pass@1. On all 1,480 puzzles the earlier models: 6.2 / 34.0, 11.7 / 43.0, 17.7 /
+      52.5, 28.3 / 60.8, 35.2 / 66.6, 41.1 / 66.9 (pass@1 to 320,000 full: +5.9, +6.3, +8.1, +12.5, +10.7, +9.4). Page
+      version 14 has this as "Against the earlier fine-tuned models" (two charts, both tables, pass@1 by band; user
+      15:20Z: "is there a claude artifact for all of this and can you compare with old sft models").
     - format at step 5,000: thinking closed and every call well formed in 99.9% or more of the samples of every run;
       strict and lenient scores within 0.03 points.
     - timing: launched 10:58Z to 11:24Z; the last evaluation (200m on full traces, 30 minutes a checkpoint) ended
