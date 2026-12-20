@@ -4,7 +4,9 @@
 # unused puzzles, and not from the SFT specific dataset. This way we match sft and rl distributions exactly and also we
 # want to map everyhing exactly like loss mask etc"). Against chess_cot200_noinj:
 #   puzzles  datagen/sft_pool.py: the Lichess puzzle database's B1-B3 puzzles outside the 2^20-puzzle RL bands, every
-#            other RL set, the released SFT pool and the benchmark (no puzzle, position or source game in common):
+#            other RL set, the released SFT pool and the benchmark (no puzzle, position before the trigger move or
+#            source game in common; by the position after the trigger move, 644 of the 320,900 share one with an RL
+#            puzzle and 2 with a benchmark puzzle, found after the build: datagen/sft_pool.py's docstring):
 #            106,667 + 106,667 + 106,666 train and 300 val a band, in the RL bands' take order and under their prompt
 #            filter (512 tokens). None is a puzzle of the released SFT data; the validation traces are of this pool too.
 #   traces   the same search (8 candidates x 10 rollouts) sampled from the same 200m (chess/cot320/gen:
