@@ -880,6 +880,37 @@ def test_trace_length_ablation(tmp_path, monkeypatch):
             assert value(ev["cmds"][0], "--n") == "16" and value(ev["cmds"][0], "--every") == "250"
 
 
+def test_sft_on_320k_traces_outside_the_rl_sets(tmp_path, monkeypatch):
+    """The cot320 sets (2026-12-20): chess_cot200_noinj with their own traces and an SFT of 5,000 steps, one pass over
+    320,000 traces of 64 a step, warmup 250 (5%); the samples come from the puzzles of datagen/sft_pool.py; the
+    evaluation curve reads every 1,000th step, each of them a saved checkpoint."""
+    import plan as base
+    from datagen import sft_pool
+    ref = base.config("chess_cot200_noinj")
+    assert sum(sft_pool.N_TRAIN.values()) == 320_000 == 5000 * ref["sft"]["batch"] and sft_pool.BANDS == ("B1", "B2", "B3")
+    for name in ("cot320", "cot320k4", "cot320k2"):
+        c = base.config(f"chess_{name}_noinj")
+        s = c["sft"]
+        assert c["task"]["traces"] == f"/tmp/jw_chess/traces/{name}_noinj" and c["task"]["bos"] is True and s["eos_loss"] is False
+        assert (s["max_steps"], s["decay_steps"], s["warmup"], s["save_every"]) == (5000, 5000, 250, 500) and 1000 % s["save_every"] == 0
+        same = lambda cfg: {**cfg, "name": "", "task": {**cfg["task"], "traces": ""},
+                            "sft": {k: v for k, v in cfg["sft"].items() if k not in ("max_steps", "decay_steps", "warmup", "save_every", "screen_every", "val_every")}}
+        assert same(c) == same(ref)
+    run = "100m_50.74B_lr0.00141_s0_l22s"
+    for d in ("gen", "sft"):
+        (tmp_path / d).mkdir()
+    script("plans/cot_gen_plan.py", [str(tmp_path / "gen"), run, "cot320"], monkeypatch, env=[("PUZZLES", "chess/cot320/in")])
+    monkeypatch.delenv("PUZZLES")
+    job = json.load(open(tmp_path / "gen" / "cotgen-cot320-2.json"))["jobs"][1]
+    assert job["run"] == "chess/cot320/gen/shard-06" and job["inputs"] == [f"chess/bases_pt/{run}", "chess/pylib", "chess/cot320/in"]
+    assert value(job["cmds"][0], "--puzzles") == "chess/cot320/in/puzzles.json" and "--candidates" not in job["cmds"][0]
+    script("plans/sft_plan_cot410.py", [str(tmp_path / "sft"), run], monkeypatch, env=[("VARIANTS", "noinj"), ("TRACES", "cot320k4"), ("EVERY", "1000")])
+    monkeypatch.delenv("EVERY")
+    sft, ev = json.load(open(tmp_path / "sft" / "cot320k4-100m-50.74B.json"))["jobs"]
+    assert sft["cmds"][0][:3] == ["sft.py", "--data", "data/chess_cot320k4_noinj"] and value(sft["cmds"][0], "--lr") == "0.00141"
+    assert value(ev["cmds"][0], "--every") == "1000" and ev["inputs"] == [sft["run"]]
+
+
 @pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py",
                                   "plans/pt_iso_plan.py", "plans/pt_tpp_plan.py", "plans/cot_gen_plan.py"])
 @pytest.mark.parametrize("argv", [[], ["--help"], ["-h", "node"]])

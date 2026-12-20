@@ -1,0 +1,37 @@
+# SFT on 320,000 traces of puzzles that no RL set holds (user 2026-12-20: "let's drammatically increase the number of
+# traces to 320,000 total of unique prompts so we can do 5k total steps on it. Let's source so there is no overlap with
+# RL data but it's from the B1-B3 distributions"; "move SFT game supply to only come from the same distirbution as RL
+# unused puzzles, and not from the SFT specific dataset. This way we match sft and rl distributions exactly and also we
+# want to map everyhing exactly like loss mask etc"). Against chess_cot200_noinj:
+#   puzzles  datagen/sft_pool.py: the Lichess puzzle database's B1-B3 puzzles outside the 2^20-puzzle RL bands, every
+#            other RL set, the released SFT pool and the benchmark (no puzzle, position or source game in common):
+#            106,667 + 106,667 + 106,666 train and 300 val a band, in the RL bands' take order and under their prompt
+#            filter (512 tokens). None is a puzzle of the released SFT data; the validation traces are of this pool too.
+#   traces   the same search (8 candidates x 10 rollouts) sampled from the same 200m (chess/cot320/gen:
+#            PUZZLES=chess/cot320/in plans/cot_gen_plan.py <dir> <base> cot320); three sets cut from the same samples:
+#              chess_cot320_noinj    every line          <- this config
+#              chess_cot320k4_noinj  at most 4 lines a candidate
+#              chess_cot320k2_noinj  at most 2 lines a candidate
+#   sft      5,000 steps, one pass (no trace is seen twice), warmup 250
+# What an SFT row and an RL rollout of the same puzzle share (checked on real puzzles 2026-12-20): the prompt tokens
+# (<bos>, the game through the trigger move, <T>: task.bos true), the answer's tokens from </T> on (every solver move
+# and its <call_env>, the environment's replies between them), and the trained tokens: every token the model emits and
+# none of the environment's (sft.py: the response without + ENV and, with sft.eos_loss false, without the trace's
+# <eos>; fastrl: model.sampled_mask). A rollout ends at its last call, where the SFT row has its untrained <eos>.
+#     python datagen/cot_gen.py assemble --gen /tmp/jw_chess/cot320/gen --out /tmp/jw_chess/traces/cot320
+task: {name: chess, slot: 832, bench: /tmp/jw_chess/hf/chess_puzzle_benchmark/think, bos: true,
+       traces: /tmp/jw_chess/traces/cot320_noinj,
+       rl: /tmp/jw_chess/hf/chess_puzzle_training_datasets/rl/rl_dataset_easy_skewed.csv}
+max_response: 2304           # trace responses (prompt + response <= their 3072-token SFT block)
+data: {seed_base: 0}
+# one pass over the 320,000 traces at 64 per step = 5,000 steps, linear warmup over 250 (5%, as the 94 of 1,875 before
+# and as pretraining), cosine to 10% of the peak lr (the run's pretraining lr, sft.py --lr); a checkpoint every 500
+# steps, the validation loss every 50, a k 1 screen every 1,000
+sft: {batch: 64, group: 4, lr: 2.0e-3, min_lr_frac: 0.1, warmup: 250, decay_steps: 5000, context: 3072, dtype: bfloat16,
+      decay_norms: false, data_seed: 0, max_steps: 5000, log_every: 5, save_every: 500, screen_every: 1000, screen_k: 1,
+      stop_at: 2.0, val_every: 50, screen_split: test, eos_loss: false}
+# their multi-turn rollout: 2560 sampled tokens, 3072 tokens of context (prompt + response), T 1
+decode: {max_new: 2624, mem_gb: 24.0, budget: 2560, max_ctx: 3072}  # mem_gb: 2 evals per GPU (pack.eval 0.5)
+rl: {split: rl, val_split: test, val_stride: 3, val_prompts: 494, val_n: 4, n: 16, lr: 5.0e-5, warmup: 20, tis_cap: 2.0,
+     patience: 100, test_freq: 20}
+pack: {sft: 1.0, eval: 0.5}

@@ -7,13 +7,15 @@ SHARDS = 16 shards of them, one GPU each, over `pods` four-GPU pods (default 4: 
 `datagen/cot_gen.py assemble --gen <chess/<set>/gen> --out /tmp/jw_chess/traces/<set>` writes the trace sets <set>_inj
 and <set>_noinj, and data.py builds a config's dataset from one of them (configs/chess_cot410tpp_noinj.yaml).
 CANDIDATES (env) is the number of first moves a search tries (cot_gen.py gen --candidates; default: its 8).
+PUZZLES (env) is the S3 directory of another puzzles.json (default chess/cot410/in; chess/cot320/in: the 320,000 + 900
+puzzles of datagen/sft_pool.py, outside every RL set).
 """
 import json
 import os
 import sys
 
 SHARDS = 16
-PUZZLES = "chess/cot410/in"
+PUZZLES = os.environ.get("PUZZLES", "chess/cot410/in")
 
 
 def plans(model, name, pods=4, candidates=None):
