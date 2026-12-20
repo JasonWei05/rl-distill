@@ -55,6 +55,44 @@ def test_traces_of_a_puzzle():
         assert len(set(firsts) - {line[0] for line in no}) == 1 and ["Ng5xf7"] not in no
 
 
+def test_assemble_copies_cut_other_lines_in_a_new_order(tmp_path):
+    """assemble --rollouts K --copies 2: a train puzzle gets a second trace, index <index>#1, of the lines its first
+    left out (topped up from the candidate's others to K or to all it has), the candidates and their lines in an order
+    of its own, the prompt and the answer the puzzle's; a val puzzle keeps one trace; the same seed gives the same."""
+    a, b, c = (["Ng5xf7", "Ng5xf7 Ke8xf7", "Ng5xf7 Ke8xf7 Qd1f3+", "Ng5xf7 Ke8xf7 Bc4xd5+"], ["Bc4xd5", "Bc4xd5 Qd8xd5", "Bc4xd5 Qd8xg5"],
+               ["Pd2d4"])
+    trace = lambda groups: "<T> " + " <sep> ".join(line for g in groups for line in g) + " </T>" + PUZZLE["answer"]
+    row = {**{k: PUZZLE[k] for k in ("index", "split", "band", "rating", "pgn", "moves_list")}, "noinj": trace([b, a, c]),
+           "inj": trace([c, a, b]), "stats": {"lines_inj": 8, "lines_noinj": 8, "plies_noinj": [1, 2, 2, 1, 2, 3, 3, 1], "cands": 3}}
+    os.makedirs(tmp_path / "gen" / "shard-00")
+    with open(tmp_path / "gen" / "shard-00" / "gen.jsonl", "w") as f:
+        f.write(json.dumps(row) + "\n" + json.dumps({**row, "index": "held", "split": "val"}) + "\n")
+    body = lambda t: t.split(" </T>")[0][4:].split(" <sep> ")
+    outs = []
+    for name, seed in (("one", 0), ("again", 0), ("other", 1)):
+        out = str(tmp_path / name / "set")
+        os.makedirs(tmp_path / name)
+        cot_gen.assemble(argparse.Namespace(gen=str(tmp_path / "gen"), out=out, answers="line", pylib=PYLIB, rollouts=2, copies=2, seed=seed))
+        outs.append({v: json.load(open(f"{out}_{v}/train-000.json"))["results"] for v in ("inj", "noinj")})
+        assert [r["index"] for r in json.load(open(f"{out}_noinj/val-000.json"))["results"]] == ["held"]
+        stats = {r["index"]: r["stats"] for r in json.load(open(f"{out}_stats.json"))}
+        assert set(stats) == {PUZZLE["index"], f"{PUZZLE['index']}#1", "held"}
+        assert (stats[f"{PUZZLE['index']}#1"]["copy"], stats[f"{PUZZLE['index']}#1"]["lines_not_in_copy0"], stats[f"{PUZZLE['index']}#1"]["lines_noinj"]) == (1, 3, 5)
+    first, second = outs[0]["noinj"]
+    text = lambda r: r["cot_by_method"]["trajectory_sep"]["cot_format_no_labels"]
+    assert (first["index"], second["index"]) == (PUZZLE["index"], f"{PUZZLE['index']}#1")
+    assert (second["pgn"], second["moves_list"]) == (first["pgn"], first["moves_list"]) and text(second).endswith(" </T>" + LINE)
+    assert body(text(first)) == b[:2] + a[:2] + c  # copy 0 is the --rollouts 2 trace as it was
+    got = body(text(second))
+    assert {a[2], a[3], b[2], c[0]} <= set(got) and len(got) == 5 == len(set(got)) and len(set(got) & set(b[:2])) == 1
+    heads = [line.split()[0] for line in got]
+    assert sorted(heads) == ["Bc4xd5"] * 2 + ["Ng5xf7"] * 2 + ["Pd2d4"] and len([h for h, n in zip(heads, heads[1:]) if h != n]) == 2  # grouped by candidate
+    assert SOLUTION in body(text(outs[0]["inj"][1]))  # the injected solution line stays in every copy
+    assert outs[0] == outs[1] and set(body(text(outs[2]["noinj"][1]))) >= {a[2], a[3], b[2], c[0]}  # the seed decides only picks and orders
+    with pytest.raises(AssertionError, match="--rollouts"):
+        cot_gen.assemble(argparse.Namespace(gen=str(tmp_path / "gen"), out=str(tmp_path / "bad"), answers="line", pylib=PYLIB, rollouts=0, copies=2, seed=0))
+
+
 def test_a_search_over_fewer_first_moves():
     """--candidates 4: the model's first 4 draws of the 8 a default search of the same seed takes (the same Gumbel keys),
     10 rollouts each; the solution's first move still joins the injected trace."""

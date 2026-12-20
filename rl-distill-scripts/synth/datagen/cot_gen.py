@@ -22,6 +22,13 @@ Per puzzle (the game up to the solver's first move, and the solution line):
               assemble --rollouts K: the same traces with at most K of each candidate's lines (user 2026-12-19: does
               the thinking's length matter? 4 gives about half the full trace's thinking, 2 about a quarter; 65, 30
               and 15 lines a trace on the cot410tpp samples), the answer unchanged
+              assemble --rollouts K --copies N: N traces a train puzzle from the one sample (user 2026-12-20: "double
+              the amount of training at half size ... just reshuffle the cot traces ... simple data augmentation").
+              Copy 0 is the --rollouts K trace; copy c takes each candidate's lines c*K ... (c+1)*K - 1, the ones the
+              earlier copies left out, topped up to K (or to all the candidate has) with a random pick of its other
+              lines, and draws a new order of the candidates and of each one's lines. Its index is <index>#<c>; the
+              prompt and the answer are the puzzle's. On the cot320 samples at K 4 a candidate has 8.2 distinct
+              lines, so 87% of copy 1's lines are not in copy 0. The val puzzles keep their one trace
               gen --candidates C: a search over C first moves instead of 8 (user 2026-12-20: "about a 1/8th where we
               only try 4 first moves and the quarter amount of lines for each move": --candidates 4, then assemble
               --rollouts 2). A stored trace does not say in which order its candidates were drawn, so the 4 a
@@ -306,19 +313,28 @@ def gen(a):
     json.dump({"puzzles": len(done) + len(puzzles), "seconds": time.time() - t0}, open(os.path.join(a.out, "DONE"), "w"))
 
 
-def shortened(trace, k, keep=None):
+def shortened(trace, k, keep=None, copy=0, rng=None):
     """A trace with at most k of each candidate's lines. Its lines are grouped by candidate (their first move) and
     shuffled within one, so a candidate's first k are a uniform sample of its distinct lines, and the traces of two k
     are nested. `keep` (a line: the injected solution line) takes the place of its candidate's last kept line when it is
-    not among them."""
+    not among them. copy c > 0 (another trace of the same sample): the candidate's lines c*k ... (c+1)*k - 1, topped up
+    to k, or to all it has, with a pick by rng of its other lines; rng also draws the candidates' order and the order
+    of each one's lines."""
     body, answer = trace.split(" </T>", 1)
-    assert body.startswith("<T> ") and k >= 1
+    assert body.startswith("<T> ") and k >= 1 and (copy == 0 or rng is not None)
     groups = {}
     for line in body[4:].split(" <sep> "):
         groups.setdefault(line.split(" ", 1)[0], []).append(line)
+    order = list(groups.values())
+    if copy:
+        rng.shuffle(order)
     out = []
-    for own in groups.values():
-        head = own[:k]
+    for own in order:
+        head = own[copy * k:(copy + 1) * k]
+        if copy:
+            rest = [line for line in own if line not in head]
+            head += rng.sample(rest, min(k - len(head), len(rest)))
+            rng.shuffle(head)
         if keep in own and keep not in head:
             head[-1] = keep
         out += head
@@ -328,7 +344,8 @@ def shortened(trace, k, keep=None):
 def assemble(a):
     rows = [json.loads(l) for p in sorted(glob.glob(os.path.join(a.gen, "*", "gen.jsonl"))) for l in open(p)]
     assert len({r["index"] for r in rows}) == len(rows)
-    rollouts = getattr(a, "rollouts", 0)
+    rollouts, copies, more = getattr(a, "rollouts", 0), getattr(a, "copies", 1), []
+    assert copies == 1 or rollouts, "--copies cuts each copy from a candidate's lines: give --rollouts"
     if a.answers == "line" or rollouts:
         sys.path.insert(0, a.pylib)
         sys.path.insert(0, SYNTH)
@@ -345,19 +362,32 @@ def assemble(a):
                 for v in ("inj", "noinj"):
                     r[v] = r[v].split("</T>", 1)[0] + "</T>" + answer
             if rollouts:  # shorter thinking from the same samples: at most `rollouts` lines a candidate
-                r["inj"], r["noinj"] = shortened(r["inj"], rollouts, " ".join(sol)), shortened(r["noinj"], rollouts)
-                count = lambda t: [len(line.split()) for line in t.split(" </T>", 1)[0][4:].split(" <sep> ")]
-                r["stats"] = {**r["stats"], "lines_inj": len(count(r["inj"])), "lines_noinj": len(count(r["noinj"])),
-                              "plies_noinj": count(r["noinj"]), "rollouts_kept": rollouts}
+                full, count = (r["inj"], r["noinj"]), lambda t: [len(line.split()) for line in t.split(" </T>", 1)[0][4:].split(" <sep> ")]
+                stats = lambda inj, noinj: {**r["stats"], "lines_inj": len(count(inj)), "lines_noinj": len(count(noinj)),
+                                            "plies_noinj": count(noinj), "rollouts_kept": rollouts}
+                lines0 = set(shortened(full[1], rollouts).split(" </T>", 1)[0][4:].split(" <sep> "))
+                for c in range(1, copies if r["split"] == "train" else 1):  # more traces of a train puzzle (--copies)
+                    rng = random.Random(f"{a.seed}-{r['index']}-{c}")
+                    inj, noinj = shortened(full[0], rollouts, " ".join(sol), c, rng), shortened(full[1], rollouts, None, c, rng)
+                    new = sum(line not in lines0 for line in noinj.split(" </T>", 1)[0][4:].split(" <sep> "))
+                    more.append({**r, "index": f"{r['index']}#{c}", "of": r["index"], "inj": inj, "noinj": noinj,
+                                 "stats": {**stats(inj, noinj), "copy": c, "lines_not_in_copy0": new}})
+                r["inj"], r["noinj"] = shortened(full[0], rollouts, " ".join(sol)), shortened(full[1], rollouts)
+                r["stats"] = stats(r["inj"], r["noinj"])
         if a.answers == "line":
             print("answers: the full solution lines;", changed, "of", len(rows), "rows had another answer")
         if rollouts:
             print(f"thinking: at most {rollouts} lines a candidate; {sum(r['stats']['lines_noinj'] for r in rows) / len(rows):.1f} lines a trace (noinj)")
+        if more:
+            n = sum(r["stats"]["lines_noinj"] for r in more)
+            print(f"copies: {len(more)} more traces of the train puzzles, {n / len(more):.1f} lines a trace, "
+                  f"{100 * sum(r['stats']['lines_not_in_copy0'] for r in more) / n:.1f}% of their lines not in copy 0 (noinj)")
+            rows += more
     for v in ("inj", "noinj"):
         d = f"{a.out}_{v}"
         os.makedirs(d, exist_ok=True)
         for split in ("train", "val"):
-            part = sorted((r for r in rows if r["split"] == split), key=lambda r: r["index"])
+            part = sorted((r for r in rows if r["split"] == split), key=lambda r: (r.get("of", r["index"]), r["stats"].get("copy", 0)))  # a puzzle's copies follow it
             res = [{"index": r["index"], "pgn": r["pgn"], "moves_list": r["moves_list"],
                     "cot_by_method": {"trajectory_sep": {"cot_format_no_labels": r[v]}}} for r in part]
             json.dump({"results": res}, open(os.path.join(d, f"{split}-000.json"), "w"))
@@ -387,6 +417,9 @@ if __name__ == "__main__":
     ap.add_argument("--rollouts", type=int, default=0,
                     help="assemble: keep at most this many lines of each candidate (default: all, up to 10): shorter "
                          "thinking from the same samples, nested for two values (shortened())")
+    ap.add_argument("--copies", type=int, default=1,
+                    help="assemble --rollouts K: this many traces a train puzzle, each cut from other lines of its "
+                         "sample in a new order (default 1; index <index>#<c> from the second on)")
     ap.add_argument("--candidates", type=int, default=N_CAND,
                     help="gen: the first moves a search tries (default 8): that many sampled without replacement from the "
                          "model's distribution over the legal moves")

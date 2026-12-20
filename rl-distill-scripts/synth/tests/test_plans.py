@@ -919,6 +919,27 @@ def test_sft_on_320k_traces_outside_the_rl_sets(tmp_path, monkeypatch):
     assert value(ev["cmds"][0], "--every") == "1000" and ev["inputs"] == [sft["run"]]
 
 
+def test_sft_twice_as_long_on_two_traces_a_puzzle(tmp_path, monkeypatch):
+    """chess_cot320k4x2_noinj (2026-12-20): the half-length 320,000-trace SFT with a second trace of every puzzle and
+    twice the steps: 10,000 of 64 = one pass over 640,000 traces, warmup 500 (5%), checkpoints every 1,000 steps, so
+    the evaluation curve reads every 2,000th; everything else is chess_cot320k4_noinj's."""
+    import plan as base
+    c, ref = base.config("chess_cot320k4x2_noinj"), base.config("chess_cot320k4_noinj")
+    s = c["sft"]
+    assert c["task"]["traces"] == "/tmp/jw_chess/traces/cot320k4x2_noinj" and ref["task"]["traces"] == "/tmp/jw_chess/traces/cot320k4_noinj"
+    assert (s["max_steps"], s["decay_steps"], s["warmup"]) == tuple(2 * ref["sft"][k] for k in ("max_steps", "decay_steps", "warmup")) == (10000, 10000, 500)
+    assert s["max_steps"] * s["batch"] == 2 * 320_000 and 2000 % s["save_every"] == 0 and s["screen_every"] % s["save_every"] == 0
+    same = lambda cfg: {**cfg, "name": "", "task": {**cfg["task"], "traces": ""},
+                        "sft": {k: v for k, v in cfg["sft"].items() if k not in ("max_steps", "decay_steps", "warmup", "save_every", "screen_every", "val_every")}}
+    assert same(c) == same(ref)
+    run = "200m_101.5B_lr0.00141_s0_l22s"
+    script("plans/sft_plan_cot410.py", [str(tmp_path), run], monkeypatch, env=[("VARIANTS", "noinj"), ("TRACES", "cot320k4x2"), ("EVERY", "2000")])
+    monkeypatch.delenv("EVERY")
+    sft, ev = json.load(open(tmp_path / "cot320k4x2-200m-101.5B.json"))["jobs"]
+    assert sft["cmds"][0][:3] == ["sft.py", "--data", "data/chess_cot320k4x2_noinj"] and value(sft["cmds"][0], "--lr") == "0.00141"
+    assert sft["run"] == f"runs/chess_cot320k4x2_noinj/sft/{run}_sftlr0.00141" and value(ev["cmds"][0], "--every") == "2000" and ev["inputs"] == [sft["run"]]
+
+
 @pytest.mark.parametrize("path", ["plans/opd_plan.py", "plans/rl_scale_plan.py", "plans/rl_band_plan.py", "plans/sft_plan_cot410.py",
                                   "plans/pt_iso_plan.py", "plans/pt_tpp_plan.py", "plans/cot_gen_plan.py"])
 @pytest.mark.parametrize("argv", [[], ["--help"], ["-h", "node"]])
