@@ -615,9 +615,43 @@ where they live), results (numbers with units) and status. Dates and times are U
     B2 63.3 x3 vs 69.7, 76.0 x3 vs 78.7, 89.5 x3 vs 91.7; B3 10m 34.3 / 34.3 / 36.6 vs 34.4, 20m 46.6 / 47.7 / 51.5
     vs 47.5, 50m 67.0 x3 vs 70.2. Nine runs come from teacher checkpoints below the teacher's own start (B1 3, B3
     6) and count in the headline numbers; the user has not answered on leaving them out.
-- **Status (2026-12-21 19:28Z)**: the 500-token RL-versus-distillation study is complete (240 RL runs, 271
-  distillations, no failed run); loop 2 stopped, no cron left. Running: the start-matched control's step 1 with 4x
-  the data (pod `chess-t5fkl8k-b`, since 18:30Z). Next: check-ins until the distillation stages finish,
+  - **Start-matched step 1 with 4x the data: results (pod `chess-t5fkl8k-b` complete 20:19Z, no failure).**
+    Validation KL to the 10m at 8,000 steps: 20m 0.0228, 50m 0.0196, 100m 0.0177 (2,000 steps on 256,000 traces:
+    0.0301 / 0.0272 / 0.0257): four times the data cut it by about a quarter. pass@1 (256 samples x 300 validation
+    puzzles; `figs/t5_fkl/passk_8k.py`), 10m | 20m, 100m students: B1 52.6 | 48.8, 52.2; B2 35.3 | 31.0, 33.8; B3 15.7
+    | 13.7, 15.4. The 100m is within 1.5 points at every k; the 20m is 2.0 to 4.3 below at pass@1, level by pass@16
+    (B3: by pass@64) and above at pass@256; entropy excess +0.025 to +0.027 (20m), +0.018 to +0.020 (100m).
+  - **fp16 overflow found in the 50m student (and nearly in the 100m).** The 50m's step-8,000 evaluation was wrong:
+    thinking closed in only 84 to 88% of samples and 42 to 50 of each band's 300 puzzles failed on every sample. CPU
+    probes (scratchpad `t5fkl/probe.py`, `probe2.py`): 8,000 steps at twice the pretraining rate grew every weight
+    matrix about 1.7x (2,000 steps: 1.2x), and the largest residual-stream entry with it: 50m 63,000 to 69,000 (16
+    of 60 validation rows over fp16's largest value, 65,504; the evaluation's dead puzzles are those rows), 100m
+    48,000 to 55,000 (margin 1.2x), 20m 16,500; the bases 1,600 / 5,500 / 15,300 / 10,500 (10m / 20m / 50m / 100m).
+    Sampling, validation and the distillation teacher's forward all run on `model.half` weights. The main study
+    was not exposed: its RL end checkpoints are at their bases' scale (10m 950, 20m 5,300, 50m 14,200 to 15,100).
+  - **Fix: an exact rescale of the three students** (`figs/t5_fkl/rescale.py`, A = 1/4): embeddings, q_proj and
+    k_proj x A; v_proj, o_proj, up_proj and down_proj x sqrt(A); the final norm's gain / A; the config's
+    rms_norm_eps x A^2 (6.25e-8). Every RMSNorm sees its input scaled by A, so the network's function is unchanged:
+    the fp32 log-probabilities are bit-identical on 60 validation rows per student (largest difference 0.0). Largest
+    residual entry after: 4,129 / 17,265 / 13,820 (margins 15.9x / 3.8x / 4.7x). Exported 20:52Z as
+    `chess/bases/fklt5_10m_{20m,50m,100m}` (`figs/t5_fkl/export.sh`; `fkl.json` records the rescale). Evaluation pod
+    `chess-t5fkl-eval` (20:52Z; `fkl/evals_t5/fklt5_10m_<size>/`): the rescaled 20m reproduces its numbers on the
+    GPU in fp16 (48.8 / 31.1 / 13.7, thinking closed 99.95%+); the 50m's and 100m's still running.
+  - **Start-matched RL vs distillation on B3 launched 21:03Z** (user go, verbatim: "ok let's launch the rl vs distill
+    with these start matched models on B3"). Code d4694293 on jiahaoz: `plans/rl_scale_plan.py` `t5m_base`, `t5m`,
+    `t5m_runs`; `drivers/t5_ladder.py --matched` (60 runs `<size>_t5m_B3_...` of the 20m, 50m and 100m from
+    `chess/bases/fklt5_10m_<size>`, the 500-token ladder's jobs otherwise; pods `chess-t5m-b3-p<k>`, 80 GPUs);
+    `drivers/rnd_opd.py --t5 --matched` (pairs `opd_t5mb3_...`, pods `chess-t5mopd-b3-g<k>`: the start-matched
+    20m, 50m and 100m and their checkpoints into the smaller start-matched bases and the 10m's own base). Tests:
+    `test_the_500_token_start_matched_ladder`, `test_t5_ladder_matched_runs_from_the_start_matched_bases`,
+    `test_rnd_opd_t5_matched_passes`; suite 507 passed, 97 skipped. State dir `/mnt/efs/jasonwei/figs/t5m`
+    (`BORROWED_CAP` 180, `OPD_DEDICATED` 16), loop `pass_loop3.sh` (pid 1743666 since 21:03:31Z; stop file STOP3;
+    runs the drivers of the worktree rl-distill-t5, fast-forwarded to d4694293: not to be edited while it is alive).
+    The 10m's side of the comparison is its 500-token B3 ladder of the main study.
+- **Status (2026-12-21 21:04Z)**: main study complete. Start-matched B3: students exported (rescaled for fp16), RL
+  ladder and distillation launching under loop 3; evaluation pod of the exported students running. Owed: the page
+  changes the user asked for (an x-axis mode without the distillation's compute; base-teacher runs drawn at zero
+  compute behind an axis break) and the start-matched pages. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
