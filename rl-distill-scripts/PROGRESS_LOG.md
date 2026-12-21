@@ -488,8 +488,18 @@ where they live), results (numbers with units) and status. Dates and times are U
     base's 88.2 and 97.3 one bin lower; three distillations run from it (10m 63.1, 20m 72.6, 50m 82.5 so far; gaps
     of -15 to -25 points). B3's 100m pick at 3.9k TFLOPs (58.2) is also 0.2 below the cheaper one (58.4). Still
     waiting for the user's answer on leaving below-base teachers out of the headline counts; nothing changed.
-- **Status (2026-12-21 12:38Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 131 pods (90 done, 41
-  running), every due run launched each pass. Loop 2 alive. Next: check-ins until the distillation stages finish,
+  - 14:35Z, distillation: 172 pods (156 done, 16 running, all on attempt 1), no fault since 10:34Z. Every planned
+    run has validations (B1 87, B2 83, B3 101); 230 stages finished (79, 70, 81) and 41 runs are training their later
+    stages (8, 13, 20). Counting the teacher's RL compute the student's own RL is ahead in 87 of 87 on B1 (median gap
+    -4.6, 3 within a point), 81 of 83 on B2 (-4.8, 6 within a point) and 87 of 101 on B3 (-2.1, 27 within a point);
+    counting the distillation alone the distilled student is ahead in 28, 35 and 50, and a distillation is worth a
+    median 0.3x, 0.6x and 0.9x its compute in the student's own RL. The 16 runs ahead at equal total compute are
+    all 50m or 100m teachers into the 10m and 20m on B2 (2) and B3 (14), margins +0.3 to +2.1.
+  - best distilled students so far (own RL best in brackets): B1 10m 86.0 (88.2), 20m 90.3 (94.2), 50m 96.8 (97.3);
+    B2 63.0 (69.7), 74.3 (78.7), 89.5 (91.7); B3 33.4 (34.4), 48.6 (47.5), 63.5 (70.2). B3's 20m at 48.6, from the
+    fully trained 50m (70.2, 4.2M rollouts) after 1,000 steps, is the one student above its size's best RL score.
+- **Status (2026-12-21 14:37Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 172 pods (156 done, 16
+  running), 41 runs in their later stages, every due run launched each pass. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
