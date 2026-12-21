@@ -386,6 +386,21 @@ where they live), results (numbers with units) and status. Dates and times are U
     `figs/t5/pass.log`, stop with `touch figs/t5/STOP`; ends when the 84 pods are launched), run from the worktree
     `/mnt/efs/jasonwei/rl-distill-t5` (branch `jiahaoz-t5-live` at c48225e3: not to be edited while the loop is alive).
     Watcher: `figs/rnd/wait_any4.sh 'chess-t5-*' 110000 0 5`.
+  - distillation machinery (03:01Z, 363ed70f; tests `test_rnd_opd_t5_job_and_batches`, `test_rnd_opd_t5_passes`; 304
+    passed in the driver, plan and data test files): `drivers/rnd_opd.py --t5` on the ladder's ledger: teachers the
+    final picks of the 20m, 50m and 100m (`pick_teachers.picks`, first checkpoints `T5_FIRST` 8,192 / 4,096 / 2,048
+    rollouts, bins from 1.25k TFLOPs) and each size's base; students the smaller bases, the 10m at the 20m's rate
+    and memory; the rkl recipe at 4x (6.4e-4 into the 10m and 20m, 4.52e-4 into the 50m) at 128 prompts a step, and
+    at 2x at the smaller batch tested before for the student (32 into the 10m and 20m, 16 into the 50m) from a base
+    teacher or a teacher at its size's two smallest RL batches; 500-step stages to 2,000; pairs `opd_t5<band>_...`
+    in `runs/chess_rl5_<band>/opd`, pods `chess-t5opd-<band>-g<k>`, ledger `figs/t5/rnd_opd.json`.
+  - loop 2 (`figs/t5/pass_loop2.sh`; loop 1 stopped with `STOP` at 03:02Z and is never restarted): every 10 minutes
+    the ladder's pass, then the distillation's; RL first: while ladder pods are still to launch the distillations
+    take dedicated GPUs only (`OPD_DEDICATED` 16, priority normal), afterwards also borrowed ones within the cap.
+    A dry pass at 03:02Z: two runs due a band (the 20m's base into the 10m at 128 and at 32 prompts).
+  - first RL numbers (02:55Z, validation on the band's 300 puzzles): the 10m on B1 at 1,024 rollouts per update and
+    8e-5 from 52.5 to 81.8 at 1.3M rollouts; the 20m on B1 at 8,192 from 68.9 to 89.0 at 1.3M; the 20m on B3 from
+    24.4 to 35.0 at 0.9M. Measured cost: 0.065 TFLOPs a rollout for the 10m, 0.11 (B1) to 0.16 (B3) for the 20m.
 - **Status (2026-12-21 02:30Z)**: the doubled SFT is done; the RL ladder is running: 30 of 84 pods (60 of 240 runs)
   on 120 borrowed GPUs, the loop launches the rest. Next: the distillation driver and the pages for the new names. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
