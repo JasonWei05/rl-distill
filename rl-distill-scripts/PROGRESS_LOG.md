@@ -498,8 +498,23 @@ where they live), results (numbers with units) and status. Dates and times are U
   - best distilled students so far (own RL best in brackets): B1 10m 86.0 (88.2), 20m 90.3 (94.2), 50m 96.8 (97.3);
     B2 63.0 (69.7), 74.3 (78.7), 89.5 (91.7); B3 33.4 (34.4), 48.6 (47.5), 63.5 (70.2). B3's 20m at 48.6, from the
     fully trained 50m (70.2, 4.2M rollouts) after 1,000 steps, is the one student above its size's best RL score.
-- **Status (2026-12-21 14:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 172 pods (156 done, 16
-  running), 41 runs in their later stages, every due run launched each pass. Loop 2 alive. Next: check-ins until the distillation stages finish,
+  - 16:35Z, distillation nearly complete: 182 pods (179 done, 3 running, all on attempt 1), no fault since 10:34Z,
+    nothing due on any band. 268 of 271 runs finished (B1 86 of 87, B2 83 of 83, B3 99 of 101); left: B1 50m -> 20m
+    (step 1,150 of 1,500) and B3 100m -> 50m twice (1,325 of 1,500; 1,825 of 2,000). Counting the teacher's RL compute
+    the student's own RL is ahead in 87 of 87 on B1 (median gap -4.7), 82 of 83 on B2 (-4.8) and 87 of 101 on B3
+    (-2.2, 30 within a point); counting the distillation alone the distilled student is ahead in 26, 35 and 49; a
+    distillation is worth a median 0.3x, 0.6x and 0.7x its compute in the student's own RL.
+  - within the student's own RL compute (teacher RL + distillation at most the most its ladder spent; the user's
+    12-17 rule), best distilled against the ladder's best: B1 10m 86.0 vs 88.2, 20m 90.3 vs 94.2, 50m 95.4 vs 97.3;
+    B2 63.0 vs 69.7, 75.1 vs 78.7, 89.1 vs 91.7; B3 29.9 vs 34.4, 40.0 vs 47.5, 66.9 vs 70.2 (still training). RL
+    leads for every student on every band. The two students above their size's best RL score (B3 10m 35.9 and 20m
+    50.8, both from the fully trained 50m at 70.2) cost 1.19x and 1.17x the student's whole RL compute; the pages
+    compare such runs with the end of the RL curve and count them as ahead (14:36Z's "48.6, the one student above
+    its size's best RL score" was one of them and lacked this caveat).
+  - 16:29Z, the user asked for the start-matched control on these bases and for its earlier configs; answered with
+    the 12-15 recipe and a mapping (10m distilled into the 20m, 50m and 100m); choices open, nothing launched.
+- **Status (2026-12-21 16:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (179 done, 3
+  running), 268 of 271 runs finished, nothing due. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
