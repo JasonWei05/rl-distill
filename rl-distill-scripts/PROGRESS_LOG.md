@@ -472,9 +472,25 @@ where they live), results (numbers with units) and status. Dates and times are U
     checkpoints (the 100m's on every band, the 20m's and 50m's on B1). Counting the teacher's RL compute the student's
     own RL is ahead in 40 of 41 on B1 (median gap -4.8), 24 of 24 on B2 (-5.3) and 29 of 36 on B3 (-1.8, 12 within a
     point); counting the distillation alone the distilled student is ahead in 7, 3 and 8.
-- **Status (2026-12-21 10:38Z)**: RL: all 84 pods submitted (53 done, 31 running), 168 of 240 runs finished, no failed
-  run. Distillation: 51 pods (30 done, 21 running), every due run launched each pass. Loop 2 alive. Next: check-ins,
-  the six pages rebuilt at each. Earlier (14:00Z): round 23 (six bases), the
+  - 12:33Z, RL complete: 240 of 240 runs finished in 84 pods, every pod on attempt 1, one in-place retry in all
+    (06:29Z), no failed run. The last run (50m, B3, 8 rollouts per update, 5.66e-5) ended at 12:33Z. 208 runs ran to
+    their budget or the 4,096-step stop and 32 ended on the collapse early stop (B1 4, B2 10, B3 18), all at the
+    smallest batches: the 100m at 4 to 32 rollouts per update, the 50m at 8 and 16 (B3 only), the 20m at 16 to 64 and
+    the 10m at 32 to 128. Final frontiers are the 10:33Z ones (unchanged).
+  - 12:35Z, distillation: 131 pods by 12:38Z (90 done, 41 running, all on attempt 1), 257 runs with validations (B1 87 of 87 planned, B2 83 of 83,
+    B3 87 of 101; the B3 50m teacher's later picks became final only with the last RL run), 137 finished (53, 37,
+    47). No fault since 10:34Z. Counting the teacher's RL compute the student's own RL is ahead in 87 of 87 on B1
+    (median gap -4.8, 2 within a point), 83 of 83 on B2 (-5.0, 4 within a point) and 79 of 87 on B3 (-2.5, 20 within
+    a point); counting the distillation alone the distilled student is ahead in 29, 37 and 39, and a distillation is
+    worth a median 0.4x, 0.7x and 0.8x its compute in the student's own RL.
+  - a second degenerate teacher pick, same cause as the B3 one: on B1 the 100m's highest compute bin (640k to 1.28M
+    TFLOPs) holds only the end of the 128-rollout 8e-5 run (2.1M rollouts, 701k TFLOPs), smoothed 83.3 against the
+    base's 88.2 and 97.3 one bin lower; three distillations run from it (10m 63.1, 20m 72.6, 50m 82.5 so far; gaps
+    of -15 to -25 points). B3's 100m pick at 3.9k TFLOPs (58.2) is also 0.2 below the cheaper one (58.4). Still
+    waiting for the user's answer on leaving below-base teachers out of the headline counts; nothing changed.
+- **Status (2026-12-21 12:38Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 131 pods (90 done, 41
+  running), every due run launched each pass. Loop 2 alive. Next: check-ins until the distillation stages finish,
+  the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
