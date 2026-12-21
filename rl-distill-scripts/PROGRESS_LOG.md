@@ -430,10 +430,25 @@ where they live), results (numbers with units) and status. Dates and times are U
   - RL at 06:32Z, best validation pass@1 of a size's runs so far (start -> best; the 50m's and 100m's from their
     small-batch runs only): B1 10m 52.2 -> 88.7, 20m 68.9 -> 94.4, 50m 84.9 -> 96.6, 100m 88.2 -> 94.5; B2 36.0 ->
     68.3, 48.2 -> 80.5, 72.0 -> 88.9, 79.5 -> 86.4; B3 15.7 -> 34.6, 24.4 -> 47.7, 45.1 -> 61.5, 54.2 -> 61.6.
-- **Status (2026-12-21 06:41Z)**: the RL ladder is running: 62 of 84 pods submitted (32 running, 13 queued by the
-  cluster, 17 done) under the 180-GPU cap, loop 2 launches the rest and the distillations; distillation runs on the 16
-  dedicated GPUs only until every ladder pod is submitted (4 pods done, 9 queued). Next: check-ins, the pages rebuilt
-  at each. Earlier (14:00Z): round 23 (six bases), the
+  - GPU faults on one distillation pod: chess-t5opd-b1-g3 (node i-0613ed66eaa05f0ea; the 100m base into the 10m, 20m
+    and 50m at 128 prompts, three runs sharing its GPU) lost all three runs to "CUDA error: an illegal instruction was
+    encountered" (in `model._replay`) at 07:01:28Z and again at 07:18:41Z (JOB_RETRY try 1, try 2); each time they
+    resumed from the last validation's checkpoint, and the pod finished at 07:51Z with no third fault (no relaunch).
+    The five other pods distilling from the 100m base with three runs a GPU (b1-g4, b2-g2 on the same node from
+    07:51Z, b2-g3, b3-g2, b3-g3) show no fault by 08:35Z, so it is not the setup; left as is.
+  - 08:33Z, RL frontiers (smoothed validation pass@1, start -> best so far): B1 10m 52.4 -> 88.2, 20m 68.9 -> 94.2,
+    50m 84.7 -> 97.3, 100m 88.2 -> 97.3 (at 1.57M of 2.1M rollouts); B2 35.5 -> 69.7, 48.2 -> 78.7, 71.9 -> 91.5,
+    79.5 -> 93.6 (at 1.05M); B3 15.4 -> 34.4, 24.5 -> 47.5, 45.0 -> 67.2, 54.2 -> 69.9 (at 1.05M). The largest batches
+    of the 10m and 20m and the 50m's and 100m's large ones are still queued or training.
+  - 08:33Z, distillation: 36 runs with validations (every base teacher -> student pair at both batch sizes on each
+    band), 13 stages finished. At equal compute the student's own RL is ahead in 12 of 12 on B1 (median gap -8.4
+    points), 12 of 12 on B2 (-5.0) and 10 of 12 on B3 (-1.1; within a point in 5). Latest smoothed scores at 128
+    prompts, B1: 20m base -> 10m 60.1 (1,000 steps, done), 50m base -> 10m 65.0, 100m base -> 10m 67.2 (650 steps),
+    50m base -> 20m 75.0, 100m base -> 20m 78.1, 100m base -> 50m 87.2 (teacher 88.2).
+- **Status (2026-12-21 08:35Z)**: the RL ladder is running: 79 of 84 pods submitted (35 running, 10 queued by the
+  cluster, 34 done; 68 of 240 runs finished) under the 180-GPU cap, one retry so far and no failed run; loop 2 launches
+  the last 5 and the distillations; distillation runs on the 16 dedicated GPUs only until every ladder pod is
+  submitted (22 pods: 9 done, 5 running, 8 queued). Next: check-ins, the six pages rebuilt at each. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
