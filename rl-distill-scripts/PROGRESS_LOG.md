@@ -672,6 +672,18 @@ where they live), results (numbers with units) and status. Dates and times are U
     passed. Published: ladder https://claude.ai/artifact/XtoY46NAL7195dGNCYWYRQ , comparison
     https://claude.ai/artifact/C7DiubT8TmxKhcPrRPUXBd . First numbers (21:21Z): the start-matched 20m, from 13.7,
     is at 25.6 smoothed after about 70k TFLOPs, already above the 10m's own RL at that compute.
+  - 22:07Z, the user asked what the precision problem is, whether weight decay would fix it, and for similar concerns
+    (analysis only, nothing launched). Weight decay: pretraining 0.1 (every config), the forward-KL trainer 0.01
+    (`fkl.py`, not on the norms), fine-tuning 0.01 by default, RL 0.01 (`fastrl.py`). Over the 8,000 steps the decay
+    could shrink a weight by about 16% in all (the sum of rate x decay is 0.18), against a growth of about 70% from
+    the optimizer's noise at twice the pretraining rate; at 0.1 it would pull ten times harder. More checks (CPU,
+    fp32): the main study's distilled students sit at their bases' activation scale too (10m 980, 20m 5,500, 50m
+    15,400; 100m RL end 9,800 to 13,500), so the main study is clear. The 12-15 start-matched students (5,000 steps
+    of 64 at the same rates) have weights 1.9 to 2.1x their bases' but their largest activations are 5,800 / 17,300 /
+    16,300 (50m / 100m / 200m), 4 to 11x under the limit (those bases were at 480 to 3,300): no overflow there.
+    Open concern put to the user: with Adam, weights 1.7 to 2x larger make RL's relative step that much smaller, so a
+    start-matched ladder differs from the own-base one in more than its start (the 12-16 note that the start-matched
+    runs' KL per step was smaller fits this). Offered: redo the forward-KL step with a larger weight decay.
 - **Status (2026-12-21 21:22Z)**: main study complete. Start-matched B3: 20 ladder pods submitted (4 training, 16 queued
   for borrowed GPUs), distillation starts as teachers validate; loop 3 alive; the two start-matched pages are
   published. Owed: the new accounting on the older studies' pages if the user wants them rebuilt. Next: check-ins until the distillation stages finish,
