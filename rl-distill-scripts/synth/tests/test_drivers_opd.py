@@ -483,7 +483,7 @@ def test_the_package_docstring_lists_every_driver():
     listed = re.findall(r"^  (\w+\.py) ", drivers.__doc__, re.M)
     assert sorted(listed) == sorted(set(os.listdir(os.path.join(SYNTH, "drivers"))) - {"__init__.py", "__pycache__"})
     launchers = [f for f in listed if '"--launch"' in open(os.path.join(SYNTH, "drivers", f)).read()]
-    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 7
+    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 8
 
 
 @pytest.mark.parametrize("mod", ["opd_waves", "pick_teachers"])
@@ -789,3 +789,77 @@ def test_picks_from_an_earlier_first_checkpoint(tmp_path):
                                                                  (name, 4096, True), (name, 8192, True)]
     assert [r for _, r, *_ in T.picks([name], tmp_path)] == [0, 4096, 8192]
     assert RO.pair("b1", "200m", name, 1024, "20m") == "opd_rndb1_200m_b1x4n4_lr4e-05_r00001024_to_20m_rkl4x"
+
+
+def t5_ladder(tmp_path, complete=("20m", "50m", "100m")):
+    """A 500-token ladder's ledger with one B2 run per size at its smallest batch of 16-sample groups (32 rollouts per
+    update for the 10m and 20m, 16 for the 50m and 100m), and the mirror of their records: validations before RL and at
+    2,048 to 16,384 rollouts, the `complete` sizes finished."""
+    batch = {"10m": 32, "20m": 32, "50m": 16, "100m": 16}
+    name = lambda size: RSP.t5_name(size, "b2", batch[size], RSP.T5_LRS[size][0])
+    rows = [{"run": name(size), "size": size, "B": batch[size], "lr": RSP.T5_LRS[size][0], "budget": 2 ** 14 * batch[size], "share": 1.0} for size in RSP.T5_LRS]
+    ledger = tmp_path / "t5_ladder.json"
+    ledger.write_text(json.dumps({"code": CODE, "bands": ["b2"], "pods": [
+        {"tag": "chess-t5-b2-p0", "band": "b2", "gpus": 4, "rows": rows, "launched": "2026-12-21 02:20 UTC"}]}))
+    for size in RSP.T5_LRS:
+        per = 4 * batch[size]  # rollouts a step
+        at = [0] + [r // per for r in (2048, 4096, 8192, 16384)]
+        fake_run(tmp_path / "cache" / "chess_rl5_b2" / "rls", name(size), [[st, 0.3 + 0.05 * i] for i, st in enumerate(at)],
+                 [[st, 1500.0 * 2 ** i if i else 0.0] for i, st in enumerate(at)], "max_steps" if size in complete else None)
+    return str(ledger), name
+
+
+def test_rnd_opd_t5_job_and_batches():
+    """--t5's pairs: the 500-token bases and data, the 10m a student at the 20m's rate and memory; the smaller batch is
+    32 prompts into the 10m and the 20m, 16 into the 50m, at 2x, from a base teacher or a teacher at its size's two
+    smallest RL batches (the 20m at 16 or 32 rollouts an update, the 50m at 8 or 16, the 100m at 4 or 8)."""
+    j = RO.job("b3", "100m", RSP.t5_name("100m", "b3", 1024, 5.66e-5), 524288, "10m", 1000, kind="t5")
+    run = "runs/chess_rl5_b3/opd/opd_t5b3_100m_b64x4_lr5.66e-05_r00524288_to_10m_rkl4x_s1000"
+    ckpt = "runs/chess_rl5_b3/rls/100m_t5_B3_b64x4_n16_lr5.66e-05_lv/ckpts/r00524288"
+    c = j["cmds"][0]
+    assert (j["run"], j["inputs"]) == (run, ["chess/bases/cot320k4x2_10m@10000", ckpt]) and arg(j, "--data") == "data/chess_rl5_b3"
+    assert (arg(j, "--lr"), arg(j, "--micro"), arg(j, "--batch"), arg(j, "--teacher")) == ("0.00064", "16", "128", ckpt) and "--keep-pad" not in c
+    twenty = RO.job("b3", "100m", RSP.t5_name("100m", "b3", 1024, 5.66e-5), 524288, "20m", 1000, kind="t5")["cmds"][0]
+    assert [x for x, y in zip(c, twenty) if x != y] == ["chess/bases/cot320k4x2_10m@10000", run, run.rsplit("/", 1)[1]]  # the 20m's recipe, to the letter
+    base = RO.job("b1", "20m", "BASE", 0, "10m", 500, 32, kind="t5")
+    assert base["run"].endswith("/opd_t5b1_20m_base_to_10m_rkl2x_mb32_s500") and base["inputs"] == ["chess/bases/cot320k4x2_10m@10000", "chess/bases/cot320k4x2_20m@10000"]
+    assert arg(base, "--lr") == "0.00032" and arg(RO.job("b1", "100m", "BASE", 0, "50m", 500, 16, kind="t5"), "--lr") == "0.000226"
+    n = lambda size, b: RSP.t5_name(size, "b1", b, RSP.T5_LRS[size][0])
+    assert RO.mbs("20m", "BASE", "10m", "t5") == (128, 32) and RO.mbs("100m", "BASE", "20m", "t5") == (128, 32) and RO.mbs("100m", "BASE", "50m", "t5") == (128, 16)
+    assert [RO.mbs("20m", n("20m", b), "10m", "t5") for b in (16, 32, 64)] == [(128, 32), (128, 32), (128,)]
+    assert [RO.mbs("50m", n("50m", b), "20m", "t5") for b in (8, 16, 32)] == [(128, 32), (128, 32), (128,)]
+    assert [RO.mbs("100m", n("100m", b), "50m", "t5") for b in (4, 8, 16)] == [(128, 16), (128, 16), (128,)]
+    assert RO.mbs("50m", RSP.rnd_name("50m", "b1", 2, 8e-5), "20m") == (128, 32) and RO.mbs("100m", "BASE", "50m") == (128, 16)  # the rounded-law rule is as it was
+    assert RO.job("b2", "200m", "BASE", 0, "50m", 500)["inputs"] == ["chess/bases/cot410tpp_rnd_50m@1875", "chess/bases/cot410tpp_rnd_200m@1875"]
+
+
+def test_rnd_opd_t5_passes(d, world, tmp_path, capsys):
+    """--t5 on a 500-token ladder's ledger: the 20m's, 50m's and 100m's final picks into every smaller base, the 10m
+    included; the mirrors, the plans and the pods are the generation's; the ledger must be the generation's."""
+    ladder, name = t5_ladder(tmp_path, complete=("20m", "50m"))
+    cache = str(tmp_path / "cache")
+    args = ["--state-dir", d, "--code-ref", CODE, "--ladder", ladder, "--cache", cache, "--t5", "--bands", "b2"]
+    RO.main(args)
+    assert os.listdir(d) == [] and not world.launched and "would launch" in capsys.readouterr().out
+    assert [(src, more[-1]) for src, _, more, _ in world.synced] == [
+        (f"{paths.S3}/runs/chess_rl5_b2/rls", "*_t5_B2_*/COMPLETE.json"), (f"{paths.S3}/runs/chess_rl5_b2/opd", "opd_t5b2_*/COMPLETE.json")]
+    rls = tmp_path / "cache" / "chess_rl5_b2" / "rls"
+    final = {t: [(run, r) for run, r, *_, ok in T.picks([name(t)], rls, RSP.T5_FIRST[t], RSP.RND_LOW) if ok] for t in RO.T5_STUDENTS}
+    assert [r for _, r in final["20m"]][:2] == [0, 8192] and [r for _, r in final["50m"]][:2] == [0, 4096] and [r for _, r in final["100m"]][:2] == [0, 2048]
+    assert 16384 in [r for _, r in final["20m"]] and 16384 not in [r for _, r in final["100m"]]  # the 100m's run is unfinished: its last validation's bin is open
+    want = {f"{RO.pair('b2', t, run, r, s, mb, 't5')}_s500" for t, students in RO.T5_STUDENTS.items() for run, r in final[t] for s in students
+            for mb in RO.mbs(t, run, s, "t5")}
+    assert {w.split("_to_")[1].split("_")[0] for w in want} == {"10m", "20m", "50m"} and all(w.startswith("opd_t5b2_") for w in want)
+    RO.main(args + ["--no-sync", "--cap", "40", "--launch"])  # no pod of the ladder is up: room for every run, five to a GPU
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    assert 1 < len(ledger["pods"]) <= 40 and "waits for a GPU" not in capsys.readouterr().out
+    assert [x["TAG"] for x in world.launched] == [p["tag"] for p in ledger["pods"]] and all(p["tag"].startswith("chess-t5opd-b2-g") for p in ledger["pods"])
+    plans = [json.load(open(f"{d}/plans/{p['tag']}.json")) for p in ledger["pods"]]
+    assert all(pl["data"] == ["chess_rl5_b2"] and sum(j["share"] for j in pl["jobs"]) == pytest.approx(1) for pl in plans)
+    assert {j["run"].rsplit("/", 1)[1] for pl in plans for j in pl["jobs"]} == set(ledger["runs"]) == want
+    assert all(j["run"].startswith("runs/chess_rl5_b2/opd/") and j["inputs"][0].startswith("chess/bases/cot320k4x2_") for pl in plans for j in pl["jobs"])
+    with pytest.raises(SystemExit):  # a rounded-law ladder's ledger is not --t5's, nor a 500-token ledger the default's
+        RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", rnd_ladder(tmp_path)[0], "--cache", cache, "--t5"])
+    with pytest.raises(SystemExit):
+        RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", ladder, "--cache", cache])
+

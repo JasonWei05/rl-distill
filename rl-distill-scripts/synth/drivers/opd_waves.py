@@ -145,7 +145,7 @@ def groups(jobs, per):
     GPU, the others `per` per GPU; the costliest first (student size, twice at 128 prompts), each into the lightest group
     with room; at most one 100m student per group."""
     sizes = lambda j: re.search(r"/opd_[^_]+_(\d+m).*_to_(\d+m)", j["run"]).groups()  # (teacher, student)
-    cost = lambda j: {"100m": 3, "50m": 2, "20m": 1}[sizes(j)[1]] * (2 if "_mb128" in j["run"] else 1)
+    cost = lambda j: {"100m": 3, "50m": 2, "20m": 1, "10m": 1}[sizes(j)[1]] * (2 if "_mb128" in j["run"] else 1)
     out = []
     for heavy, n in ((True, 3), (False, per)):
         sub = [j for j in jobs if (sizes(j)[0] == "200m") == heavy]

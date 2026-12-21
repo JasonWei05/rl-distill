@@ -656,6 +656,9 @@ T5_BUDGET = {"10m": 2 ** 24, "20m": 2 ** 23, "50m": 2 ** 22, "100m": 2 ** 21}
 T5_TOP = {"10m": 2 ** 14, "20m": 2 ** 13, "50m": 2 ** 12, "100m": 2 ** 11}  # size: its largest batch, rollouts per update
 T5_MICRO = {"10m": MICRO, **{size: BAND_MICRO[size] for size in ("20m", "50m", "100m")}}
 T5_STEPS, T5_RUNGS = 4096, 10
+# The first checkpoint a teacher size is distilled from, at the rounded-law ladders' rollout counts (RND_FIRST: 4,096 of
+# the 50m, 2,048 of the 100m) and twice the 50m's for the 20m, the new smallest teacher (drivers/rnd_opd.py --t5).
+T5_FIRST = {"20m": 8192, "50m": 4096, "100m": 2048}
 
 
 def t5_base(size):
