@@ -324,7 +324,27 @@ where they live), results (numbers with units) and status. Dates and times are U
   - runs: `figs/tpp500/launch_sft_320x2.sh 913e4571` at 17:17Z: six two-GPU pods `chess-tpp5-sft-cot320k4x2-<size>`
     (borrowed, priority high), each base at its pretraining rate, `eval_curve.py --every 2000`; runs
     `runs/chess_cot320k4x2_noinj/{sft,sft_eval}/<run>_l22s_sftlr<rate>`. Estimate: the 200m about 2 hours.
-- **RL versus distillation on the new models: the plan the user confirmed (17:05Z to 17:10Z; nothing launched)**. "switch
+  - results (all six done 17:28Z to 18:47Z 12-20, one attempt each): pass@1 / pass@16 at step 10,000 on the 1,480
+    benchmark puzzles, against the half set's 5,000 steps on 320,000 traces:
+
+    | size | half, 320,000 traces | doubled, 640,000 traces | change | pass@1 at steps 2,000 / 4,000 / 6,000 / 8,000 / 10,000 |
+    |---|---|---|---|---|
+    | 5m | 12.7 / 46.4 | 15.8 / 51.8 | +3.1 / +5.4 | 6.5, 10.2, 12.4, 14.3, 15.8 |
+    | 10m | 17.7 / 54.7 | 21.2 / 59.1 | +3.5 / +4.3 | 8.0, 12.7, 16.4, 19.9, 21.2 |
+    | 20m | 24.2 / 60.9 | 28.5 / 65.2 | +4.3 / +4.3 | 11.6, 17.5, 22.6, 25.8, 28.5 |
+    | 50m | 37.5 / 70.6 | 42.4 / 74.1 | +4.9 / +3.5 | 20.1, 28.0, 34.3, 39.4, 42.4 |
+    | 100m | 43.0 / 73.8 | 48.2 / 75.5 | +5.2 / +1.7 | 25.2, 32.3, 40.4, 46.2, 48.2 |
+    | 200m | 48.3 / 77.8 | 53.1 / 75.9 | +4.8 / -1.9 | 27.5, 37.7, 46.0, 50.4, 53.1 |
+
+    By band at step 10,000 (B1 to B5): 5m 39.4, 23.3, 10.4, 3.4, 1.5; 10m 51.3, 30.8, 16.0, 5.6, 1.4; 20m 63.8, 43.7,
+    23.9, 8.0, 2.7; 50m 83.0, 67.6, 40.6, 16.5, 4.8; 100m 88.6, 77.4, 51.4, 19.7, 5.1; 200m 91.8, 85.6, 59.8, 24.1, 5.8.
+    Thinking closed and calls well formed in 99.98% or more of the samples. The doubled half-length models are ahead
+    of the full-length 320,000-trace ones at every size (12.1, 18.0, 25.8, 40.8, 45.9, 50.4).
+  - RL bases (`figs/tpp500/export_bases_x2.sh`, 02:18Z 12-21): `chess/bases/cot320k4x2_{10m,20m,50m,100m}@10000`. RL
+    data (`figs/tpp500/build_rl5_data.sh`, 17:20Z to 17:39Z 12-20): `data/chess_rl5_b{1,2,3}`, 1,048,576 train and 300
+    validation puzzles each (rl.npy 3,388,997,760 bytes); `data.same_build(base synth config, data config)` is true
+    for every base and band.
+- **RL versus distillation on the new models: the plan the user confirmed (17:05Z to 17:10Z 12-20)**. "switch
   to using 10M 20M 50M 100M as our main 4 models, and 10M can go to 16M rollouts (using all the data exactly once with
   group size 16), 20M can go to 8M, 50M go to 4M, and 100M go to 2M ... rl vs distill on B1 - B3 as usual ... follow our
   batch sizes we used previously"; after my recap: "let's move all batch sizes down a rung so 32 to 16k for 10M, ... same
@@ -344,9 +364,13 @@ where they live), results (numbers with units) and status. Dates and times are U
     `--cap 120`; a pod waits for its bases and its band's data on S3.
   - distillation as before (rkl, the 4x rule, teachers picked per compute bin from the RL checkpoints): students 10m,
     20m, 50m; teachers 20m, 50m, 100m; the 10m at the 20m's rates. Its driver and pages are still to be adapted.
-- **Status (2026-12-20 17:20Z)**: the six doubled half-length SFT runs are training (launched 17:17Z). Next: export
-  the 10m, 20m, 50m and 100m step-10,000 checkpoints as RL bases, build `chess_rl5_b1..3`, launch the RL ladder
-  (`t5_ladder.py --cap 120`), adapt the distillation driver and the pages. Earlier (14:00Z): round 23 (six bases), the
+  - launch (12-21; the session was idle from 17:40Z 12-20 to 02:15Z, so nothing started when the SFT ended): state dir
+    `/mnt/efs/jasonwei/figs/t5` (`BORROWED_CAP` 120, `OPD_DEDICATED` 16), ledger `t5_ladder.json` (code a43a8e70, 84
+    pods, 240 runs). Canary 02:20Z: `t5_ladder.py --cap 8 --launch` -> `chess-t5-b1-p0`, `chess-t5-b2-p0` (the 10m at
+    1,024 rollouts per update, both rates, two GPUs a run); the other pods follow once these train.
+- **Status (2026-12-21 02:25Z)**: the doubled SFT is done; the RL bases and the RL data are on S3; the RL canary (two
+  pods) is starting. Next: passes of `t5_ladder.py --cap 120` until the 84 pods are launched, the distillation driver
+  and the pages for the new names. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
