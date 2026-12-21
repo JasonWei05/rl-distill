@@ -648,10 +648,33 @@ where they live), results (numbers with units) and status. Dates and times are U
     (`BORROWED_CAP` 180, `OPD_DEDICATED` 16), loop `pass_loop3.sh` (pid 1743666 since 21:03:31Z; stop file STOP3;
     runs the drivers of the worktree rl-distill-t5, fast-forwarded to d4694293: not to be edited while it is alive).
     The 10m's side of the comparison is its 500-token B3 ladder of the main study.
-- **Status (2026-12-21 21:04Z)**: main study complete. Start-matched B3: students exported (rescaled for fp16), RL
-  ladder and distillation launching under loop 3; evaluation pod of the exported students running. Owed: the page
-  changes the user asked for (an x-axis mode without the distillation's compute; base-teacher runs drawn at zero
-  compute behind an axis break) and the start-matched pages. Next: check-ins until the distillation stages finish,
+  - 21:06Z: loop 3's first pass submitted all 20 start-matched ladder pods (60 runs, 80 GPUs). Borrowed capacity is
+    tight: 11 were admitted, 7 of them were preempted at 21:08Z after about four minutes; at 21:15Z 4 pods (the 20m's
+    two-GPU runs) train and 16 are queued (the cluster is full of other teams' jobs). The exported students'
+    evaluation (pod `chess-t5fkl-eval`, complete): the rescaled 50m is clean in fp16 on the GPU, thinking closed in
+    99.96 to 99.98% of samples, pass@1 52.0 / 33.3 / 15.1 on B1 / B2 / B3 (the 10m 52.6 / 35.3 / 15.7); the 20m 48.8 /
+    31.1 / 13.7 and the 100m 52.7 / 33.5 / 15.5 (first pass) reproduce their unrescaled evaluations.
+  - **Pages: a third accounting on the RL-vs-distillation page** (user: "a toggle, that doesn't include the
+    distillation compute in the comparison, and for the base to base distill vs base, I want that on the chart, but
+    you can make a discontinuity in the log x axis"): commit 420b2559. `opd_report.html`: the button "Teacher RL FLOPs
+    only (distillation free)" places a distilled student at its teacher's RL TFLOPs; teachers before RL are at zero
+    compute, drawn in a column left of an axis break with each size's score before RL (`rl[<size>_base]`, new:
+    `opd_report.base_score`, also in `matched_report.py`); the RL and distillation lines never lie under those
+    points; the side charts, the run table (two more columns) and the headline (one more count and tile) follow.
+    Republished for the three 500-token pages (v10). Counting the teacher's RL alone the distilled student is ahead
+    of the student's own RL in 52 of 87 runs on B1, 50 of 83 on B2 and 66 of 101 on B3. Not rebuilt yet: the older
+    studies' pages (rounded-law, 5B), which the same template serves.
+  - **Start-matched pages** (commit a6355b8c; `figs/t5m/build_pages.sh`): `ladder_report.py --t5 --runs <500-token
+    ledger> --matched <start-matched ledger>` (the 10m's runs with the start-matched 20m, 50m and 100m, the same
+    sizes' own-base frontiers dashed) and `opd_report.py --t5 --matched` (the 10m is its 500-token ladder; its
+    frontier, score before RL and largest RL compute are read from its runs in the mirror). Tests
+    `test_500_token_start_matched_ladder_page`, `test_500_token_start_matched_distillation_page`; page tests 25
+    passed. Published: ladder https://claude.ai/artifact/XtoY46NAL7195dGNCYWYRQ , comparison
+    https://claude.ai/artifact/C7DiubT8TmxKhcPrRPUXBd . First numbers (21:21Z): the start-matched 20m, from 13.7,
+    is at 25.6 smoothed after about 70k TFLOPs, already above the 10m's own RL at that compute.
+- **Status (2026-12-21 21:22Z)**: main study complete. Start-matched B3: 20 ladder pods submitted (4 training, 16 queued
+  for borrowed GPUs), distillation starts as teachers validate; loop 3 alive; the two start-matched pages are
+  published. Owed: the new accounting on the older studies' pages if the user wants them rebuilt. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
