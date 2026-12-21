@@ -684,9 +684,22 @@ where they live), results (numbers with units) and status. Dates and times are U
     Open concern put to the user: with Adam, weights 1.7 to 2x larger make RL's relative step that much smaller, so a
     start-matched ladder differs from the own-base one in more than its start (the 12-16 note that the start-matched
     runs' KL per step was smaller fits this). Offered: redo the forward-KL step with a larger weight decay.
-- **Status (2026-12-21 21:22Z)**: main study complete. Start-matched B3: 20 ladder pods submitted (4 training, 16 queued
-  for borrowed GPUs), distillation starts as teachers validate; loop 3 alive; the two start-matched pages are
-  published. Owed: the new accounting on the older studies' pages if the user wants them rebuilt. Next: check-ins until the distillation stages finish,
+  - 22:27Z check-in (start-matched B3): loop 3 alive, no failure or retry line, every pod on attempt 1. Ladder: 15
+    pods running, 5 queued at 22:56Z (7 / 13 at 22:27Z; borrowed capacity comes and goes); 22 of 60 runs had
+    validations at 22:28Z (20m 10, 50m 10, 100m 2). Distillation: 4 pods (2 done, 2 running), 12 runs with
+    validations, 8 finished, all from the start-matched bases as teachers: students stay at their start or just
+    under it (10m 12.2 to 13.8 from 13.6 to 14.5, 20m 13.7, 50m 14.7 to 15.4), as on 12-15 (a teacher that is a
+    copy of the 10m has nothing to teach). Frontiers at 22:55Z, smoothed, against the 10m's own RL at the same
+    compute: 20m (start 13.7) 35.1 at 592k TFLOPs vs 31.0, and 23.8 / 26.8 / 32.0 vs 21.4 / 24.2 / 28.0 at 30k / 100k
+    / 300k; 50m (start 15.0) 36.2 at 555k vs 31.0, and 22.4 / 28.9 / 33.9 at 30k / 100k / 300k; 100m (start 15.7,
+    two runs) 25.4 at 106k vs 24.8. Per rollout: the 20m 33.0 at 3.1M (its own base 42.8 there), the 50m 33.6 at
+    0.92M (own base 62.1), the 10m 34.4 at 16.8M. Hang guard: first record of every run's latest validated step
+    (`figs/t5m/checkin_steps.json`), nothing to compare yet. The devbox is overloaded by other users (load average
+    1,100 to 4,100): the comparison page's build took 27 minutes and loop passes are slow; the pods are unaffected.
+    Pages republished (ladder v2, comparison v2).
+- **Status (2026-12-21 22:57Z)**: main study complete. Start-matched B3: 15 of 20 ladder pods running, 5 queued;
+  distillation from the start-matched bases under way; loop 3 alive. Open with the user: redo the forward-KL step
+  with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
