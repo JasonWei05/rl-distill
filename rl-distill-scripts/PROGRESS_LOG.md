@@ -529,6 +529,24 @@ where they live), results (numbers with units) and status. Dates and times are U
     forward KL, 288,000 unique teacher responses, batch 128, 2,000 steps, rate 1e-5, 100 warmup steps, decay to 10%,
     cosine in its latest copy). Ours of 12-15: full-vocab forward KL, 320,000 unique traces, batch 64, 5,000 steps,
     2x the pretraining rate, 250 warmup steps, cosine to 1%. Answered; nothing launched.
+  - **Start-matched control, step 1 launched 17:05Z** (user go, verbatim: "ok do the Adopt from math: batch 128,
+    2,000 steps, 100 warmup steps, cosine to 10%, on 256,000 traces of the 10M. also do - Rate: 2x pretraining, which
+    is 4e-3 for the 20M and 50M and 2.83e-3 for the 100M"): the fine-tuned 10m (`chess/bases/cot320k4x2_10m@10000`)
+    distilled with the full-vocabulary forward KL (`fkl.py`) into the fine-tuned 20m, 50m and 100m. Traces
+    `fkl/traces_t5_10m_b1b2b3_256k` (85,334 / 85,333 / 85,333 distinct RL train prompts of chess_rl5_b1 / b2 / b3, one
+    temperature-1 sample of the 10m each, seed 1, plus the 900 validation prompts); runs
+    `runs/fkl_t5/fklt5_10m_to_<size>_b128_s2000_lr<rate>` (2,000 steps x 128 = one pass, 100 warmup steps, cosine to
+    10%, rates 4e-3 / 4e-3 / 2.83e-3 = 2x the pretraining rates 2e-3 / 2e-3 / 1.41e-3; W&B synth-chess-fkl);
+    evaluations `fkl_eval.py`, 256 samples of each band's 300 validation puzzles (the 100m as two passes of 128): the
+    10m as it is (`fkl/evals_t5/base_10m`) and each student at step 2,000. Code 363ed70f (the study's). State dir
+    `/mnt/efs/jasonwei/figs/t5_fkl` (`mk_plans.py`, `plans/`, `ledger.jsonl`, `wait_s3.sh`). Pods, borrowed, 4 GPUs
+    each: `chess-t5fkl-a` (traces on 3 GPUs + the 10m's evaluation; submitted 17:06Z, admitted at once),
+    `chess-t5fkl-b` (the three trainings and their evaluations; launched once the traces' meta.json is on S3).
+    Checked before the launch: `tests/test_fkl.py` 14 passed (2 GPU tests skipped), every plan command parses with
+    its script's parser, the four bases and the three band datasets are one build (`data.same_build`), no object
+    existed under the new names. Not launched and not yet approved: the RL ladder and the distillation from the
+    matched starts (bands undecided), and the 12-15 recipe as a side-by-side fallback (the user did not take it up).
+    Gate before any RL from these starts: each student's pass@1 against the 10m's on B1 to B3.
 - **Status (2026-12-21 16:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (179 done, 3
   running), 268 of 271 runs finished, nothing due. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
