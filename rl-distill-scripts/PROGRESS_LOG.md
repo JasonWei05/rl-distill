@@ -513,6 +513,22 @@ where they live), results (numbers with units) and status. Dates and times are U
     its size's best RL score" was one of them and lacked this caveat).
   - 16:29Z, the user asked for the start-matched control on these bases and for its earlier configs; answered with
     the 12-15 recipe and a mapping (10m distilled into the 20m, 50m and 100m); choices open, nothing launched.
+  - 16:49Z, the comparison inside the student's own RL compute is now on the three comparison pages (user: include
+    the distillation points just over the largest RL compute, a margin like 1.1): `opd_report.py --t5` writes
+    `within` (per student the most its RL runs spent, its best RL score, the best distilled validation whose total is
+    at most 1.0x, 1.1x and 1.2x that compute); commit fe437d13, page tests 23 passed. CORRECTION of the 16:35Z entry:
+    its cap was the compute where the RL frontier last improved, 5 to 20% below the most any run spent (B1 914k /
+    767k / 625k TFLOPs for the 10m / 20m / 50m, B2 1,314k / 1,167k / 1,018k, B3 1,331k / 1,347k / 1,563k), so the two
+    B3 students above their RL best cost 1.13x, not 1.19x / 1.17x. With the right cap, distilled within 1.0x / 1.1x
+    / 1.2x against the RL best: B1 10m 86.5 / 86.5 / 86.5 vs 88.2, 20m 90.8 x3 vs 94.2, 50m 96.9 / 97.1 / 97.1 vs
+    97.3; B2 63.3 x3 vs 69.7, 76.0 x3 vs 78.7, 89.5 x3 vs 91.7; B3 10m 34.3 / 34.3 / 36.6 vs 34.4, 20m 46.6 / 47.7 /
+    51.5 vs 47.5, 50m 67.0 x3 vs 70.2. So at 1.1x RL leads or is level everywhere but B3's 20m (+0.2); at 1.2x
+    distillation leads on B3 for the 10m (+2.2) and 20m (+4.0), both from the fully trained 50m.
+  - the user wants the start-matched control on the 10m to 100m and asked whether to standardize its forward-KL step
+    with the math session's (read-only look at `.scale_train_supervisors/olmicro-fkl-20261216/launch.py`: full-vocab
+    forward KL, 288,000 unique teacher responses, batch 128, 2,000 steps, rate 1e-5, 100 warmup steps, decay to 10%,
+    cosine in its latest copy). Ours of 12-15: full-vocab forward KL, 320,000 unique traces, batch 64, 5,000 steps,
+    2x the pretraining rate, 250 warmup steps, cosine to 1%. Answered; nothing launched.
 - **Status (2026-12-21 16:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (179 done, 3
   running), 268 of 271 runs finished, nothing due. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
