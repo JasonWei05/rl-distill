@@ -707,6 +707,36 @@ def t5_plans(band):
     return {j["run"].rsplit("/", 1)[1]: {"data": [t5_data(band)], "jobs": [j]} for j in jobs}
 
 
+# The 500-token start-matched ladder (user 2026-12-21: "we need to do start matched with 10M - 100M models"; "launch the
+# rl vs distill with these start matched models on B3"; as the rounded-law one below): the 20m, 50m and 100m start RL
+# at the 10m's level. Their bases are forward-KL students of the 500-token 10m base (fkl.py, the full-vocabulary forward
+# KL on 1,024,000 traces of the 10m, one of each of 341,333 distinct RL train prompts of B1, B2 and B3; 8,000 steps of
+# 128 traces at twice the student's pretraining rate, 4e-3 / 4e-3 / 2.83e-3, 100 warmup steps, cosine to 10%), each
+# with its residual stream scaled by 1/4 along the network's exact scale symmetry so that fp16 sampling stays in range
+# (the training had grown every weight matrix about 1.7x; the fp32 forward is bit-identical): chess/bases/
+# fklt5_10m_<size>. Their ladder is the band's 500-token ladder from those bases (t5m of t5_job), runs
+# <size>_t5m_<BAND>_... on the same data. The 10m is not distilled: its ladder is the 500-token one.
+T5M_SIZES = ("20m", "50m", "100m")
+
+
+def t5m_base(size):
+    """The size's start-matched base: the forward-KL student of the 500-token 10m base; for the 10m, that base."""
+    return t5_base(size) if size == "10m" else f"chess/bases/fklt5_10m_{size}"
+
+
+def t5m(job, size, band):
+    """A 500-token ladder job of the size (t5_job) as the start-matched ladder's: from the size's start-matched base,
+    the run named <size>_t5m_<BAND>_... (its run dir, --out and W&B id)."""
+    assert size in T5M_SIZES, size
+    old, new = f"{size}_t5_{band.upper()}_", f"{size}_t5m_{band.upper()}_"
+    return json.loads(json.dumps(job).replace(t5_base(size), t5m_base(size)).replace(old, new))
+
+
+def t5m_runs(band):
+    """(size, rollouts per update, rate) of every run of a band's start-matched ladder: 3 sizes x 2 rates x 10 batch sizes."""
+    return [cell for cell in t5_runs(band) if cell[0] in T5M_SIZES]
+
+
 # The rounded-law start-matched ladder (user 2026-12-15; as the 5B bases' B3 start-matched ladder of 2026-12-02): the
 # 50m, 100m and 200m start RL at the 20m's level. Their bases are forward-KL students of the rounded-law 20m base
 # (fkl.py on 320,000 traces of the 20m, one of each of 106,667 distinct RL train prompts of B1, B2 and B3; 5,000 steps

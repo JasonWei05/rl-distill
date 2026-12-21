@@ -380,6 +380,8 @@ drivers/pack_ladder.py <b2|b3|b4> --state-dir DIR --code-ref SHA [--fkl] [--laun
 drivers/rnd_ladder.py  --state-dir DIR --code-ref SHA [--bands b1 b2] [--solo [--matched] [--prompts P ... [--sizes S ...] | --rerun FILE] [--tag T]] [--cap 32] [--also LEDGER.jsonl] [--launch]
 drivers/rnd_opd.py     --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--bands b1 b2] [--batches P ...] [--cap 32] [--dedicated N] [--also LEDGER.jsonl] [--no-sync] [--launch]
                        [--matched] [--rerun LEDGER ... [--earlier DIR/rnd_opd.json ...]]   # --rerun: the picks the keep-pad reruns changed, distilled again (fastrl --keep-pad)
+                       [--t5 [--matched]]   # the 500-token ladders' distillations (t5_ladder.py's ledger); with --matched the start-matched ones (opd_t5m<band>_...)
+drivers/t5_ladder.py   --state-dir DIR --code-ref SHA [--bands b1 b2 b3] [--matched] [--cap 120] [--also LEDGER.jsonl] [--launch]   # the 500-token ladders; --matched: the 20m, 50m and 100m from the 10m's forward-KL students (<size>_t5m_<BAND>_...)
 drivers/split_pods.py  --state-dir DIR --code-ref SHA --prefix P [--stem S] [--deadline-hours H] [--launch] plan.json ...
 drivers/opd_waves.py   <kind> --state-dir DIR --code-ref SHA --runs LEDGER --cache CACHE [--sync] [--init] [--launch]
 drivers/ev_sweep.py    --state-dir DIR --code-ref SHA [--init] [--launch]

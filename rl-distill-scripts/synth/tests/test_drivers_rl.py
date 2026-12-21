@@ -1268,6 +1268,35 @@ def test_t5_ladder_runs_one_per_gpu_and_the_longest_on_two(d):
     assert [p["tag"] for p in both] == [f"chess-t5-{b}-p{k}" for k in range(28) for b in ("b1", "b3")]
 
 
+def test_t5_ladder_matched_runs_from_the_start_matched_bases(d, world, capsys):
+    """--matched: the band's 60 start-matched runs (rl_scale_plan.t5m_runs: the 20m, 50m and 100m from the 10m's
+    forward-KL students), packed as the 500-token ladder packs them, pods chess-t5m-<band>-p<k>; a pod waits for its
+    start-matched bases; the ledger says matched and takes no other kind of pass."""
+    packed = T5.pack(d, "b3", matched=True)
+    jobs, rows = [j for p in packed for j in p["plan"]["jobs"]], [r for p in packed for r in p["rows"]]
+    assert len(jobs) == 60 and {r["size"] for r in rows} == {"20m", "50m", "100m"} and [p["tag"] for p in packed] == [f"chess-t5m-b3-p{k}" for k in range(len(packed))]
+    for j, r in zip(jobs, rows):
+        own = P.t5m(P.t5_job(r["size"], "b3", r["B"], r["lr"]), r["size"], "b3")
+        two = r["size"] in ("20m", "50m") and r["budget"] == P.T5_BUDGET[r["size"]]
+        assert j["run"] == own["run"] and j["run"].rsplit("/", 1)[1] == r["run"] and f"{r['size']}_t5m_B3_" in r["run"]
+        assert j["inputs"] == [f"chess/bases/fklt5_10m_{r['size']}"] and j["cmds"] == [own["cmds"][1] + ["--gpus", "2"] * two] and j["gpus"] == 1 + two
+    plain = {(r["size"], r["B"], r["lr"]): (p["gpus"], r.get("gpus", 1)) for p in T5.pack(d, "b3") for r in p["rows"]}
+    assert all(plain[(r["size"], r["B"], r["lr"])][1] == r.get("gpus", 1) for r in rows)  # a run's GPUs are the 500-token ladder's
+    assert collections.Counter(j["gpus"] for j in jobs) == {2: 20, 1: 40} and sum(p["gpus"] for p in packed) == 80
+    args = ["--state-dir", d, "--code-ref", CODE, "--bands", "b3", "--matched", "--cap", "8", "--launch"]
+    world.s3 |= {f"{paths.S3}/data/chess_rl5_b3/meta.json", f"{paths.S3}/chess/bases/fklt5_10m_20m/config.json"} | {
+        f"{paths.S3}/{P.t5_base(size)}/config.json" for size in P.T5_LRS}  # the 500-token bases are no start-matched run's
+    T5.main(args)
+    ledger = json.load(open(f"{d}/t5_ladder.json"))
+    assert ledger["matched"] is True and ledger["bands"] == ["b3"] and [p["tag"] for p in ledger["pods"]] == [p["tag"] for p in packed]
+    launched = [p for p in ledger["pods"] if p["launched"]]
+    assert [x["TAG"] for x in world.launched] == [p["tag"] for p in launched] and sum(p["gpus"] for p in launched) == 8
+    assert all({r["size"] for r in p["rows"]} == {"20m"} for p in launched) and "waits for chess/bases/fklt5_10m_50m" in capsys.readouterr().out
+    assert json.load(open(launched[0]["path"])) == next(p["plan"] for p in packed if p["tag"] == launched[0]["tag"])
+    with pytest.raises(SystemExit, match="is a start-matched ladder's ledger"):
+        T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b3", "--launch"])
+
+
 def test_t5_ladder_passes_keep_to_the_cap_and_wait_for_bases_and_data(d, world, tmp_path, capsys):
     args = ["--state-dir", d, "--code-ref", CODE, "--bands", "b1", "b2"]
     T5.main(args)  # a dry pass prints the pods and writes nothing

@@ -833,6 +833,54 @@ def test_rnd_opd_t5_job_and_batches():
     assert RO.job("b2", "200m", "BASE", 0, "50m", 500)["inputs"] == ["chess/bases/cot410tpp_rnd_50m@1875", "chess/bases/cot410tpp_rnd_200m@1875"]
 
 
+def test_rnd_opd_t5_matched_passes(d, world, tmp_path, capsys):
+    """--t5 --matched on a start-matched 500-token ladder's ledger: the picks of its 20m, 50m and 100m runs
+    (<size>_t5m_<BAND>_...) and their start-matched bases as teachers, into the start-matched bases of the smaller
+    sizes and the 10m's own base; the 500-token recipe and batches; pairs opd_t5m<band>_..., pods chess-t5mopd-...;
+    the flags must fit the ledger."""
+    batch = {"20m": 32, "50m": 16, "100m": 16}
+    name = lambda size: RSP.t5_name(size, "b3", batch[size], RSP.T5_LRS[size][0]).replace("_t5_", "_t5m_")
+    rows = [{"run": name(size), "size": size, "B": batch[size], "lr": RSP.T5_LRS[size][0], "budget": 2 ** 14 * batch[size], "share": 1.0} for size in batch]
+    ladder = tmp_path / "t5_ladder.json"
+    ladder.write_text(json.dumps({"code": CODE, "bands": ["b3"], "matched": True, "pods": [
+        {"tag": "chess-t5m-b3-p0", "band": "b3", "gpus": 4, "rows": rows, "launched": "2026-12-21 21:30 UTC"}]}))
+    for size in batch:
+        at = [0] + [r // (4 * batch[size]) for r in (2048, 4096, 8192, 16384)]
+        fake_run(tmp_path / "cache" / "chess_rl5_b3" / "rls", name(size), [[st, 0.15 + 0.02 * i] for i, st in enumerate(at)],
+                 [[st, 1500.0 * 2 ** i if i else 0.0] for i, st in enumerate(at)], "max_steps")
+    cache = str(tmp_path / "cache")
+    args = ["--state-dir", d, "--code-ref", CODE, "--ladder", str(ladder), "--cache", cache, "--t5", "--matched", "--bands", "b3"]
+    RO.main(args)
+    assert os.listdir(d) == [] and not world.launched and "would launch" in capsys.readouterr().out
+    assert [(src, more[-1]) for src, _, more, _ in world.synced] == [
+        (f"{paths.S3}/runs/chess_rl5_b3/rls", "*_t5m_B3_*/COMPLETE.json"), (f"{paths.S3}/runs/chess_rl5_b3/opd", "opd_t5mb3_*/COMPLETE.json")]
+    rls = tmp_path / "cache" / "chess_rl5_b3" / "rls"
+    final = {t: [(run, r) for run, r, *_, ok in T.picks([name(t)], rls, RSP.T5_FIRST[t], RSP.RND_LOW) if ok] for t in RO.T5_STUDENTS}
+    want = {f"{RO.pair('b3', t, run, r, s, mb, 't5m')}_s500" for t, students in RO.T5_STUDENTS.items() for run, r in final[t] for s in students
+            for mb in RO.mbs(t, run, s, "t5m")}
+    assert all(w.startswith("opd_t5mb3_") for w in want) and {w.split("_to_")[1].split("_")[0] for w in want} == {"10m", "20m", "50m"}
+    assert "opd_t5mb3_100m_base_to_50m_rkl2x_mb16_s500" in want and "opd_t5mb3_20m_base_to_10m_rkl4x_s500" in want
+    RO.main(args + ["--no-sync", "--cap", "40", "--launch"])
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    assert [x["TAG"] for x in world.launched] == [p["tag"] for p in ledger["pods"]] and all(p["tag"].startswith("chess-t5mopd-b3-g") for p in ledger["pods"])
+    jobs = [j for p in ledger["pods"] for j in json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]]
+    assert {j["run"].rsplit("/", 1)[1] for j in jobs} == set(ledger["runs"]) == want and all(j["run"].startswith("runs/chess_rl5_b3/opd/") for j in jobs)
+    by = {j["run"].rsplit("/", 1)[1]: j for j in jobs}
+    base = by["opd_t5mb3_100m_base_to_50m_rkl4x_s500"]  # a start-matched base into a smaller start-matched base
+    assert base["inputs"] == ["chess/bases/fklt5_10m_50m", "chess/bases/fklt5_10m_100m"] and arg(base, "--lr") == "0.000452" and arg(base, "--data") == "data/chess_rl5_b3"
+    ten = by["opd_t5mb3_20m_base_to_10m_rkl4x_s500"]  # the 10m is its own 500-token base, at the 20m's rate
+    assert ten["inputs"] == ["chess/bases/cot320k4x2_10m@10000", "chess/bases/fklt5_10m_20m"] and arg(ten, "--lr") == "0.00064"
+    ckpt = next(j for n, j in by.items() if n.startswith("opd_t5mb3_50m_b1x4_lr5.66e-05_r00004096_to_20m_rkl4x"))  # a start-matched run's checkpoint
+    assert ckpt["inputs"] == ["chess/bases/fklt5_10m_20m", f"runs/chess_rl5_b3/rls/{name('50m')}/ckpts/r00004096"]
+    plain = RO.job("b3", "50m", name("50m").replace("_t5m_", "_t5_"), 4096, "20m", 500, kind="t5")["cmds"][0]
+    assert len(plain) == len(ckpt["cmds"][0]) and sum(x != y for x, y in zip(plain, ckpt["cmds"][0])) == 4  # the base, the teacher, the run dir and its W&B id
+    for bad in (["--t5"], ["--matched"], []):  # the ledger is a start-matched 500-token ladder's: both flags
+        with pytest.raises(SystemExit):
+            RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", str(ladder), "--cache", cache, *bad])
+    with pytest.raises(SystemExit):  # and a 500-token ladder's ledger is not --matched's
+        RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", t5_ladder(tmp_path)[0], "--cache", cache, "--t5", "--matched"])
+
+
 def test_rnd_opd_t5_passes(d, world, tmp_path, capsys):
     """--t5 on a 500-token ladder's ledger: the 20m's, 50m's and 100m's final picks into every smaller base, the 10m
     included; the mirrors, the plans and the pods are the generation's; the ledger must be the generation's."""

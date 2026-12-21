@@ -957,6 +957,29 @@ def test_the_500_token_ladders():
     assert P.rnd_job("20m", "b1", 2, 8e-5)["run"] == "runs/chess_rlm_b1/rls/20m_rnd_B1_b2x4_n16_lr8e-05_lv"  # the rounded-law ladder is as it was
 
 
+def test_the_500_token_start_matched_ladder():
+    """The start-matched ladder of the 500-token bases (user 2026-12-21): the 20m, 50m and 100m from the 10m's forward-KL
+    students (chess/bases/fklt5_10m_<size>), each run the 500-token ladder's job to the letter but for the base and
+    the name's word (t5m); the 10m keeps its own base and has no start-matched run."""
+    from plans import rl_scale_plan as P
+    assert P.T5M_SIZES == ("20m", "50m", "100m") and P.t5m_base("10m") == P.t5_base("10m") == "chess/bases/cot320k4x2_10m@10000"
+    assert [P.t5m_base(size) for size in P.T5M_SIZES] == [f"chess/bases/fklt5_10m_{size}" for size in ("20m", "50m", "100m")]
+    runs = P.t5m_runs("b3")
+    assert len(runs) == 60 and runs == [cell for cell in P.t5_runs("b3") if cell[0] != "10m"]
+    for size, b, lr in runs:
+        own, j = P.t5_job(size, "b3", b, lr), P.t5m(P.t5_job(size, "b3", b, lr), size, "b3")
+        prompts, n = P.t5_cell(b)
+        name = f"{size}_t5m_B3_b{prompts}x4_n{n}_lr{lr:g}_lv"
+        assert j["run"] == f"runs/chess_rl5_b3/rls/{name}" and j["inputs"] == [f"chess/bases/fklt5_10m_{size}"] and j["done"] == own["done"]
+        c, o = j["cmds"][1], own["cmds"][1]
+        assert (value(c, "--base"), value(c, "--data"), value(c, "--out"), value(c, "--wandb-id")) == (j["inputs"][0], "data/chess_rl5_b3", j["run"], f"rls-{name}")
+        differ = [(x, y) for x, y in zip(c, o) if x != y]
+        assert len(c) == len(o) and [y for _, y in differ] == [P.t5_base(size), own["run"], f"rls-{own['run'].rsplit('/', 1)[1]}"]  # nothing else changes
+        assert "cot320k4x2" not in json.dumps(j) and "_t5_" not in json.dumps(j)
+    with pytest.raises(AssertionError):
+        P.t5m(P.t5_job("10m", "b3", 32, 8e-5), "10m", "b3")
+
+
 def test_sft_twice_as_long_on_two_traces_a_puzzle(tmp_path, monkeypatch):
     """chess_cot320k4x2_noinj (2026-12-20): the half-length 320,000-trace SFT with a second trace of every puzzle and
     twice the steps: 10,000 of 64 = one pass over 640,000 traces, warmup 500 (5%), checkpoints every 1,000 steps, so
