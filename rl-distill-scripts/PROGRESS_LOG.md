@@ -583,8 +583,21 @@ where they live), results (numbers with units) and status. Dates and times are U
     `chess-t5fkl8k-b` (trainings and evaluations, launched when the traces are on S3); code 363ed70f, borrowed.
     Every command parsed with its script's parser before the launch. Results script `figs/t5_fkl/passk_8k.py` (the
     10m, the 2,000-step students and the new ones at each step, with entropy, first-move rate and validation KL).
-- **Status (2026-12-21 16:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (179 done, 3
-  running), 268 of 271 runs finished, nothing due. Loop 2 alive. Next: check-ins until the distillation stages finish,
+  - 18:35Z check-in: B2 (83 of 83) and B3 (101 of 101) distillation complete; 270 of 271 runs finished, nothing due.
+    **The last run was hung, not training**: `opd_t5b1_50m_b2x4_lr5.66e-05_r00008192_to_20m_rkl4x_s1500` (pod
+    `chess-t5opd-b1-g41`, started 11:48Z, four runs on one GPU) logged its last step, 1,173, to W&B at 12:01Z and
+    its last S3 mirror was 12:03Z (validation at step 1,150), while the process kept heartbeating with the GPU at
+    100% and 10,238 MiB until 18:36Z; the three other runs of the pod finished normally at 12:23Z to 12:46Z. No
+    failure line, so neither watcher fired, and the 14:36Z and 16:36Z entries above counted it as training (wrong:
+    it stood at step 1,150 in both). Cause unknown (it stopped between the step-1,173 log and the step-1,175
+    validation; no access to the process). Action: `scale-train cancel job job_dckh3niairqg07jk5in0` at 18:36:33Z
+    (by ID); the supervisor saw CANCELED (external) at 18:36:58Z and relaunches the pod, the run resumes from its
+    12:03Z checkpoint. A background check reports whether it validates past step 1,175 this time.
+    Within-RL-compute table unchanged but for B3's last two runs (10m 34.3 / 34.3 / 36.6 vs 34.4, 20m 46.6 / 47.7 /
+    51.5 vs 47.5, 50m 67.0 x3 vs 70.2 at 1.0x / 1.1x / 1.2x).
+- **Status (2026-12-21 18:37Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (181 done, 1
+  relaunched after a hang), 270 of 271 runs finished, nothing due. Start-matched step 1 (4x data) training since
+  18:30Z. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
