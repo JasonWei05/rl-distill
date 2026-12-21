@@ -6,8 +6,10 @@ at every sampled token of the teacher's responses.
 - Loss: sum_v p_T(v) (log p_T(v) - log p_S(v)) at the trained tokens (the sampled response tokens, not the
   environment's: sft.py's mask), averaged over the batch's trained tokens. bf16 forwards, fp32 log-softmax.
 - One pass over train.npy in a fixed shuffled order, --batch traces per step (sft.Batches), --chunk rows per forward.
-  fp32 weights, AdamW (0.9, 0.95), weight decay 0.01 off the norms, grad-norm clip 1.0; lr: linear warmup over
-  --warmup steps, then cosine to --min-lr-frac x --lr at the last step.
+  fp32 weights, AdamW (0.9, 0.95), weight decay --weight-decay (0.01) off the norms, grad-norm clip 1.0; lr: linear
+  warmup over --warmup steps, then cosine to --min-lr-frac x --lr at the last step. At 0.01 a long run at a
+  pretraining-size rate grows every weight matrix (8,000 steps at twice the pretraining rate: about 1.7x, and the
+  residual stream with it, past fp16's range for the 500-token 50m; 2026-12-21): pretraining's 0.1 holds them.
 - At step 0, every --val-every steps and at the --val-at steps, per band of val.npy: the forward KL, the student's NLL
   of the teacher's tokens and the share of tokens where both models' most likely token agree (val.jsonl, W&B val/*).
   Weights every --save-every steps and at the last (ckpt/<step>.safetensors; run.json holds the HF config, as
@@ -54,7 +56,7 @@ class FKL(Supervised):
         assert hf["vocab_size"] == teacher_hf["vocab_size"]
         self.teacher, self.teacher_w = Qwen2(teacher_hf), {k: v.bfloat16() for k, v in teacher_w.items()}
         s = {"lr": a.lr, "warmup": a.warmup, "decay_steps": a.steps, "min_lr": a.min_lr_frac * a.lr, "max_steps": a.steps,
-             "batch": a.batch, "weight_decay": 0.01, "decay_norms": False, "log_every": 10, "save_every": a.save_every}
+             "batch": a.batch, "weight_decay": a.weight_decay, "decay_norms": False, "log_every": 10, "save_every": a.save_every}
         meta = {"config": cfg, "hf": hf, "student": a.student, "teacher": a.teacher, "traces": a.traces, "settings": s}
         super().__init__(a, hf, init, s, meta, ("val",))
         self.slot, self.loss = self.task.slot, torch.compile(self._loss)
@@ -126,6 +128,7 @@ def parser():
     ap.add_argument("--lr", type=float, required=True, help="peak learning rate")
     ap.add_argument("--min-lr-frac", type=float, default=0.1, help="the cosine's final lr, as a fraction of --lr")
     ap.add_argument("--warmup", type=int, default=100)
+    ap.add_argument("--weight-decay", type=float, default=0.01, help="AdamW's, not on the norm weights (pretraining's is 0.1)")
     ap.add_argument("--steps", type=int, default=1000)
     ap.add_argument("--batch", type=int, default=64, help="traces per step")
     ap.add_argument("--chunk", type=int, default=8, help="rows per forward")

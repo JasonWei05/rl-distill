@@ -159,7 +159,10 @@ def test_driver_train_commands(tmp_path):
     for job, chunk in zip(jobs, (16, 8, 8)):
         a = parsed(job, "fkl.py", fkl.parser())
         assert (a.steps, a.warmup, a.batch, a.min_lr_frac, a.val_every, a.val_at, a.save_every) == (1000, 100, 64, 0.1, 25, [], 50)
+        assert a.weight_decay == 0.01  # the runs before the option: its default, so their run.json settings still match
         assert (a.traces, a.teacher, a.chunk) == (f"{work}/traces_20m", f"{work}/bases/20m", chunk)
+        heavier = fkl.parser().parse_args(shlex.split(job.cmd)[shlex.split(job.cmd).index("fkl.py") + 1:] + ["--weight-decay", "0.1"])
+        assert heavier.weight_decay == 0.1 and {k: v for k, v in vars(heavier).items() if k != "weight_decay"} == {k: v for k, v in vars(a).items() if k != "weight_decay"}
         assert (a.out, a.wandb_project, a.wandb_id) == (f"{work}/runs/{job.name}", "synth-chess-fkl", job.name)
         assert job.done == f"{a.out}/DONE"
     jobs = fkl_local.train(driver(tmp_path, "train"))
@@ -360,3 +363,4 @@ def test_short_run(tmp_path):
     assert val[-1]["fkl"] < val[0]["fkl"]
     assert {"fkl_B1", "fkl_B2", "fkl_B3"} <= set(val[0])
     assert sorted(os.listdir(tmp_path / "ckpt")) == ["0.safetensors", "10.safetensors", "20.safetensors"]
+    assert t.s["weight_decay"] == 0.01 and t.opt.param_groups[0]["weight_decay"] == 0.01 and t.opt.param_groups[1]["weight_decay"] == 0.0  # not on the norms
