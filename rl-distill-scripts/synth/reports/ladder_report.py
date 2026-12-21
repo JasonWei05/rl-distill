@@ -205,12 +205,13 @@ def rnd_ledger(ledger, band, in_range=rnd_in_range):
 
 
 
-def matched_ledgers(matched, own, band):
+def matched_ledgers(matched, own, band, in_range=rnd_in_range, anchor="20m"):
     """--matched: the start-matched ladder's ledger (drivers/rnd_ladder.py --matched) and the band's rounded-law one as
     this page's two: the 20m's rounded-law runs and the 50m's, 100m's and 200m's start-matched runs (the page's runs);
-    the rounded-law ledger's (the sizes' own-base frontiers, dashed)."""
-    mine, ref = rnd_ledger(matched, band), rnd_ledger(own, band)
-    return {**mine, "runs": [r for r in ref["runs"] if r["size"] == "20m"] + mine["runs"]}, ref
+    the rounded-law ledger's (the sizes' own-base frontiers, dashed). --t5: drivers/t5_ladder.py --matched's ledger and
+    the band's 500-token one, the anchor the 10m (in_range: rl_scale_plan.T5_TOP's rule)."""
+    mine, ref = rnd_ledger(matched, band, in_range), rnd_ledger(own, band, in_range)
+    return {**mine, "runs": [r for r in ref["runs"] if r["size"] == anchor] + mine["runs"]}, ref
 
 
 # The rounded-law page's wording that the start-matched ladder's page changes (index: --matched).
@@ -303,6 +304,19 @@ RND_CAPACITY = ("4-GPU jobs on borrowed GPUs with runs packed by memory (the 20M
                 "puzzle per update share GPUs three to one.")
 
 
+# The 500-token page's wording on the start-matched ladder's page (--t5 --matched; user 2026-12-21).
+T5_MATCHED_TEXT = {
+    "TITLE": "500-token start-matched RL __BAND__", "MODELS": "start-matched 500-token models",
+    "LEDE": "the 500-token 10M, and the 20M, 50M and 100M started at the 10M's level (each distilled from it before RL)",
+    "DASHED": " Dashed: the same size from its own fine-tuned base (the 500-token ladder on this dataset).",
+    "START": (" <b>Start-matched.</b> The 20M, 50M and 100M here start from students of the 10M instead: each fine-tuned base distilled "
+              "into the 10M's behaviour, off-policy, with the forward KL over the full vocabulary on 1,024,000 samples of the 10M (one per "
+              "distinct training puzzle of B1, B2 and B3), 8,000 steps of 128 at twice the size's pretraining rate, then rescaled by a "
+              "factor of four along an exact symmetry of the network so that half-precision sampling stays in range "
+              "(chess/bases/fklt5_10m_&lt;size&gt;). The 10M's runs are its 500-token ladder's."),
+}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("band", choices=["b1", "b2", "b3", "b4"])
@@ -317,7 +331,8 @@ def main(argv=None):
     ap.add_argument("--rerun", nargs="*", default=[], help="with --rnd: ledgers of drivers/rnd_ladder.py --rerun; each rerun takes its first "
                                                            "run's place on the page (and among the own-base runs of --matched)")
     ap.add_argument("--matched", help="with --rnd: the start-matched ladder's page; this is that ladder's ledger (rnd_ladder.py --matched) "
-                                      "and --runs the band's rounded-law one (the 20m's runs, the sizes' own-base frontiers)")
+                                      "and --runs the band's rounded-law one (the 20m's runs, the sizes' own-base frontiers). With --t5: "
+                                      "t5_ladder.py --matched's ledger, --runs the band's 500-token one (the 10m's runs, the own-base frontiers)")
     a = ap.parse_args(argv)
     reruns = [json.load(open(p)) for p in a.rerun]
     ledger = with_reruns(json.load(open(a.runs)), reruns) if a.rnd else json.load(open(a.runs))
@@ -328,6 +343,13 @@ def main(argv=None):
         own = collect(a.band, ref, root, rnd=True)["sizes"]
         data = {**collect(a.band, mine, root, a.supervisors, rnd=True),
                 "old": {s: [p[:2] for p in own[s]["frontier"]] for s in SIZES if s != "20m" and own[s]["frontier"]}}
+    elif a.t5 and a.matched:
+        in_range, sizes = (lambda size, b: b <= T5_TOP[size]), tuple(T5_LRS)
+        root = mirror(a.cache, f"chess_rl5_{a.band}", "rls", [f"*_{w}_{a.band.upper()}_*" for w in ("t5m", "t5")], sync=not a.no_sync)
+        mine, ref = matched_ledgers(json.load(open(a.matched)), ledger, a.band, in_range, "10m")
+        own = collect(a.band, ref, root, rnd=True, sizes=sizes)["sizes"]
+        data = {**collect(a.band, mine, root, a.supervisors, rnd=True, sizes=sizes),
+                "old": {s: [p[:2] for p in own[s]["frontier"]] for s in sizes if s != "10m" and own[s]["frontier"]}}
     elif a.t5:
         root = mirror(a.cache, f"chess_rl5_{a.band}", "rls", [f"*_t5_{a.band.upper()}_*"], sync=not a.no_sync)
         mine = rnd_ledger(ledger, a.band, lambda size, b: b <= T5_TOP[size])
@@ -343,6 +365,8 @@ def main(argv=None):
     if a.t5:
         text.update(TITLE="500-token RL __BAND__", MODELS="500-token models",
                     LEDE="the 10M, 20M, 50M and 100M pretrained on 500 tokens per parameter and fine-tuned on half-length traces")
+        if a.matched:
+            text.update(T5_MATCHED_TEXT)
     write_page("ladder_report.html", a.html, data, "t5" if a.t5 else "rnd" if a.rnd else "b1" if a.band == "b1" else "band", **text, BANDL=a.band,
                BAND=a.band.upper(), GAMES2022=RND_GAMES2022[a.band == "b3"], CAPACITY=RND_CAPACITY[a.band == "b3"])
     print("\n".join(status(data)))

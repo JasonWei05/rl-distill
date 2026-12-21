@@ -269,11 +269,11 @@ $PY drivers/fkl_local.py train --round 2 --work $O/fkl --data $R/data    # print
   reports/ladder_report.py <band>   --runs LEDGER --cache DIR --html FILE [--compare PAGE] [--supervisors DIR] [--no-sync]
   reports/ladder_report.py <band>   --rnd --runs LEDGER [--matched LEDGER] [--rerun LEDGER ...] ...   # --rerun: the ledgers of rnd_ladder.py --rerun; each rerun
                                     # takes its first run's place on the page (one run per cell, marked R), and among --matched's own-base runs
-  reports/ladder_report.py <band>   --t5 --runs LEDGER --cache DIR --html FILE [--supervisors DIR] [--no-sync]   # the 500-token ladders (t5_ladder.py's ledger)
+  reports/ladder_report.py <band>   --t5 --runs LEDGER [--matched LEDGER] --cache DIR --html FILE [--supervisors DIR] [--no-sync]   # the 500-token ladders (t5_ladder.py's ledger); --matched: the start-matched ladder's page (t5_ladder.py --matched's ledger; --runs gives the 10m's runs and the own-base frontiers)
   reports/opd_report.py <band>      [--teachers FILE] [--continued LEDGER] --cache DIR --html FILE [--no-sync]
   reports/opd_report.py <band>      --rnd --ladder LEDGER [--matched] [--rerun LEDGER ...] --cache DIR --html FILE [--no-sync]   # --rerun: each rerun in its
                                     # first run's place: the frontiers, the picks and the redo's pairs (rnd_opd.py --rerun); not the pairs of a first run that was run again
-  reports/opd_report.py <band>      --t5 --ladder LEDGER --cache DIR --html FILE [--no-sync]   # the 500-token comparison (t5_ladder.py's ledger, rnd_opd.py --t5's runs); its page holds the table inside each student's own RL compute (within 1.0x, 1.1x, 1.2x of the most its RL runs spent)
+  reports/opd_report.py <band>      --t5 [--matched] --ladder LEDGER --cache DIR --html FILE [--no-sync]   # the 500-token comparison (t5_ladder.py's ledger, rnd_opd.py --t5's runs); its page holds the table inside each student's own RL compute (within 1.0x, 1.1x, 1.2x of the most its RL runs spent); --matched: the start-matched comparison (t5_ladder.py --matched's ledger, rnd_opd.py --t5 --matched's runs)
   reports/matched_report.py         --runs LEDGER [--teachers FILE] --same-teachers FILE --cache DIR --html FILE [--no-sync]
   reports/ablation_report.py        --same-teachers FILE --cache DIR --html FILE [--no-sync]
   reports/ev_sweep_report.py        --state FILE --cache DIR --html FILE [--no-sync]

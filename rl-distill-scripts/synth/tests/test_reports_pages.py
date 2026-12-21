@@ -355,6 +355,44 @@ def test_500_token_ladder_page(tmp_path):
     assert data["sizes"]["10m"]["frontier"][4] == [2 ** 16, pytest.approx(line(2 ** 16), abs=0.011), 64, 8e-05] and data["sizes"]["100m"]["frontier"] == []
 
 
+def test_500_token_start_matched_ladder_page(tmp_path):
+    """ladder_report --t5 --matched: the 10m's runs of the band's 500-token ledger with the start-matched ledger's 20m,
+    50m and 100m runs (<size>_t5m_<BAND>_...), the same sizes' own-base frontiers dashed (old), the start-matched
+    wording; the 500-token page is as it was."""
+    root = tmp_path / "cache" / "chess_rl5_b3" / "rls"
+    m = lambda size, b: P.t5_name(size, "b3", b, 8e-5).replace("_t5_", "_t5m_")
+    for b in (32, 64):
+        rl_run(root, P.t5_name("10m", "b3", b, 8e-5), b // 16, loglin(b), 2 ** 21)
+    for b in (32, 64, 128):  # a frontier point takes three runs
+        rl_run(root, P.t5_name("20m", "b3", b, 8e-5), b // 16, loglin(b), 2 ** 21)  # the 20m from its own base: the dashed line
+        rl_run(root, m("20m", b), b // 16, lambda n, b=b: loglin(b)(n) - 10, 2 ** 21)  # and from its start-matched base
+    row = lambda name, size, b: {"run": name, "size": size, "B": b, "lr": 8e-5, "budget": 2 ** 21, "share": 1.0}
+    own = write_json(tmp_path / "t5_ladder.json", {"code": "0123abcd", "bands": ["b3"], "pods": [
+        {"tag": "chess-t5-b3-p0", "band": "b3", "gpus": 4, "launched": "2026-12-21 02:28 UTC",
+         "rows": [row(P.t5_name("10m", "b3", b, 8e-5), "10m", b) for b in (32, 64)] + [row(P.t5_name("20m", "b3", b, 8e-5), "20m", b) for b in (32, 64, 128)]}]})
+    matched = write_json(tmp_path / "t5m_ladder.json", {"code": "89abcdef", "bands": ["b3"], "matched": True, "pods": [
+        {"tag": "chess-t5m-b3-p0", "band": "b3", "gpus": 4, "rows": [row(m("20m", b), "20m", b) for b in (32, 64, 128)], "launched": "2026-12-21 21:03 UTC"},
+        {"tag": "chess-t5m-b3-p1", "band": "b3", "gpus": 4, "rows": [row(m("100m", 4), "100m", 4)], "launched": None}]})
+    out = str(tmp_path / "t5m_b3.html")
+    ladder_report.main(["b3", "--t5", "--runs", own, "--matched", matched, "--cache", str(tmp_path / "cache"), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>500-token start-matched RL B3</title>" in html and "· start-matched 500-token models</h1>" in html and "__" not in html.split("const D = ")[0]
+    assert "<b>Start-matched.</b> The 20M, 50M and 100M here start from students of the 10M" in html and "fklt5_10m_&lt;size&gt;" in html
+    assert "Dashed: the same size from its own fine-tuned base (the 500-token ladder on this dataset)." in html and "started at the 10M's level" in html
+    assert [(r["tag"], r["size"], r["B"], r["state"]) for r in data["runs"]] == [
+        ("chess-t5-b3-p0", "10m", 32, "done"), ("chess-t5-b3-p0", "10m", 64, "done"), ("chess-t5m-b3-p0", "20m", 32, "done"),
+        ("chess-t5m-b3-p0", "20m", 64, "done"), ("chess-t5m-b3-p0", "20m", 128, "done"), ("chess-t5m-b3-p1", "100m", 4, "queued")]
+    assert all("_t5m_" in r["run"] for r in data["runs"] if r["size"] != "10m") and all("_t5_" in r["run"] for r in data["runs"] if r["size"] == "10m")
+    assert (data["launched"], data["code"]) == ("2026-12-21 21:03Z", "89abcdef") and list(data["old"]) == ["20m"]  # the 20m's own-base frontier; not the 10m's
+    mine, old = data["sizes"]["20m"]["frontier"], data["old"]["20m"]
+    assert mine and [p[0] for p in mine] == [p[0] for p in old] and all(o[1] == pytest.approx(q[1] + 10, abs=0.02) for q, o in zip(mine, old))
+    assert data["sizes"]["10m"]["frontier"] == [] and data["sizes"]["10m"]["s0"] == 30.0  # two runs: no frontier point yet
+    plain = str(tmp_path / "t5_b3.html")
+    ladder_report.main(["b3", "--t5", "--runs", own, "--cache", str(tmp_path / "cache"), "--html", plain, "--no-sync"])
+    page = open(plain).read()
+    assert "<title>500-token RL B3</title>" in page and "Start-matched" not in page and "__" not in page.split("const D = ")[0] and curves.page_data(plain)["old"] == {}
+
+
 def test_a_fit_that_fails_is_recorded_and_the_page_built(tmp_path, monkeypatch):
     """A form whose start lies outside its bounds (the free sigmoid's floor on a frontier under 1%), or that does not
     converge, is recorded as not ok; the other forms are fitted and the page is written."""
@@ -538,6 +576,45 @@ def test_500_token_distillation_page(tmp_path):
     # page's third accounting, the teacher's RL alone, draws it behind an axis break
     assert (data["rl"]["10m_base"], data["rl"]["20m_base"], data["rl"]["50m_base"], data["rl"]["100m_base"]) == (30.0, 30.0, None, None)
     assert '["teacher", "Teacher RL FLOPs only (distillation free)"]' in html and 'st.acc === "teacher"' in html and "ownAtTeacher(r)" in html
+
+
+def test_500_token_start_matched_distillation_page(tmp_path):
+    """opd_report --t5 --matched: the start-matched 500-token comparison: the ledger is t5_ladder.py --matched's, the
+    teachers its 20m, 50m and 100m runs and start-matched bases, the pairs opd_t5m<band>_...; the 10m, a student only,
+    is its 500-token ladder (frontier, score before RL and the most its RL spent are read from its runs in the mirror)."""
+    cache = tmp_path / "cache"
+    rls, opd = cache / "chess_rl5_b3" / "rls", cache / "chess_rl5_b3" / "opd"
+    twenty = P.t5_name("20m", "b3", 32, 8e-5).replace("_t5_", "_t5m_")
+    rl_run(rls, P.t5_name("10m", "b3", 64, 8e-5), 4, loglin(64), 2 ** 17)  # the 10m's 500-token run: no ledger row here
+    rl_run(rls, twenty, 2, loglin(64), 2 ** 16)
+    rl_run(rls, P.t5_name("20m", "b3", 32, 8e-5), 2, lambda n: 99.0, 2 ** 16)  # the 20m from its own base: not this page's
+    ledger = write_json(tmp_path / "t5m_ladder.json", {"code": "89abcdef", "bands": ["b3"], "matched": True, "pods": [
+        {"tag": "chess-t5m-b3-p0", "band": "b3", "gpus": 4, "launched": "2026-12-21 21:03 UTC",
+         "rows": [{"run": twenty, "size": "20m", "B": 32, "lr": 8e-5, "budget": 2 ** 16, "share": 1.0}]}]})
+    base, ckpt = "opd_t5mb3_20m_base_to_10m_rkl4x_s500", "opd_t5mb3_20m_b2x4_lr8e-05_r00008192_to_10m_rkl4x_s500"
+    fake_run(opd, base, [[0, 0.3], [250, 0.4], [500, 0.5]], complete="max_steps")
+    fake_run(opd, ckpt, [[0, 0.3], [250, 0.45]])
+    fake_run(opd, "opd_t5b3_20m_base_to_10m_rkl4x_s500", [[0, 0.3], [250, 0.9]])  # the 500-token comparison's run: not this page's
+    out = str(tmp_path / "t5m_opd_b3.html")
+    opd_report.main(["b3", "--t5", "--matched", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>500-token start-matched RL vs distillation B3</title>" in html and "· start-matched 500-token models</h1>" in html
+    assert "%% " not in html and "__" not in html.split("const D = ")[0] and "<b>Start-matched:</b> the 20M, 50M and 100M start RL from students of the 10M" in html
+    assert "students start from the same start-matched bases (the 10M from its fine-tuned base)" in html
+    runs = {r["name"]: r for r in data["runs"]}
+    assert set(runs) == {base, ckpt} and (runs[ckpt]["tB"], runs[ckpt]["tr"], runs[ckpt]["ttf"]) == (32, 8192, 3.0 * 8192) and runs[base]["ttf"] == 0.0
+    rl = data["rl"]
+    assert rl["10m"][-1][0] == 3.0 * 2 ** 17 and rl["20m"][-1][0] == 3.0 * 2 ** 16 and max(p[1] for p in rl["20m"]) < 90  # the 20m: its start-matched run's
+    assert (rl["10m_base"], rl["20m_base"], rl["50m_base"]) == (30.0, 30.0, None)
+    assert data["within"]["10m"]["cap"] == 3.0 * 2 ** 17 and data["within"]["10m"]["best"][0][3] == base and data["within"]["20m"]["cap"] == 3.0 * 2 ** 16
+    plain = str(tmp_path / "t5_opd_b3.html")  # the same mirror through the 500-token page: its own pairs and frontiers
+    own = write_json(tmp_path / "t5_ladder.json", {"code": "0123abcd", "bands": ["b3"], "pods": [
+        {"tag": "chess-t5-b3-p0", "band": "b3", "gpus": 4, "launched": "2026-12-21 02:28 UTC",
+         "rows": [{"run": P.t5_name("20m", "b3", 32, 8e-5), "size": "20m", "B": 32, "lr": 8e-5, "budget": 2 ** 16, "share": 1.0}]}]})
+    opd_report.main(["b3", "--t5", "--ladder", own, "--cache", str(cache), "--html", plain, "--no-sync"])
+    page = curves.page_data(plain)
+    assert [r["name"] for r in page["runs"]] == ["opd_t5b3_20m_base_to_10m_rkl4x_s500"] and max(p[1] for p in page["rl"]["20m"]) > 90
+    assert "Start-matched" not in open(plain).read() and "students start from their own fine-tuned bases" in open(plain).read()
 
 
 def test_distillation_within_the_rl_compute():
