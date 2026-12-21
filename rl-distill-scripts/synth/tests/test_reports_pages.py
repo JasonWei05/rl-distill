@@ -330,6 +330,31 @@ def test_rounded_law_ladder_page(tmp_path):
     assert ladder_report.rnd_ledger(json.load(open(ledger)), "b1")["launched"] == "2026-12-14 06:32Z"
 
 
+def test_500_token_ladder_page(tmp_path):
+    """ladder_report --t5: a band's runs of drivers/t5_ladder.py's ledger from runs/chess_rl5_<band>/rls: the 10m to the
+    100m, the batch sizes up to 16,384 rollouts per update, the page's own text; a pod not launched yet is queued; the
+    rounded-law page is not touched by the variant."""
+    root = tmp_path / "cache" / "chess_rl5_b3" / "rls"
+    for b in (32, 64, 128):
+        rl_run(root, P.t5_name("10m", "b3", b, 8e-5), b // 16, loglin(b), 2 ** 21)
+    row = lambda size, b: {"run": P.t5_name(size, "b3", b, 8e-5), "size": size, "B": b, "lr": 8e-5, "budget": 2 ** 21, "share": 1.0}
+    ledger = write_json(tmp_path / "t5_ladder.json", {"code": "0123abcd", "bands": ["b1", "b3"], "pods": [
+        {"tag": "chess-t5-b1-p0", "band": "b1", "gpus": 4, "rows": [row("10m", 32)], "launched": "2026-12-21 02:20 UTC"},
+        {"tag": "chess-t5-b3-p0", "band": "b3", "gpus": 4, "rows": [row("10m", b) for b in (32, 64, 128)], "launched": "2026-12-21 02:28 UTC"},
+        {"tag": "chess-t5-b3-p1", "band": "b3", "gpus": 4, "rows": [row("100m", 4), row("20m", 8192)], "launched": None}]})
+    out = str(tmp_path / "t5_b3.html")
+    ladder_report.main(["b3", "--t5", "--runs", ledger, "--cache", str(tmp_path / "cache"), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>500-token RL B3</title>" in html and "chess_rl5_b3" in html and "%% " not in html and "__" not in html.split("const D = ")[0]
+    assert "cot320k4x2_&lt;size&gt;@10000" in html and "cot410tpp" not in html and "chess_rlm" not in html and '{k:"200m"' not in html
+    assert '{k:"10m",n:"10M",c:"--z10"}' in html and "8192,16384];" in html and "ten batch sizes each, to 16.8M" in html and "repeat(13," in html
+    assert (data["band"], data["old"], data["launched"], data["code"]) == ("B3", {}, "2026-12-21 02:28Z", "0123abcd") and list(data["sizes"]) == ["10m", "20m", "50m", "100m"]
+    assert [(r["tag"], r["size"], r["B"], r["state"]) for r in data["runs"]] == [
+        ("chess-t5-b3-p0", "10m", 32, "done"), ("chess-t5-b3-p0", "10m", 64, "done"), ("chess-t5-b3-p0", "10m", 128, "done"),
+        ("chess-t5-b3-p1", "100m", 4, "queued"), ("chess-t5-b3-p1", "20m", 8192, "queued")]
+    assert data["sizes"]["10m"]["frontier"][4] == [2 ** 16, pytest.approx(line(2 ** 16), abs=0.011), 64, 8e-05] and data["sizes"]["100m"]["frontier"] == []
+
+
 def test_a_fit_that_fails_is_recorded_and_the_page_built(tmp_path, monkeypatch):
     """A form whose start lies outside its bounds (the free sigmoid's floor on a frontier under 1%), or that does not
     converge, is recorded as not ok; the other forms are fitted and the page is written."""

@@ -2,7 +2,7 @@
 <title>Chess RL 5B ladder</title>
 %% if band
 <title>Chess RL __BAND__ ladder</title>
-%% if rnd
+%% if rnd t5
 <title>__TITLE__</title>
 %% end
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -11,7 +11,7 @@
 <style>
 %% if b1
 /* VOICE work: a live experiment tracker for the 5B-pretrained RL ladder
-%% if band rnd
+%% if band rnd t5
 /* VOICE work: a live experiment tracker for a puzzle band's RL ladder
 %% end
    IDEA a survey sheet of the ladder: one route per model size climbing with rollouts, the 1B route dashed beneath it
@@ -22,7 +22,7 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6edf0);--ink2:light-dark(#4d5d66,#9fb1b9);
 --contour:light-dark(#a8551b,#d39062);--panel:light-dark(#ffffff,#112631);--edge:light-dark(#e2dfcf,#23404d);
---z20:light-dark(#257de0,#338ced);--z50:light-dark(#f47230,#e76624);--z100:light-dark(#00b894,#00a888);--z200:light-dark(#f2a600,#d28e05);
+--z10:light-dark(#8a5cd6,#a580ea);--z20:light-dark(#257de0,#338ced);--z50:light-dark(#f47230,#e76624);--z100:light-dark(#00b894,#00a888);--z200:light-dark(#f2a600,#d28e05);
 --b0:#84b9f3;--b1:#6aabf1;--b2:#519ced;--b3:#338ced;--b4:#257de0;--b5:#2370cd;--b6:#1b64be;--b7:#1757ac;
 --train:light-dark(#257de0,#338ced);--start:light-dark(#00a888,#00b894);--queue:light-dark(#9aa5ab,#5f7380);--done:#0aac23;--bad:#dc3c3d}
 :root[data-theme=light]{color-scheme:light}
@@ -58,6 +58,9 @@ svg text{font:12px Overpass,sans-serif;fill:var(--ink2);paint-order:stroke;strok
 .bgrid{display:grid;grid-template-columns:3.6em repeat(8,minmax(0,1fr));gap:3px;font-size:12px}
 %% if rnd
 .bgrid{grid-template-columns:3.6em repeat(11,minmax(0,1fr))}
+.boards{grid-template-columns:repeat(2,minmax(0,1fr))}
+%% if t5
+.bgrid{grid-template-columns:3.6em repeat(13,minmax(0,1fr))}
 .boards{grid-template-columns:repeat(2,minmax(0,1fr))}
 %% end
 .bgrid .h{color:var(--ink2);text-align:center;font-variant-numeric:tabular-nums}
@@ -113,7 +116,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
       <h1>Chess RL 5B ladder</h1>
 %% if band
       <h1>Chess RL __BAND__ ladder</h1>
-%% if rnd
+%% if rnd t5
       <h1>Chess RL on the 1M-puzzle __BAND__ · __MODELS__</h1>
 %% end
       <p class="lede" id="lede"></p>
@@ -128,7 +131,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
     <p class="cap">The frontier: at each budget, the best run's validation pass@1 (smoothed over three validations) among the runs that have reached it. Every size counts two rates: 20M · 5B uses 8e-5 and 1.13e-4 of its full grid, so no size gets more chances than another. Solid: pretrained on 5B tokens. Dashed: the same size pretrained on 1B tokens (the earlier ladder). Pick a fit to overlay it on every size (fitted on all the data; dotted past each size's furthest budget, out to 8M). Hover for the best run at each budget.</p>
 %% if band
     <p class="cap">The frontier: at each budget, the best run's validation pass@1 (smoothed over three validations, on the band's 300 validation puzzles) among the runs that have reached it. Every size has two rates. Solid: this band. Dashed: the same size on B1 (the 5B ladder), whose puzzles are easier. Pick a fit to overlay it on every size (fitted on all the data; dotted past each size's furthest budget, out to 8M). Hover for the best run at each budget.</p>
-%% if rnd
+%% if rnd t5
     <p class="cap">The frontier: at each budget, the best run's validation pass@1 (smoothed over three validations, on the dataset's 300 validation puzzles) among the runs that have reached it. Every size has two rates.__DASHED__ Pick a fit to overlay it on every size (fitted on all the data; dotted past each size's furthest budget, out to 8M). Hover for the best run at each budget.</p>
 %% end
     <div class="legend" id="fLegend"></div>
@@ -144,7 +147,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
     <div class="scroll" style="margin-top:10px"><table id="fitTbl" class="ft"></table></div>
 %% if b1
     <p class="cap" style="margin-top:8px">Fits: weighted least squares from 16k rollouts, each doubling weighted equally. Error power law: 100 − S = k·C<sup>−α</sup>; with floor: 100 − S = E + k·C<sup>−α</sup> (ceiling 100 − E); ScaleRL sigmoid with S₀ fixed at the score before RL, or fitted; logit-linear; log-linear. Predicting n× fits up to the furthest budget ÷ n and scores the miss at the furthest budget (red: too high, blue: too low). The 200M · 5B frontier is still growing as its runs finish.</p>
-%% if band rnd
+%% if band rnd t5
     <p class="cap" style="margin-top:8px">Fits: weighted least squares from 16k rollouts, each doubling weighted equally. Error power law: 100 − S = k·C<sup>−α</sup>; with floor: 100 − S = E + k·C<sup>−α</sup> (ceiling 100 − E); ScaleRL sigmoid with S₀ fixed at the score before RL, or fitted; logit-linear; log-linear. Predicting n× fits up to the furthest budget ÷ n and scores the miss at the furthest budget (red: too high, blue: too low). Frontiers grow as runs reach their budgets.</p>
 %% end
   </div>
@@ -159,6 +162,9 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
 %% if rnd
     <h2>The runs</h2>
     <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget (512k rollouts at 32 rollouts per update, doubling with the batch up to the size's standard budget: 8M for 20M, 4M for 50M, 2M for 100M, 1M for 200M). The 50M, 100M and 200M also run below 32 with one puzzle per update: 16 rollouts, and for the 100M and 200M 8 and 4, where the group is the batch (4,096 steps each). B: borrowed GPUs.__RERUNCAP__</p>
+%% if t5
+    <h2>The runs</h2>
+    <p class="cap">Each cell is one run: rate (row) × rollouts per update (column). The number is its latest smoothed pass@1, the bar its progress to the budget. Every size has ten batch sizes, doubling: 32 to 16,384 rollouts per update for the 10M, 16 to 8,192 for the 20M, 8 to 4,096 for the 50M, 4 to 2,048 for the 100M. A run goes to its size's budget (16.8M rollouts for the 10M, 8.4M for the 20M, 4.2M for the 50M, 2.1M for the 100M) or stops at 4,096 steps where that is earlier, so a size's five largest batches reach the budget. At 16, 8 and 4 rollouts the update is one puzzle and the group is the batch. B: borrowed GPUs.</p>
 %% end
     <div class="boards" id="boards"></div>
     <div class="key" id="stKey"></div>
@@ -168,7 +174,7 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
     <h2>Every run, by size</h2>
 %% if b1
     <p class="cap">Smoothed validation pass@1 against rollouts. Colour: rollouts per update (light = small, dark = large). Solid: the lower rate, dashed: the higher. The 20M · 5B panel shows the two of its grid's five rates that every 20M · 5B chart uses (8e-5 and 1.13e-4).</p>
-%% if band rnd
+%% if band rnd t5
     <p class="cap">Smoothed validation pass@1 against rollouts. Colour: rollouts per update (light = small, dark = large). Solid: the lower rate, dashed: the higher.</p>
 %% end
     <div class="legend" id="mLegend"></div>
@@ -208,6 +214,13 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
       <p><b>Rates.</b> The earlier ladders' pairs: 20M 8e-5 and 1.13e-4; 50M and 100M 5.66e-5 and 8e-5; 200M 4e-5 and 5.66e-5.</p>
       <p><b>Recipe.</b> fastrl GRPO with PPO clip and TIS, group size 16, 4 updates per step, 10-update warmup then a constant rate, the fast sampler path. Validation on 300 puzzles × 32 samples four times per doubling of rollouts, every validation's weights kept. Budgets: the standard ones (about equal training FLOPs across sizes), capped at 2^18 rollouts per prompt per update, so at most 4,096 steps.</p>
       <p><b>Capacity.</b> __CAPACITY__ Each job has a supervisor that relaunches it after preemption or failure and resumes every run from its last checkpoint.</p>
+%% if t5
+      <p><b>Data.</b> chess_rl5___BANDL__: the 2<sup>20</sup> = 1,048,576 training and 300 validation puzzles of this rating band from the public Lichess puzzle database, built against these bases' fine-tuning config. No puzzle shares an id or a source game with the benchmark or the fine-tuning pools, __GAMES2022__. At 16 rollouts a puzzle the 10M's budget sees every puzzle once and the others' a half, a quarter and an eighth of them, so no run repeats a puzzle.</p>
+      <p><b>Bases.</b> The 10M, 20M, 50M and 100M pretrained on 500 tokens of games per non-embedding parameter of the shuffled Lichess 2022 corpus, then fine-tuned for 10,000 steps on two half-length search traces of each of 320,000 puzzles of the RL supply, the traces sampled from the 200M of the same recipe (chess/bases/cot320k4x2_&lt;size&gt;@10000). Rollouts are about half as long as the earlier ladders' (about 530 response tokens).</p>
+      <p><b>Reward.</b> Strict format: a rollout is rewarded only if it solves the puzzle and is laid out as the SFT traces are: the think block closed exactly once, then exactly one complete move before every environment call and nothing after the last. A sampled token 0 ends the rollout as a trained token.</p>
+      <p><b>Rates.</b> 10M and 20M 8e-5 and 1.13e-4; 50M and 100M 5.66e-5 and 8e-5 (the earlier ladders' pairs; the 10M takes the 20M's).</p>
+      <p><b>Recipe.</b> fastrl GRPO with PPO clip and TIS, group size 16 (the batch where it is smaller), 4 updates per step, 10-update warmup then a constant rate, the fast sampler path. Validation on 300 puzzles × 32 samples four times per doubling of rollouts, every validation's weights kept. Budgets: 2<sup>24</sup>, 2<sup>23</sup>, 2<sup>22</sup> and 2<sup>21</sup> rollouts for the 10M to the 100M, at most 4,096 steps.</p>
+      <p><b>Capacity.</b> 4-GPU jobs on borrowed GPUs within 120 GPUs for the study, every run alone on a GPU. The 10M's, 20M's and 50M's runs at the full budget, the longest, use two GPUs each: every GPU samples and updates on half of each mini-batch's puzzles, so the batch is unchanged. Each job has a supervisor that relaunches it after preemption or failure and resumes every run from its last checkpoint.</p>
 %% end
     </div>
   </div>
@@ -216,11 +229,16 @@ select{font:600 13px Overpass,sans-serif;color:var(--ink);background:var(--panel
 <script>
 {
 const D = __DATA__;
+%% if b1 band rnd
 const SIZES = [{k:"20m",n:"20M",c:"--z20"},{k:"50m",n:"50M",c:"--z50"},{k:"100m",n:"100M",c:"--z100"},{k:"200m",n:"200M",c:"--z200"}];
+%% if t5
+const SIZES = [{k:"10m",n:"10M",c:"--z10"},{k:"20m",n:"20M",c:"--z20"},{k:"50m",n:"50M",c:"--z50"},{k:"100m",n:"100M",c:"--z100"}];
 %% if b1 band
 const BS = [32,64,128,256,512,1024,2048,4096];
 %% if rnd
 const BS = [4,8,16,32,64,128,256,512,1024,2048,4096];  // with the small-batch cells: one prompt per update, groups of 16, 8 and 4
+%% if t5
+const BS = [4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384];  // every size's ten, 4 ... 2,048 for the 100m to 32 ... 16,384 for the 10m
 %% end
 const ST = {training:["Training","--train"],starting:["Starting","--start"],queued:["Queued","--queue"],done:["Done","--done"],problem:["Problem","--bad"],stopped:["Stopped","--queue"]};
 const st = {old:true};
@@ -230,7 +248,7 @@ const fmtR = n => n >= 2**20 ? (n/2**20).toFixed(n % 2**20 ? 2 : 0).replace(/0$/
 const lrs = size => [...new Set(D.runs.filter(r => r.size === size).map(r => r.lr))].sort((a,b) => a-b);
 %% if b1 band
 const bcol = B => `var(--b${BS.indexOf(B)})`;
-%% if rnd
+%% if rnd t5
 const bcol = B => `color-mix(in oklab, var(--b7) ${(100 * BS.indexOf(B) / (BS.length - 1)).toFixed(0)}%, var(--b0))`;  // 11 batch sizes on the same light-to-dark ramp
 %% end
 
@@ -246,6 +264,9 @@ function header() {
 %% if rnd
   const best = SIZES.map(s => [s, fr(s.k)]).filter(x => x[1]);
   let lede = `${D.band} puzzles, 2^20 of them: __LEDE__, two rates × eight batch sizes each, to the standard budgets (8M, 4M, 2M, 1M rollouts), with the strict format reward. `;
+%% if t5
+  const best = SIZES.map(s => [s, fr(s.k)]).filter(x => x[1]);
+  let lede = `${D.band} puzzles, 2^20 of them: __LEDE__, two rates × ten batch sizes each, to 16.8M, 8.4M, 4.2M and 2.1M rollouts, with the strict format reward. `;
 %% end
   lede += best.length ? "Furthest frontier so far: " + best.map(([s, f]) => `${s.n} ${f[1].toFixed(1)} at ${fmtR(f[0])}`).join(", ") + "." :
     "No validations yet: the runs are passing their startup tests or waiting for GPUs.";
@@ -285,7 +306,7 @@ function frontier() {
 %% if band
   $("fLegend").innerHTML = SIZES.map(s => `<span style="--c:var(${s.c})"><i style="background:var(${s.c})"></i>${s.n}</span>`).join("") +
     `<span style="--c:var(--ink2)"><i class="d"></i>B1, same size</span> <button class="tog" id="oldTog" aria-pressed="${st.old}">Show B1</button>` +
-%% if rnd
+%% if rnd t5
   $("fLegend").innerHTML = SIZES.map(s => `<span style="--c:var(${s.c})"><i style="background:var(${s.c})"></i>${s.n}</span>`).join("") +
     `__OWN__` +
 %% end
@@ -327,7 +348,7 @@ function frontier() {
 function boards() {
 %% if b1
   $("boards").innerHTML = SIZES.filter(s => s.k !== "20m").map(sz => {
-%% if band rnd
+%% if band rnd t5
   $("boards").innerHTML = SIZES.map(sz => {
 %% end
     const L = lrs(sz.k), rs = D.runs.filter(r => r.size === sz.k);
@@ -340,7 +361,7 @@ function boards() {
     const summ = Object.entries(c).map(([k, v]) => `${v} ${ST[k][0].toLowerCase()}`).join(", ");
 %% if b1
     return `<div class="card board"><h3>${sz.n} · 5B <span>${summ}</span></h3><div class="bgrid">${g}</div></div>`;
-%% if band rnd
+%% if band rnd t5
     return `<div class="card board"><h3>${sz.n} <span>${summ}</span></h3><div class="bgrid">${g}</div></div>`;
 %% end
   }).join("");
@@ -351,14 +372,14 @@ function multi() {
   $("mLegend").innerHTML = BS.map(B => `<span><i style="background:${bcol(B)}"></i>${B}</span>`).join("") + `<span style="--c:var(--ink2)"><i class="d"></i>higher rate</span>`;
 %% if b1
   $("multi").innerHTML = SIZES.map(sz => `<div class="card"><h2>${sz.n} · 5B <span style="font-weight:400;font-size:13px;color:var(--ink2)">${sz.k === "20m" ? "reference grid: 8e-5, 1.13e-4" : lrs(sz.k).join(", ")}</span></h2><div class="fig sm" id="m_${sz.k}"><svg></svg></div></div>`).join("");
-%% if band rnd
+%% if band rnd t5
   $("multi").innerHTML = SIZES.map(sz => `<div class="card"><h2>${sz.n} <span style="font-weight:400;font-size:13px;color:var(--ink2)">${lrs(sz.k).join(", ")}</span></h2><div class="fig sm" id="m_${sz.k}"><svg></svg></div></div>`).join("");
 %% end
   SIZES.forEach(sz => {
     const fig = $("m_" + sz.k), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
 %% if b1
     const rs = (sz.k === "20m" ? D.ref : D.runs.filter(r => r.size === sz.k)).filter(r => r.curve.length);
-%% if band rnd
+%% if band rnd t5
     const rs = D.runs.filter(r => r.size === sz.k && r.curve.length);
 %% end
     if (!rs.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle">No validations yet</text>`; return; }
@@ -366,7 +387,7 @@ function multi() {
     const pts = rs.flatMap(r => r.curve.filter(p => p[0] >= 4096)), ys = pts.map(p => p[2]);
 %% if b1
     const xmax = sz.k === "20m" ? 2**23 : Math.max(2**21, ...pts.map(p => p[0]));
-%% if band rnd
+%% if band rnd t5
     const xmax = Math.max(...D.runs.filter(r => r.size === sz.k).map(r => r.budget), ...pts.map(p => p[0]));
 %% end
     const lx0 = Math.log10(4096), lx1 = Math.log10(xmax), y0 = Math.floor((Math.min(...ys) - 2) / 5) * 5, y1 = Math.min(100, Math.ceil((Math.max(...ys) + 2) / 5) * 5);
@@ -426,7 +447,7 @@ const fst = {hold: 2, on: new Set(FORMS.map(f => f.id)), main: "pow_floor"};
 %% if b1
 try { const sv = JSON.parse(localStorage.getItem("fits5b") || "null"); if (sv) { fst.on = new Set(sv.on.filter(id => FORMS.some(f => f.id === id))); if (sv.main === "" || FORMS.some(f => f.id === sv.main)) fst.main = sv.main; if ([0,1,2,3].includes(sv.hold)) fst.hold = sv.hold; } } catch (e) {}
 const saveFits = () => { try { localStorage.setItem("fits5b", JSON.stringify({on: [...fst.on], main: fst.main, hold: fst.hold})); } catch (e) {} };
-%% if band rnd
+%% if band rnd t5
 try { const sv = JSON.parse(localStorage.getItem("fitsband") || "null"); if (sv) { fst.on = new Set(sv.on.filter(id => FORMS.some(f => f.id === id))); if (sv.main === "" || FORMS.some(f => f.id === sv.main)) fst.main = sv.main; if ([0,1,2,3].includes(sv.hold)) fst.hold = sv.hold; } } catch (e) {}
 const saveFits = () => { try { localStorage.setItem("fitsband", JSON.stringify({on: [...fst.on], main: fst.main, hold: fst.hold})); } catch (e) {} };
 %% end
@@ -451,7 +472,7 @@ function fitsSec() {
   }
 %% if b1
   $("fitGrid").innerHTML = SIZES.map(s => `<div><h3>${s.n} · 5B <span style="font-weight:400;color:var(--ink2);font-size:13px">${D.sizes[s.k].s0 != null ? "start " + D.sizes[s.k].s0.toFixed(1) : ""}</span></h3><div class="fig sm" id="fit_${s.k}"><svg></svg></div></div>`).join("");
-%% if band rnd
+%% if band rnd t5
   $("fitGrid").innerHTML = SIZES.map(s => `<div><h3>${s.n} <span style="font-weight:400;color:var(--ink2);font-size:13px">${D.sizes[s.k].s0 != null ? "start " + D.sizes[s.k].s0.toFixed(1) : ""}</span></h3><div class="fig sm" id="fit_${s.k}"><svg></svg></div></div>`).join("");
 %% end
   SIZES.forEach(s => {
@@ -475,7 +496,7 @@ function fitsSec() {
   const best = SIZES.map((_, j) => Math.min(...vals.map(r => Math.abs(r[j])).filter(Number.isFinite)));
 %% if b1
   $("fitTbl").innerHTML = `<thead><tr><th>Form</th>${SIZES.map(s => `<th class="num">${s.n} · 5B</th>`).join("")}<th class="num">Mean |${fst.hold ? "miss" : "rms"}|</th><th class="num">Ceiling (all data)</th></tr></thead><tbody>` +
-%% if band rnd
+%% if band rnd t5
   $("fitTbl").innerHTML = `<thead><tr><th>Form</th>${SIZES.map(s => `<th class="num">${s.n}</th>`).join("")}<th class="num">Mean |${fst.hold ? "miss" : "rms"}|</th><th class="num">Ceiling (all data)</th></tr></thead><tbody>` +
 %% end
     FORMS.map((f, i) => { const v = vals[i], ok = v.filter(Number.isFinite), mean = ok.length ? ok.reduce((a, b) => a + Math.abs(b), 0) / ok.length : NaN;

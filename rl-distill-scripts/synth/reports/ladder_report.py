@@ -25,6 +25,12 @@ A fit that does not converge, or whose start lies outside its bounds, is recorde
 --rnd: the band's rounded-law ladder instead (rl_scale_plan.rnd_plans, launched by drivers/rnd_ladder.py, whose ledger
 --runs then is): the rounded-law bases on the 2^20-puzzle band chess_rlm_<band>, the strict format reward; a band page
 without the B1 comparison.
+
+    python reports/ladder_report.py b1 --t5 --runs t5_ladder.json --cache CACHE --html t5_b1.html [--supervisors DIR]
+
+--t5: the band's 500-token ladder (rl_scale_plan.t5_runs, launched by drivers/t5_ladder.py, whose ledger --runs then
+is): the 10m, 20m, 50m and 100m on chess_rl5_<band>, ten batch sizes a size up to 16,384 rollouts per update; the
+rounded-law page's layout.
 """
 import argparse
 import glob
@@ -42,7 +48,7 @@ from scipy.optimize import curve_fit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
-from plans.rl_scale_plan import RND_KP, rnd_in_range, with_reruns
+from plans.rl_scale_plan import RND_KP, T5_LRS, T5_TOP, rnd_in_range, with_reruns
 from reports.curves import SIZES, best, done, mirror, octave, page_data, smoothed, write_page
 
 F_AT = [2 ** k * q // 4 for k in range(12, 24) for q in (4, 5, 6, 7)] + [2 ** 24]  # the frontier's budgets
@@ -187,14 +193,14 @@ def state_of(finished, s, pod, c):
     return "queued"
 
 
-def rnd_ledger(ledger, band):
+def rnd_ledger(ledger, band, in_range=rnd_in_range):
     """drivers/rnd_ladder.py's ledger as this page's: the band's runs of the sizes' equal ladders (rl_scale_plan.RND_TOP:
     not the 200m's at 4,096 rollouts per update), each with its pod's tag, all on borrowed capacity; launched: when the
-    band's first pod was."""
+    band's first pod was. in_range: the ladder's own rule (--t5: rl_scale_plan.T5_TOP)."""
     mine = [pod for pod in ledger["pods"] if pod["band"] == band]
     times = sorted(pod["launched"] for pod in mine if pod["launched"] and pod["launched"] != "before")
     return {"launched": times[0].replace(" UTC", "Z") if times else "not yet", "code": ledger["code"],  # the page turns a T into a space
-            "runs": [{**row, "tag": pod["tag"], "borrow": True} for pod in mine for row in pod["rows"] if rnd_in_range(row["size"], row["B"])]}
+            "runs": [{**row, "tag": pod["tag"], "borrow": True} for pod in mine for row in pod["rows"] if in_range(row["size"], row["B"])]}
 
 
 
@@ -230,9 +236,9 @@ RND_TEXT = {
 }
 
 
-def collect(band, ledger, root, sup=None, rnd=False):
+def collect(band, ledger, root, sup=None, rnd=False, sizes=None):
     """The page's data from the ledger and the mirror dir root (runs/chess_rlb_<band>full/rls; rnd: the rounded-law
-    ladder's, runs/chess_rlm_<band>/rls)."""
+    ladder's, runs/chess_rlm_<band>/rls). sizes: the page's model sizes (default the earlier ladders' four)."""
     five_b = band == "b1" and not rnd  # the 5B ladder's page: the 20m is its reference grid
     ph = pods({r["tag"] for r in ledger["runs"]}) if sup else {}
     runs = []
@@ -247,8 +253,8 @@ def collect(band, ledger, root, sup=None, rnd=False):
         B, lr = int(m.group(1)) * 16, float(m.group(2))
         if lr in REF_LRS:
             ref.append({"size": "20m", "B": B, "lr": lr, "curve": curve(root, os.path.basename(f), B), "state": "done", "shown": True})
-    sizes = {}
-    for size in SIZES:
+    names, sizes = sizes or SIZES, {}
+    for size in names:
         rs = [x for x in (ref if five_b and size == "20m" else runs) if x["size"] == size and x["curve"]]
         front, bb = [], {}
         for x in F_AT:
@@ -307,6 +313,7 @@ def main(argv=None):
     ap.add_argument("--supervisors", help="the ScaleTrain supervisors' state dir: adds each run's live state")
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
     ap.add_argument("--rnd", action="store_true", help="the band's rounded-law ladder (b1, b2, b3): --runs is drivers/rnd_ladder.py's ledger")
+    ap.add_argument("--t5", action="store_true", help="the band's 500-token ladder (b1, b2, b3): --runs is drivers/t5_ladder.py's ledger")
     ap.add_argument("--rerun", nargs="*", default=[], help="with --rnd: ledgers of drivers/rnd_ladder.py --rerun; each rerun takes its first "
                                                            "run's place on the page (and among the own-base runs of --matched)")
     ap.add_argument("--matched", help="with --rnd: the start-matched ladder's page; this is that ladder's ledger (rnd_ladder.py --matched) "
@@ -321,6 +328,10 @@ def main(argv=None):
         own = collect(a.band, ref, root, rnd=True)["sizes"]
         data = {**collect(a.band, mine, root, a.supervisors, rnd=True),
                 "old": {s: [p[:2] for p in own[s]["frontier"]] for s in SIZES if s != "20m" and own[s]["frontier"]}}
+    elif a.t5:
+        root = mirror(a.cache, f"chess_rl5_{a.band}", "rls", [f"*_t5_{a.band.upper()}_*"], sync=not a.no_sync)
+        mine = rnd_ledger(ledger, a.band, lambda size, b: b <= T5_TOP[size])
+        data = {**collect(a.band, mine, root, a.supervisors, rnd=True, sizes=tuple(T5_LRS)), "old": {}}
     elif a.rnd:
         root = mirror(a.cache, f"chess_rlm_{a.band}", "rls", globs("rnd"), sync=not a.no_sync)
         data = {**collect(a.band, rnd_ledger(ledger, a.band), root, a.supervisors, rnd=True), "old": {}}
@@ -329,7 +340,10 @@ def main(argv=None):
         root = mirror(a.cache, f"chess_rlb_{a.band}full", "rls", [runs], sync=not a.no_sync)
         data = {**collect(a.band, ledger, root, a.supervisors), "old": compared(a.band, a.compare)}
     text = {k: v[any(r.get("of") for r in data["runs"]) if k.startswith("RERUN") else bool(a.matched)] for k, v in RND_TEXT.items()}  # before BAND: the title names the band
-    write_page("ladder_report.html", a.html, data, "rnd" if a.rnd else "b1" if a.band == "b1" else "band", **text, BANDL=a.band,
+    if a.t5:
+        text.update(TITLE="500-token RL __BAND__", MODELS="500-token models",
+                    LEDE="the 10M, 20M, 50M and 100M pretrained on 500 tokens per parameter and fine-tuned on half-length traces")
+    write_page("ladder_report.html", a.html, data, "t5" if a.t5 else "rnd" if a.rnd else "b1" if a.band == "b1" else "band", **text, BANDL=a.band,
                BAND=a.band.upper(), GAMES2022=RND_GAMES2022[a.band == "b3"], CAPACITY=RND_CAPACITY[a.band == "b3"])
     print("\n".join(status(data)))
 
