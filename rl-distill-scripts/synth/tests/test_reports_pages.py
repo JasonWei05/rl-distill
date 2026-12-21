@@ -527,6 +527,26 @@ def test_500_token_distillation_page(tmp_path):
     # planned: two runs (128 and 32 prompts) per final pick: the base, and this run's checkpoints (32 rollouts an update)
     assert data["planned"] == 2 * sum(p[-1] for p in table) > 2
     assert [k for k in data["rl"] if "_" not in k] == ["10m", "20m", "50m", "100m"] and data["rl"]["10m"] and data["rl"]["20m"] and data["rl"]["100m"] == []
+    # inside the student's own RL compute: each ladder run spent 3 TFLOPs a rollout to 2^16; the 10m's best distilled
+    # validation is the continuation's last (smoothed over its last two), from a teacher before RL: the distillation's
+    # compute alone (fake_run: 10 TFLOPs a step)
+    assert data["margins"] == [1.0, 1.1, 1.2] and list(data["within"]) == ["10m", "20m", "50m"]
+    assert data["within"]["10m"] == {"cap": 3.0 * 2 ** 16, "rl": data["rl"]["10m"][-1][1], "best": [[m, 7500.0, 52.5, f"{base}_s1000", 750] for m in (1.0, 1.1, 1.2)]}
+    assert data["within"]["20m"]["cap"] == 3.0 * 2 ** 16 and data["within"]["50m"] == {"cap": 0.0, "rl": None, "best": [None, None, None]}
+    assert 'id="wTbl"' in html and "withinTable();" in html
+
+
+def test_distillation_within_the_rl_compute():
+    """opd_report.within: per student the best distilled validation whose total (the teacher's RL TFLOPs + the
+    distillation's so far) is at most each margin of the most its RL runs spent: a run counts up to where it is still
+    inside, step 0 (before any distillation) never, of equal scores the cheapest; None when nothing is inside."""
+    runs = [{"name": "a", "student": "10m", "ttf": 0.0, "curve": [[0, 0.0, 99.0], [250, 50.0, 40.0], [500, 100.0, 50.0]]},
+            {"name": "b", "student": "10m", "ttf": 900.0, "curve": [[0, 0.0, 30.0], [250, 50.0, 50.0], [500, 150.0, 60.0], [750, 250.0, 70.0], [1000, 350.0, 80.0]]},
+            {"name": "c", "student": "20m", "ttf": 5000.0, "curve": [[250, 10.0, 80.0]]}]
+    rl = {"10m": [[10.0, 20.0, 64, 8e-5], [900.0, 55.0, 64, 8e-5]], "20m": [[5.0, 70.0, 32, 8e-5]], "50m": []}
+    w = opd_report.within({"10m": 1000.0, "20m": 1000.0, "50m": 0.0}, rl, runs, ["10m", "20m", "50m"])
+    assert w["10m"] == {"cap": 1000.0, "rl": 55.0, "best": [[1.0, 100.0, 50.0, "a", 500], [1.1, 1050.0, 60.0, "b", 500], [1.2, 1150.0, 70.0, "b", 750]]}
+    assert w["20m"] == {"cap": 1000.0, "rl": 70.0, "best": [None, None, None]} and w["50m"] == {"cap": 0.0, "rl": None, "best": [None, None, None]}
 
 
 def test_rounded_law_distillation_page_with_reruns(tmp_path):

@@ -24,7 +24,8 @@ opd_rndfklkp<band>_...) are shown.
 
 --t5: the band's 500-token comparison (drivers/t5_ladder.py's ladder, whose ledger --ladder is, and drivers/rnd_opd.py
 --t5's distillations, opd_t5<band>_...): the 10m, 20m, 50m and 100m; the 20m, 50m and 100m teach every smaller size;
-the same recipe and stages, the smaller batch rnd_opd.T5_SMALL_MB's.
+the same recipe and stages, the smaller batch rnd_opd.T5_SMALL_MB's. Its page also holds `within`: the comparison inside
+each student's own RL compute (within(), at the multiples `margins` of it).
 """
 import argparse
 import json
@@ -123,6 +124,33 @@ RND_TEXT = {
               "line is its rounded-law ladder."),
     "STUDENTS": ("their own fine-tuned bases", "the same start-matched bases (the 20M from its fine-tuned base)"),
 }
+# --t5's table inside the student's own RL compute: the compute a distillation may cost, as multiples of the most the
+# student's RL runs spent (1.1 and 1.2: points just over it count too; user, 2026-12-21).
+MARGINS = (1.0, 1.1, 1.2)
+
+
+def spent(rls, names):
+    """The most training TFLOPs any of these RL runs has spent (at a validation); 0.0 when none has validated."""
+    tables = [b["tflops"] for b in (best(rls, name) for name in names) if b and b.get("tflops")]
+    return max((tf for table in tables for _, tf in table), default=0.0)
+
+
+def within(caps, rl, runs, sizes):
+    """Distillation inside a student's own RL compute, per size of sizes: "cap", the most its RL runs spent
+    (caps[size], TFLOPs); "rl", its frontier's best pass@1 (rl[size]: the frontier; None without one); "best", per margin
+    of MARGINS the best distilled validation after step 0 of any of `runs` into the size whose total, the teacher's RL
+    TFLOPs + the distillation's so far, is at most margin x cap: [margin, total TFLOPs, pass@1, run, step] (of equal
+    scores the cheapest; None when there is none). A validation counts wherever its run went on to: a distillation
+    may stop early to stay inside."""
+    out = {}
+    for size in sizes:
+        pts = [(-v, r["ttf"] + tf, r["name"], step) for r in runs if r["student"] == size for step, tf, v in r["curve"] if step > 0]
+        tops = [min((p for p in pts if p[1] <= m * caps[size]), default=None) for m in MARGINS]
+        out[size] = {"cap": caps[size], "rl": rl[size][-1][1] if rl[size] else None,
+                     "best": [top and [m, round(top[1], 1), -top[0], top[2], top[3]] for m, top in zip(MARGINS, tops)]}
+    return out
+
+
 # The 500-token page's (--t5).
 T5_TEXT = {"TITLE": "500-token RL vs distillation __BAND__", "MODELS": "500-token models"}
 # --rerun's paragraph of the setup (index: the page has reruns).
@@ -173,10 +201,14 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False):
         if stem not in latest or r["target"] > latest[stem]["target"]:
             latest[stem] = r
     sizes = {r["size"] for r in planned}
-    return {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+    page = {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
             "rl": rl_frontiers(band, rls, prefix, {s: [r["run"] for r in planned if r["size"] == s] for s in sizes} if reruns else None),
             "runs": [{k: v for k, v in r.items() if k != "cell"} for r in latest.values()],
             "planned": sum(len(mbs(t, run, s, kind)) for t, ps in teachers.items() for run, *_, final in ps if final for s in students[t])}
+    if t5:
+        taught = [s for s in T5_SIZES if any(s in ss for ss in students.values())]
+        page["margins"], page["within"] = list(MARGINS), within({s: spent(rls, [r["run"] for r in planned if r["size"] == s]) for s in taught}, page["rl"], page["runs"], taught)
+    return page
 
 
 def main(argv=None):

@@ -141,6 +141,13 @@ td.neg{color:light-dark(#c2342f,#eb6263)}
     <p class="cap">Six of the same-size pairs at mb 128: the student's pass@1 (smoothed) at each validation step for the original run (sampled-token k1 policy gradient, 500 steps), the same run with the exact full-vocabulary reverse KL as its loss, and the original continued to 2,000 steps. The dotted line is the teacher's score.</p>
     <div class="legend" id="aLegend"></div>
     <div class="abl" id="aFigs"></div>
+%% if t5
+  </div>
+
+  <div class="sec card">
+    <h2>Inside the student's own RL compute</h2>
+    <p class="cap" id="wCap"></p>
+    <div class="scroll"><table id="wTbl" style="min-width:0"></table></div>
 %% end
   </div>
 
@@ -585,6 +592,21 @@ function ablChart() {
 }
 
 %% end
+%% if t5
+function withinTable() {
+  // the best distilled validation whose total compute (teacher RL + distillation) is at most a multiple of the most the student's RL runs spent
+  const W = D.within, name = b => { const r = D.runs.find(q => q.name === b[3]);
+    return `${r.teacher.toUpperCase()} ${r.tr ? `at ${r.tB}@${r.tlr}, ${(r.tr / 2**20).toFixed(r.tr < 2**20 ? 3 : 2)}M rollouts` : "before RL"} (${r.tscore.toFixed(1)}), step ${b[4]}`; };
+  const cell = (w, b) => !b || w.rl == null ? `<td class="n">–</td><td class="n">–</td>` :
+    `<td class="n"><b>${b[2].toFixed(1)}</b></td><td class="n ${b[2] >= w.rl ? "pos" : "neg"}">${sgn(b[2] - w.rl)}</td>`;
+  $("wCap").textContent = `For each student: the most training compute any of its RL runs spent on this band, its best RL score, and the best distilled student whose total cost, the teacher's RL plus the distillation, is at most ${D.margins.map(m => m.toFixed(1) + "×").join(", ")} that compute, each with its difference from the RL best. Any validation of any run counts, so a distillation may stop early to stay inside. The last columns name the teacher behind the ${D.margins[1].toFixed(1)}× entry and what it cost.`;
+  $("wTbl").innerHTML = `<thead><tr><th>Student</th><th class="n">Most RL TFLOPs</th><th class="n">Own RL best</th>` +
+    D.margins.map(m => `<th class="n" colspan="2">Distilled within ${m.toFixed(1)}×</th>`).join("") + `<th>Teacher of the ${D.margins[1].toFixed(1)}× entry</th><th class="n">Its cost</th></tr></thead><tbody>` +
+    STUDENT_SIZES.map(s => { const w = W[s], b = w.best[1];
+      return `<tr><td>${s.toUpperCase()}</td><td class="n">${w.cap ? fmtT(w.cap) : "–"}</td><td class="n">${w.rl != null ? w.rl.toFixed(1) : "–"}</td>` + w.best.map(x => cell(w, x)).join("") +
+        `<td>${b ? name(b) : "–"}</td><td class="n">${b ? (b[1] / w.cap).toFixed(2) + "×" : "–"}</td></tr>`; }).join("") + "</tbody>";
+}
+%% end
 function render() {
 %% if matched
   $("lCap").textContent = "Best smoothed validation pass@1 using at most that much training compute, at each quarter-doubling of TFLOPs. Solid: the start-matched students (forward-KL distilled into the 20M first) and the 20M; dashed: the original 5B bases on the same B3 ladder. The gap between a size's two lines is what its head start was worth; the gap between a start-matched size and the 20M is what its size is worth from the same starting point.";
@@ -605,6 +627,8 @@ function render() {
   header(); mainChart(); sameChart(); sideCharts(); continuation(); mbCompare(); table(); table(D.same, "sTbl"); ablChart();
 %% if b1 band rnd t5
   header(); mainChart(); sideCharts(); continuation(); mbCompare(); table();
+%% if t5
+  withinTable();
 %% end
 }
 render();
