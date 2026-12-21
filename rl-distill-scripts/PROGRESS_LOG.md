@@ -340,6 +340,15 @@ where they live), results (numbers with units) and status. Dates and times are U
     23.9, 8.0, 2.7; 50m 83.0, 67.6, 40.6, 16.5, 4.8; 100m 88.6, 77.4, 51.4, 19.7, 5.1; 200m 91.8, 85.6, 59.8, 24.1, 5.8.
     Thinking closed and calls well formed in 99.98% or more of the samples. The doubled half-length models are ahead
     of the full-length 320,000-trace ones at every size (12.1, 18.0, 25.8, 40.8, 45.9, 50.4).
+  - against every earlier generation (user 02:40Z 12-21: "compare the latest sft final ckpts with others that we've
+    done like old and 160k traces"; `build_bases_page.generations`, page version 16, section "Every generation of
+    fine-tuned models"), pass@1 / pass@16 at the last checkpoint on all 1,480 puzzles, for 20m / 50m / 100m / 200m /
+    410m: bases of 1B tokens on the earlier 410m's 40,000 traces 10.7 / 42.8, 22.8 / 57.1, 25.4 / 59.9, 27.9 / 61.1,
+    30.9 / 63.1; bases of 5B tokens 15.4 / 49.6, 28.0 / 61.0, 32.0 / 64.0, 37.8 / 66.1, 39.5 / 66.7; 100 tokens a
+    parameter 17.7 / 52.5, 28.3 / 60.8, 35.2 / 66.6, 41.1 / 66.9, 43.9 / 68.3 (5m 6.2 / 34.0, 10m 11.7 / 43.0); the
+    latest 28.5 / 65.2, 42.4 / 74.1, 48.2 / 75.5, 53.1 / 75.9 (no 410m). On the 1,330 puzzles of at most 4 solver
+    moves the latest are 17.1 / 55.3, 22.7 / 62.3, 30.4 / 68.6, 45.0 / 77.8, 51.1 / 78.6, 55.8 / 78.5 (5m to 200m).
+    No run used 160,000 traces (40,000, 320,000 and 640,000 were tried); told the user.
   - RL bases (`figs/tpp500/export_bases_x2.sh`, 02:18Z 12-21): `chess/bases/cot320k4x2_{10m,20m,50m,100m}@10000`. RL
     data (`figs/tpp500/build_rl5_data.sh`, 17:20Z to 17:39Z 12-20): `data/chess_rl5_b{1,2,3}`, 1,048,576 train and 300
     validation puzzles each (rl.npy 3,388,997,760 bytes); `data.same_build(base synth config, data config)` is true
