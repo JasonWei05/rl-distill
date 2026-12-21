@@ -573,6 +573,16 @@ where they live), results (numbers with units) and status. Dates and times are U
     neither the rate nor the step count alone looks like the lever (this withdraws my rate-grid suggestion); more
     fresh traces is the untested one. Proposed: 1,024,000 traces, batch 128, 8,000 steps, 5% warmup, cosine to
     10%, the same rates, evaluated at 2,000 / 4,000 / 8,000 steps; awaiting the user's go.
+  - **Start-matched step 1 again with four times the data, launched 18:20Z** (user go, verbatim: "ok lets get more
+    fresh data and distill more with 100 warmup steps"): traces `fkl/traces_t5_10m_b1b2b3_1024k` (1,024,000 distinct
+    RL train prompts, 341,334 / 341,333 / 341,333 a band, one sample of the 10m each, `--seed 2`); runs
+    `runs/fkl_t5/fklt5_10m_to_<size>_b128_s8000_lr<rate>` (8,000 steps x 128 = one pass, 100 warmup steps, cosine to
+    10%, the same rates 4e-3 / 4e-3 / 2.83e-3, weights every 1,000 steps), each evaluated at steps 2,000, 4,000 and
+    8,000 (`eval_step<k>_n256.json`, the last `eval_n256.json`; the 100m as two passes of 128). Builder
+    `figs/t5_fkl/mk_plans_8k.py`; pods `chess-t5fkl8k-a` (traces, 4 GPUs, submitted 18:20Z, admitted at once) and
+    `chess-t5fkl8k-b` (trainings and evaluations, launched when the traces are on S3); code 363ed70f, borrowed.
+    Every command parsed with its script's parser before the launch. Results script `figs/t5_fkl/passk_8k.py` (the
+    10m, the 2,000-step students and the new ones at each step, with entropy, first-move rate and validation KL).
 - **Status (2026-12-21 16:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (179 done, 3
   running), 268 of 271 runs finished, nothing due. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
