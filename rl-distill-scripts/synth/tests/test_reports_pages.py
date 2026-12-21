@@ -488,6 +488,47 @@ def test_rounded_law_distillation_page(tmp_path):
     assert data["planned"] == sum(p[-1] for p in table) + 1 and data["rl"]["20m"] and data["rl"]["100m"] == []
 
 
+def test_500_token_distillation_page(tmp_path):
+    """opd_report --t5: the 500-token ladder's comparison from runs/chess_rl5_<band>: the 10m to the 100m, the 20m
+    teaching the 10m (at the 20m's distillation rate), the pairs opd_t5<band>_..., a pair shown by its latest stage, the
+    smaller batch from the base and from the 20m's two smallest RL batches, the page's own text."""
+    cache = tmp_path / "cache"
+    rls, opd = cache / "chess_rl5_b2" / "rls", cache / "chess_rl5_b2" / "opd"
+    rows = []
+    for size, b in (("10m", 64), ("20m", 32)):
+        name = P.t5_name(size, "b2", b, 8e-5)
+        rl_run(rls, name, b // 16, loglin(64), 2 ** 16)
+        rows.append({"run": name, "size": size, "B": b, "lr": 8e-5, "budget": 2 ** 16, "share": 1.0})
+    ledger = write_json(tmp_path / "t5_ladder.json", {"code": "0123abcd", "bands": ["b2"], "pods": [
+        {"tag": "chess-t5-b2-p0", "band": "b2", "gpus": 4, "rows": rows, "launched": "2026-12-21 02:20 UTC"}]})
+    base, ckpt = "opd_t5b2_20m_base_to_10m_rkl4x", "opd_t5b2_20m_b2x4_lr8e-05_r00008192_to_10m_rkl4x"
+    fake_run(opd, f"{base}_s500", [[0, 0.3], [250, 0.4], [500, 0.5]], complete="max_steps")
+    fake_run(opd, f"{base}_s1000", [[0, 0.3], [250, 0.4], [500, 0.5], [750, 0.55]])  # the continuation, still running
+    fake_run(opd, f"{ckpt}_s500", [[0, 0.3], [250, 0.45]])
+    small = "opd_t5b2_20m_base_to_10m_rkl2x_mb32_s500"
+    fake_run(opd, small, [[0, 0.3], [250, 0.35]])  # the base teacher at 32 prompts a step: its own run, at half the rate
+    fake_run(opd, "opd_rndb2_50m_base_to_20m_rkl4x_s500", [[0, 0.3]])  # another ladder's run in the same dir: not this page's
+    out = str(tmp_path / "t5_opd_b2.html")
+    opd_report.main(["b2", "--t5", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<title>500-token RL vs distillation B2</title>" in html and "chess_rl5_b2" in html and "%% " not in html and "__" not in html.split("const D = ")[0]
+    assert "· 500-token models</h1>" in html and "chess_rlm" not in html and "ounded-law" not in html and "200M" not in html and "as the 5B page" not in html
+    assert '{k:"10m",n:"10M",c:"--z10"}' in html and '{t:"20m",s:"10m",n:"20M → 10M",dash:"o"}' in html and 'STUDENT_SIZES = ["10m", "20m", "50m"]' in html
+    assert "reverse KL" in html and "(16 or 32)" in html and "best of 20 settings" in html and '$("mbSeg").hidden = MBS.length < 2' in html
+    runs = {r["name"]: r for r in data["runs"]}
+    assert set(runs) == {f"{base}_s1000", f"{ckpt}_s500", small}
+    assert (runs[small]["mb"], runs[small]["target"], runs[small]["lr"]) == (32, 500, 2 * opd_plan.OPD_LR["20m"])
+    one = runs[f"{base}_s1000"]  # the 10m at the 20m's rate
+    assert (one["teacher"], one["student"], one["mb"], one["lr"], one["target"], one["done"], one["tr"], one["ttf"]) == (
+        "20m", "10m", 128, 4 * opd_plan.OPD_LR["20m"], 1000, False, 0, 0.0) and one["curve"][-1][0] == 750
+    two = runs[f"{ckpt}_s500"]  # the teacher's point: the pick at 8,192 rollouts (its first checkpoint) of the 20m's run
+    assert (two["tB"], two["tlr"], two["tr"], two["ttf"]) == (32, 8e-05, 8192, 3.0 * 8192)
+    table = T.picks([rows[1]["run"]], rls, P.T5_FIRST["20m"], P.RND_LOW)
+    # planned: two runs (128 and 32 prompts) per final pick: the base, and this run's checkpoints (32 rollouts an update)
+    assert data["planned"] == 2 * sum(p[-1] for p in table) > 2
+    assert [k for k in data["rl"] if "_" not in k] == ["10m", "20m", "50m", "100m"] and data["rl"]["10m"] and data["rl"]["20m"] and data["rl"]["100m"] == []
+
+
 def test_rounded_law_distillation_page_with_reruns(tmp_path):
     """opd_report --rnd --rerun: each rerun in its first run's place. The RL frontier and the teachers are the ladder's
     with reruns; a redo's pair (the reruns' word in its name) has its cell's run now as its teacher, the rerun or a first
