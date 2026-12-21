@@ -697,6 +697,15 @@ where they live), results (numbers with units) and status. Dates and times are U
     (`figs/t5m/checkin_steps.json`), nothing to compare yet. The devbox is overloaded by other users (load average
     1,100 to 4,100): the comparison page's build took 27 minutes and loop passes are slow; the pods are unaffected.
     Pages republished (ladder v2, comparison v2).
+  - 23:13Z, fine-tuning's weight decay (user question; analysis only): the `sft` block of the dataset config sets
+    none, so `supervised.py`'s default applies, 0.01, not on the norms, at 2e-3 (the 100m 1.41e-3) for 10,000 steps.
+    Measured on the weights: fine-tuned / pretrained norms are 2.3 to 2.8x (20m), 2.4 to 2.9x (50m), 2.1 to 2.4x
+    (100m) in every projection matrix and the embeddings (rms entry of down_proj 0.040 -> 0.104, 0.038 -> 0.100,
+    0.034 -> 0.075). So fine-tuning had already grown every base against its pretrained model (weight decay 0.1), and
+    the forward-KL step added 1.7x on top: the cause is the tenfold drop in weight decay after pretraining, wherever
+    a stage is long and at a pretraining-size rate. A random-walk estimate fitted to the fine-tuning growth puts the
+    decay that holds the forward-KL students at their bases' size at about 0.1. Recommended to the user: redo the
+    forward-KL step with weight decay 0.1; leave the bases as they are.
 - **Status (2026-12-21 22:57Z)**: main study complete. Start-matched B3: 15 of 20 ladder pods running, 5 queued;
   distillation from the start-matched bases under way; loop 3 alive. Open with the user: redo the forward-KL step
   with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
