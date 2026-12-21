@@ -452,10 +452,29 @@ where they live), results (numbers with units) and status. Dates and times are U
     does not reproduce; `val_kl`'s gather indices are clamped to their ranges and the teacher's call uses the
     student's own, so no path to it was found in the code. All three distillation faults are on that node (4 of 35
     distillation pods ran there), none on the other nodes: taken as that machine, nothing changed.
-- **Status (2026-12-21 08:35Z)**: the RL ladder is running: 79 of 84 pods submitted (35 running, 10 queued by the
-  cluster, 34 done; 68 of 240 runs finished) under the 180-GPU cap, one retry so far and no failed run; loop 2 launches
-  the last 5 and the distillations; distillation runs on the 16 dedicated GPUs only until every ladder pod is
-  submitted (22 pods: 9 done, 5 running, 8 queued). Next: check-ins, the six pages rebuilt at each. Earlier (14:00Z): round 23 (six bases), the
+  - a fourth fault on that node at 10:34Z: chess-t5opd-b2-g9 (five runs from 100m RL checkpoints sharing its GPU) lost
+    all five ("unspecified launch failure" / "an illegal memory access"), retried in place (try 1). So 4 fault events
+    in 3 of the 5 distillation pods that ran on i-0613ed66eaa05f0ea, none in the 46 on other nodes: a bad GPU there.
+    Left to the packer and the supervisors (`--relaunch-on-failure`); the distillation watcher now ignores first
+    retries (`figs/t5/wait_opd.sh`: JOB_FAILED, SYNC_FAILED, second retries, attempts above 2).
+  - 09:21Z: every ladder pod submitted (84 of 84), so from then the distillations take borrowed GPUs under the cap.
+  - the smallest RL batches collapse (raw validation pass@1): the 100m at 4 rollouts per update and 8e-5 falls from
+    88.2 to 15.0 by 14k rollouts on B1, 79.5 to 3.5 by 12k on B2 and 54.2 to 14.9 by 5k on B3; its 8- and 16-rollout
+    runs and the 20m's 16-rollout runs peak early and fall too. One teacher pick is degenerate because of it: on B3
+    the 100m's lowest compute bin (625 to 1,250 TFLOPs) holds a single eligible checkpoint, 2,560 rollouts of the
+    4-rollout 8e-5 run, smoothed 33.9 against the base's 54.2, and six distillations run from it (students end below
+    their own bases: 10m 14.1 to 14.4, 20m 20.5 to 20.6, 50m about 33). They count in the B3 page's headline numbers
+    (gaps of -4 to -20 points); flagged to the user, nothing changed.
+  - 10:33Z, RL frontiers (smoothed, start -> best): B1 10m 52.4 -> 88.2, 20m 68.9 -> 94.2, 50m 84.7 -> 97.3, 100m
+    88.2 -> 97.3; B2 35.6 -> 69.7, 48.1 -> 78.7, 71.9 -> 91.7, 79.5 -> 93.9; B3 15.4 -> 34.4, 24.6 -> 47.5, 45.0 ->
+    70.2, 54.2 -> 73.3.
+  - 10:33Z, distillation: 101 runs with validations (B1 41, B2 24, B3 36), 41 finished, now with teachers at RL
+    checkpoints (the 100m's on every band, the 20m's and 50m's on B1). Counting the teacher's RL compute the student's
+    own RL is ahead in 40 of 41 on B1 (median gap -4.8), 24 of 24 on B2 (-5.3) and 29 of 36 on B3 (-1.8, 12 within a
+    point); counting the distillation alone the distilled student is ahead in 7, 3 and 8.
+- **Status (2026-12-21 10:40Z)**: RL: all 84 pods submitted (53 done, 31 running), 168 of 240 runs finished, no failed
+  run. Distillation: 51 pods (30 done, 21 running), every due run launched each pass. Loop 2 alive. Next: check-ins,
+  the six pages rebuilt at each. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
