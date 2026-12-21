@@ -547,6 +547,20 @@ where they live), results (numbers with units) and status. Dates and times are U
     existed under the new names. Not launched and not yet approved: the RL ladder and the distillation from the
     matched starts (bands undecided), and the 12-15 recipe as a side-by-side fallback (the user did not take it up).
     Gate before any RL from these starts: each student's pass@1 against the 10m's on B1 to B3.
+  - **Start-matched step 1 complete 17:45Z, the match is looser than on 12-15** (both pods COMPLETE, attempt 1, no
+    retry). Traces done 17:10Z (3 minutes; 256,000 rows, every prompt distinct; the 10m's one-sample scores on them
+    B1 52.8 / B2 33.4 / B3 16.6); `chess-t5fkl-b` launched 17:11Z; trainings took 5 / 10 / 15 minutes. pass@1 over
+    256 samples of each band's 300 validation puzzles (`figs/t5_fkl/passk.py`, `passk.json`; the 100m's two passes
+    pooled), 10m | 20m, 50m, 100m students: B1 52.6 | 47.6, 50.5, 50.8; B2 35.3 | 29.4, 32.1, 32.4; B3 15.7 | 13.1,
+    14.6, 15.0. So the 20m student is 2.6 to 5.9 points below the 10m and the 50m and 100m 0.7 to 3.2 below (12-15:
+    0.9 to 1.8); from pass@8 to pass@16 on every student is level with or above the 10m, and their entropy is higher
+    (0.56 to 0.57 against 0.53 to 0.54). Final validation KL to the 10m: 20m 0.0301, 50m 0.0272, 100m 0.0257 (12-15:
+    0.0275 / 0.0252 / 0.0251 for the 50m / 100m / 200m), still falling when the rate decayed (20m 0.0349 at step
+    1,500). At 4e-3 the 20m's and 50m's KL rose after the first steps (20m 0.052 at step 25, 0.070 at 300, back
+    under 0.052 only near step 800; 50m 0.058, 0.079 at 100); the 100m's at 2.83e-3 did not. Past my 1.5-point
+    gate except the 50m and 100m on B3: told the user, students not exported, nothing further launched (options put
+    to them: keep these starts; a small rate grid at the same shape, picking the closest as the math session did;
+    more steps).
 - **Status (2026-12-21 16:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (179 done, 3
   running), 268 of 271 runs finished, nothing due. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
