@@ -706,6 +706,15 @@ where they live), results (numbers with units) and status. Dates and times are U
     a stage is long and at a pretraining-size rate. A random-walk estimate fitted to the fine-tuning growth puts the
     decay that holds the forward-KL students at their bases' size at about 0.1. Recommended to the user: redo the
     forward-KL step with weight decay 0.1; leave the bases as they are.
+  - **Start-matched step 1 once more with weight decay 0.1, launched 23:24Z** (user go, verbatim: "ok let's redo the
+    distillation start matched for all 3 distillations with 0.1 weight decay and retest if the problem is fixed").
+    Code f29a7af9: `fkl.py --weight-decay` (default 0.01, as every run before; `tests/test_fkl.py` 14 passed, 2 GPU
+    tests skipped). Builder `figs/t5_fkl/mk_plans_wd.py`; pod `chess-t5fklwd-b` (4 GPUs, borrowed, admitted at
+    once): runs `runs/fkl_t5/fklt5_10m_to_<size>_b128_s8000_lr<rate>_wd0.1` on the same 1,024,000 traces, each
+    differing from its 0.01 run in the weight decay alone (checked by parsing both plans), evaluated in fp16 at
+    steps 2,000, 4,000 and 8,000. Retest prepared: `figs/t5_fkl/retest_wd.py` (weight norms against the base, largest
+    residual entry in fp32, validation KL) and `passk_8k.py` (pass@k, closed thinking, puzzles never solved). The
+    start-matched ladder from the rescaled students keeps running meanwhile.
 - **Status (2026-12-21 22:57Z)**: main study complete. Start-matched B3: 15 of 20 ladder pods running, 5 queued;
   distillation from the start-matched bases under way; loop 3 alive. Open with the user: redo the forward-KL step
   with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
