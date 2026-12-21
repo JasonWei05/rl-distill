@@ -472,7 +472,7 @@ where they live), results (numbers with units) and status. Dates and times are U
     checkpoints (the 100m's on every band, the 20m's and 50m's on B1). Counting the teacher's RL compute the student's
     own RL is ahead in 40 of 41 on B1 (median gap -4.8), 24 of 24 on B2 (-5.3) and 29 of 36 on B3 (-1.8, 12 within a
     point); counting the distillation alone the distilled student is ahead in 7, 3 and 8.
-- **Status (2026-12-21 10:40Z)**: RL: all 84 pods submitted (53 done, 31 running), 168 of 240 runs finished, no failed
+- **Status (2026-12-21 10:38Z)**: RL: all 84 pods submitted (53 done, 31 running), 168 of 240 runs finished, no failed
   run. Distillation: 51 pods (30 done, 21 running), every due run launched each pass. Loop 2 alive. Next: check-ins,
   the six pages rebuilt at each. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
