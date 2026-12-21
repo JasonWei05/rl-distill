@@ -430,7 +430,7 @@ where they live), results (numbers with units) and status. Dates and times are U
   - RL at 06:32Z, best validation pass@1 of a size's runs so far (start -> best; the 50m's and 100m's from their
     small-batch runs only): B1 10m 52.2 -> 88.7, 20m 68.9 -> 94.4, 50m 84.9 -> 96.6, 100m 88.2 -> 94.5; B2 36.0 ->
     68.3, 48.2 -> 80.5, 72.0 -> 88.9, 79.5 -> 86.4; B3 15.7 -> 34.6, 24.4 -> 47.7, 45.1 -> 61.5, 54.2 -> 61.6.
-- **Status (2026-12-21 06:45Z)**: the RL ladder is running: 62 of 84 pods submitted (32 running, 13 queued by the
+- **Status (2026-12-21 06:41Z)**: the RL ladder is running: 62 of 84 pods submitted (32 running, 13 queued by the
   cluster, 17 done) under the 180-GPU cap, loop 2 launches the rest and the distillations; distillation runs on the 16
   dedicated GPUs only until every ladder pod is submitted (4 pods done, 9 queued). Next: check-ins, the pages rebuilt
   at each. Earlier (14:00Z): round 23 (six bases), the
