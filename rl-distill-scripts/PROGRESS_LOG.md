@@ -597,9 +597,27 @@ where they live), results (numbers with units) and status. Dates and times are U
     reproducible at that step.
     Within-RL-compute table unchanged but for B3's last two runs (10m 34.3 / 34.3 / 36.6 vs 34.4, 20m 46.6 / 47.7 /
     51.5 vs 47.5, 50m 67.0 x3 vs 70.2 at 1.0x / 1.1x / 1.2x).
-- **Status (2026-12-21 18:37Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (181 done, 1
-  relaunched after a hang), 270 of 271 runs finished, nothing due. Start-matched step 1 (4x data) training since
-  18:30Z. Loop 2 alive. Next: check-ins until the distillation stages finish,
+  - **19:26Z: the 500-token RL-versus-distillation study is COMPLETE.** The restarted run finished its 1,500
+    steps at 18:54Z with its best validation at step 1,350, so the loop's 19:00Z pass launched its last stage (pod
+    `chess-t5opd-b1-g64`), done 19:23Z (2,000 steps, best 84.3 at step 1,875). Totals: RL 240 runs in 84 pods;
+    distillation 271 teacher-student-batch pairs (B1 87, B2 83, B3 101) as 678 stage runs (271 / 198 / 134 / 75 at
+    500 / 1,000 / 1,500 / 2,000 steps) in 183 pods. No run failed: 13 in-place retries (one RL; twelve in four GPU
+    fault events on node i-0613ed66eaa05f0ea), one hang recovered by a cancel and relaunch. Loop 2 stopped with
+    `touch figs/t5/STOP2` at 19:26:51Z after two passes with nothing due; cron 27fb7043 deleted; the six pages
+    republished (RL v10, comparison v9).
+  - Final numbers. RL frontier ends (smoothed, start -> best): B1 10m 52.4 -> 88.2, 20m 68.9 -> 94.2, 50m 84.7 ->
+    97.3, 100m 88.2 -> 97.3; B2 35.6 -> 69.7, 48.1 -> 78.7, 71.9 -> 91.7, 79.5 -> 93.9; B3 15.4 -> 34.4, 24.6 ->
+    47.5, 45.0 -> 70.2, 54.2 -> 73.3. Counting the teacher's RL compute the student's own RL is ahead in 87 of 87
+    runs on B1, 82 of 83 on B2 and 87 of 101 on B3 (30 within a point); counting the distillation alone the
+    distilled student is ahead in 26, 35 and 49; a distillation is worth a median 0.3x, 0.6x and 0.7x its compute
+    in the student's own RL. Best distilled student within 1.0x / 1.1x / 1.2x of the most the student's RL runs
+    spent, against its best RL score: B1 10m 86.5 x3 vs 88.2, 20m 90.8 x3 vs 94.2, 50m 96.9 / 97.1 / 97.1 vs 97.3;
+    B2 63.3 x3 vs 69.7, 76.0 x3 vs 78.7, 89.5 x3 vs 91.7; B3 10m 34.3 / 34.3 / 36.6 vs 34.4, 20m 46.6 / 47.7 / 51.5
+    vs 47.5, 50m 67.0 x3 vs 70.2. Nine runs come from teacher checkpoints below the teacher's own start (B1 3, B3
+    6) and count in the headline numbers; the user has not answered on leaving them out.
+- **Status (2026-12-21 19:28Z)**: the 500-token RL-versus-distillation study is complete (240 RL runs, 271
+  distillations, no failed run); loop 2 stopped, no cron left. Running: the start-matched control's step 1 with 4x
+  the data (pod `chess-t5fkl8k-b`, since 18:30Z). Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
