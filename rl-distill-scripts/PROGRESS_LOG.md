@@ -445,6 +445,13 @@ where they live), results (numbers with units) and status. Dates and times are U
     points), 12 of 12 on B2 (-5.0) and 10 of 12 on B3 (-1.1; within a point in 5). Latest smoothed scores at 128
     prompts, B1: 20m base -> 10m 60.1 (1,000 steps, done), 50m base -> 10m 65.0, 100m base -> 10m 67.2 (650 steps),
     50m base -> 20m 75.0, 100m base -> 20m 78.1, 100m base -> 50m 87.2 (teacher 88.2).
+  - a third fault on the same node (i-0613ed66eaa05f0ea), another kind: on chess-t5opd-b2-g7,
+    `opd_t5b2_20m_base_to_10m_rkl4x_s2000` died at 09:54:45Z in the validation at step 1,925 with a device-side assert
+    ("scatter gather kernel index out of bounds", surfacing at `train_logprobs` under `val_kl`); the two runs sharing
+    its GPU were not hit. The retry (from the step-1,900 checkpoint) passed step 1,925 and finished at 09:59Z, so it
+    does not reproduce; `val_kl`'s gather indices are clamped to their ranges and the teacher's call uses the
+    student's own, so no path to it was found in the code. All three distillation faults are on that node (4 of 35
+    distillation pods ran there), none on the other nodes: taken as that machine, nothing changed.
 - **Status (2026-12-21 08:35Z)**: the RL ladder is running: 79 of 84 pods submitted (35 running, 10 queued by the
   cluster, 34 done; 68 of 240 runs finished) under the 180-GPU cap, one retry so far and no failed run; loop 2 launches
   the last 5 and the distillations; distillation runs on the 16 dedicated GPUs only until every ladder pod is
