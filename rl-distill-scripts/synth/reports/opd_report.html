@@ -244,7 +244,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const fmtT = v => v >= 1e6 ? (v/1e6).toFixed(v >= 1e7 ? 0 : 1) + "e6" : v >= 1e3 ? (v/1e3).toFixed(v >= 1e4 ? 0 : 1) + "e3" : v.toFixed(0);
 const sgn = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1);
-const xOf = (r, p) => st.acc === "total" ? r.ttf + p[1] : p[1];
+const xOf = (r, p) => st.acc === "total" ? r.ttf + p[1] : st.acc === "teacher" ? r.ttf : p[1];
 %% if matched
 const SAME = [{t:"50m",s:"50m",n:"50M original → 50M start-matched"},{t:"100m",s:"100m",n:"100M original → 100M start-matched"}];
 const runsOf = (pr, runs = D.runs) => runs.filter(r => r.teacher === pr.t && r.student === pr.s && (st.mb === "both" || r.mb === +st.mb));
@@ -255,6 +255,15 @@ const rlAt = (size, T) => { let v = NaN; for (const p of D.rl[size]) { if (p[0] 
 const rlCost = (size, v) => { const f = D.rl[size]; for (let i = 0; i < f.length; i++) if (f[i][1] >= v) {
   if (i === 0) return f[0][0]; const [x0, y0] = f[i - 1], [x1, y1] = f[i]; const a = (v - y0) / (y1 - y0 || 1); return 10 ** (Math.log10(x0) + a * (Math.log10(x1) - Math.log10(x0))); } return Infinity; };
 const final = r => r.curve[r.curve.length - 1];
+// The three accountings (st.acc): total = the teacher's RL + the distillation; opd = the distillation alone; teacher = the
+// teacher's RL alone, the distillation free. accX: the compute a run is charged at its validation f. ownAt: the student's
+// own RL to set against it; counting the teacher's RL alone, a teacher before RL (or with less RL than the student's first
+// validation) is set against the student's score before RL.
+const rlBase = size => D.rl[size + "_base"];
+const accX = (r, f) => st.acc === "total" ? r.ttf + f[1] : st.acc === "teacher" ? r.ttf : f[1];
+const ownAt = (size, T) => { const v = rlAt(size, T); return Number.isFinite(v) || st.acc !== "teacher" || rlBase(size) == null ? v : rlBase(size); };
+const ownAtTeacher = r => { const v = rlAt(r.student, r.ttf); return Number.isFinite(v) ? v : rlBase(r.student) ?? NaN; };
+const ACCS = [["total", "Total FLOPs (teacher RL + distillation)"], ["opd", "Distillation FLOPs only"], ["teacher", "Teacher RL FLOPs only (distillation free)"]];
 const NORL = 1e3;  // where the side charts place a teacher with no RL (its base)
 function fitPow(pts) {
   // the error power law with a floor: 100 - S = E + 10^(a + b log10 C), weighted least squares in score space with each
@@ -301,8 +310,8 @@ function distFrontier(pr) {
 
 function header() {
   const done = D.runs.filter(r => r.done).length;
-  const rows = D.runs.filter(r => r.curve.length > 1).map(r => { const f = final(r); return {r, gapT: f[2] - rlAt(r.student, r.ttf + f[1]), gapO: f[2] - rlAt(r.student, f[1]), mult: rlCost(r.student, f[2]) / f[1]}; });
-  const winT = rows.filter(x => x.gapT >= 0).length, winO = rows.filter(x => x.gapO >= 0).length;
+  const rows = D.runs.filter(r => r.curve.length > 1).map(r => { const f = final(r); return {r, gapT: f[2] - rlAt(r.student, r.ttf + f[1]), gapO: f[2] - rlAt(r.student, f[1]), gapR: f[2] - ownAtTeacher(r), mult: rlCost(r.student, f[2]) / f[1]}; });
+  const winT = rows.filter(x => x.gapT >= 0).length, winO = rows.filter(x => x.gapO >= 0).length, winR = rows.filter(x => x.gapR >= 0).length;
   const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
   const close = rows.filter(x => x.gapT > -1).length;
 %% if matched
@@ -311,25 +320,25 @@ function header() {
 %% if b1 band
   $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs (within a point in ${close}, all from the cheapest teachers). Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and its 250 steps are worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× their compute in the student's own RL.` : "Distillation runs are starting; no validations yet.";
 %% if rnd t5
-  $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs (within a point in ${close}). Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and a distillation is worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× its compute in the student's own RL.` : "Distillation runs are starting; no validations yet.";
+  $("lede").textContent = rows.length ? `Counting the teacher's RL compute, the student's own RL is ahead of distillation in ${rows.length - winT} of ${rows.length} runs (within a point in ${close}). Counting the distillation alone, the distilled student is ahead in ${winO} of ${rows.length}, and a distillation is worth a median ${med(rows.map(x => x.mult).filter(Number.isFinite)).toFixed(1)}× its compute in the student's own RL. Counting the teacher's RL alone (the distillation free), the distilled student is ahead in ${winR} of ${rows.length}.` : "Distillation runs are starting; no validations yet.";
 %% end
   $("meta").textContent = `Updated ${D.built} · ${done} of ${D.planned} distillation runs finished`;
 %% if matched
   const kf = [[ldone + " / " + ltot, "RL runs done"], [done + " / " + D.planned, "distillation runs done"], [winT + " / " + rows.length, "beat own RL, total FLOPs"], [winO + " / " + rows.length, "beat own RL, distillation FLOPs"], [rows.length ? med(rows.map(x => x.gapT)).toFixed(1) : "–", "median gap, total (points)"]];
 %% if b1 band rnd t5
-  const kf = [[done + " / " + D.planned, "distillation runs done"], [winT + " / " + rows.length, "beat own RL, total FLOPs"], [winO + " / " + rows.length, "beat own RL, distillation FLOPs"], [rows.length ? med(rows.map(x => x.gapT)).toFixed(1) : "–", "median gap, total (points)"]];
+  const kf = [[done + " / " + D.planned, "distillation runs done"], [winT + " / " + rows.length, "beat own RL, total FLOPs"], [winO + " / " + rows.length, "beat own RL, distillation FLOPs"], [winR + " / " + rows.length, "beat own RL, teacher RL FLOPs"], [rows.length ? med(rows.map(x => x.gapT)).toFixed(1) : "–", "median gap, total (points)"]];
 %% end
   $("figs").innerHTML = kf.map(([b, s]) => `<div class="kf"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("");
 }
 
 function controls() {
 %% if matched
-  ["accSeg", "sAccSeg"].forEach(id => { $(id).innerHTML = [["total", "Total FLOPs (teacher RL + distillation)"], ["opd", "Distillation FLOPs only"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
+  ["accSeg", "sAccSeg"].forEach(id => { $(id).innerHTML = ACCS.map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
     $(id).onclick = e => { const b = e.target.closest("button"); if (b) { st.acc = b.dataset.k; render(); } }; });
   ["mbSeg", "sMbSeg"].forEach(id => { $(id).innerHTML = [["both", "mb 32 + 128"], ["32", "mb 32"], ["128", "mb 128"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
     $(id).onclick = e => { const b = e.target.closest("button"); if (b) { st.mb = b.dataset.k; render(); } }; });
 %% if b1 band rnd t5
-  $("accSeg").innerHTML = [["total", "Total FLOPs (teacher RL + distillation)"], ["opd", "Distillation FLOPs only"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
+  $("accSeg").innerHTML = ACCS.map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.acc === k}">${l}</button>`).join("");
 %% if b1 band
   $("mbSeg").innerHTML = [["both", "mb 32 + 128"], ["32", "mb 32"], ["128", "mb 128"]].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${st.mb === k}">${l}</button>`).join("");
 %% if rnd t5
@@ -348,15 +357,17 @@ function controls() {
   $("runsTog").onclick = () => { st.runs = !st.runs; render(); };
 }
 
-function axes(W, H, M, lx0, lx1, y0, y1, logY, yfmt, xfmt) {
-  const X = lx => M.l + (lx - lx0) / (lx1 - lx0) * (W - M.l - M.r);
+function axes(W, H, M, lx0, lx1, y0, y1, logY, yfmt, xfmt, zw = 0) {  // zw: the width of a column for zero compute, left of the log axis behind an axis break (X0: its centre)
+  const X = lx => M.l + zw + (lx - lx0) / (lx1 - lx0) * (W - M.l - M.r - zw);
   const Y = v => { const t = logY ? Math.log10(v) : v; return M.t + (1 - (t - y0) / (y1 - y0)) * (H - M.t - M.b); };
   let s = ""; const yt = [];
   if (logY) { for (let e = Math.floor(y0); e <= Math.ceil(y1); e++) for (const m of [1, 2, 5]) { const v = m * 10 ** e; if (Math.log10(v) >= y0 - 1e-9 && Math.log10(v) <= y1 + 1e-9) yt.push(v); } }
   else { const step = (y1 - y0) > 40 ? 10 : 5; for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) yt.push(v); }
   yt.forEach(v => s += `<line x1="${M.l}" x2="${W - M.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--contour)" stroke-opacity=".18"/><text x="${M.l - 6}" y="${Y(v) + 4}" text-anchor="end">${yfmt(v)}</text>`);
   for (let e = Math.ceil(lx0); e <= Math.floor(lx1); e++) { if (W < 420 && e % 2) continue; s += `<line x1="${X(e)}" x2="${X(e)}" y1="${M.t}" y2="${H - M.b}" stroke="var(--contour)" stroke-opacity=".08"/><text x="${X(e)}" y="${H - 6}" text-anchor="middle">${xfmt(10 ** e)}</text>`; }
-  return {X, Y, s};
+  if (zw) s += `<text x="${M.l + zw / 2 - 6}" y="${H - 6}" text-anchor="middle">0</text>` +
+    [0, 5].map(d => `<line x1="${M.l + zw - 13 + d}" x2="${M.l + zw - 7 + d}" y1="${H - M.b + 5}" y2="${H - M.b - 5}" stroke="var(--ink2)" stroke-width="1.3"/>`).join("");
+  return {X, Y, s, X0: M.l + zw / 2 - 6};
 }
 const tipOn = (fig, svg, W, render) => { let tip = fig.querySelector(".tip"); if (!tip) { tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; fig.append(tip); }
   svg.onpointermove = e => { const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W, html = render(px); if (!html) { tip.hidden = true; return; }
@@ -368,18 +379,26 @@ const sw = (c, dash) => `<svg width="26" height="8" style="vertical-align:middle
 function mainChart() {
   const fig = $("mFig"), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
   const pairs = PAIRS.filter(p => st.pairs.has(p.t + p.s));
-  const dpts = Object.fromEntries(pairs.map(p => [p.t + p.s, gridBest(distFrontier(p))]));
-  const rpts = Object.fromEntries(SIZES.map(z => [z.k, D.rl[z.k + "_grid"] || []]));
+  // counting the teacher's RL alone: a column for zero compute left of an axis break, holding each size before RL and
+  // each pair's best student of a teacher that has had no RL; a pair's frontier then never lies under that student
+  const zero = st.acc === "teacher", ZW = zero ? 58 : 0;
+  const zr = zero ? SIZES.map(z => [z, rlBase(z.k)]).filter(q => q[1] != null) : [];
+  const zd = zero ? pairs.map(p => { const v = runsOf(p).filter(r => !r.ttf).flatMap(r => r.curve.filter(q => q[0] > 0).map(q => q[2])); return [p, v.length ? Math.max(...v) : null]; }).filter(q => q[1] != null) : [];
+  const dpts = Object.fromEntries(pairs.map(p => { const g = gridBest(distFrontier(p)), b = (zd.find(q => q[0] === p) || [])[1];
+    return [p.t + p.s, b == null ? g : g.map(q => q[1] >= b ? q : [q[0], b, q[2]])]; }));
+  // with the zero column, a size's RL line never lies under its score before RL either (the best at no more than that compute)
+  const rpts = Object.fromEntries(SIZES.map(z => { const g = D.rl[z.k + "_grid"] || [], b = zero ? rlBase(z.k) : null; return [z.k, b == null ? g : g.map(q => q[1] >= b ? q : [q[0], b])]; }));
   const fits = {};
   if (st.fit) { SIZES.forEach(z => fits[z.k] = fitPow(rpts[z.k].filter(p => p[0] >= (D.rl[z.k + "_from"] || 0)))); pairs.forEach(p => fits[p.t + p.s] = fitPow(dpts[p.t + p.s])); }
   const xs = [], ys = [];
   SIZES.forEach(z => rpts[z.k].forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
   pairs.forEach(p => dpts[p.t + p.s].forEach(q => { xs.push(q[0]); ys.push(q[1]); }));
+  zr.concat(zd).forEach(q => ys.push(q[1]));
   if (st.runs) pairs.forEach(p => runsOf(p).forEach(r => r.curve.forEach(q => { const x = xOf(r, q); if (x > 0) { xs.push(x); ys.push(q[2]); } })));
   if (!xs.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle">No data yet</text>`; return; }
   const lx0 = Math.floor(Math.log10(Math.min(...xs)) * 2) / 2, lx1 = Math.log10(Math.max(...xs)) + 0.05;
   const y0 = Math.floor((Math.min(...ys) - 2) / 5) * 5, y1 = Math.min(100, Math.ceil((Math.max(...ys) + 2) / 5) * 5);
-  const M = {l: 36, r: 92, t: 12, b: 24}, A = axes(W, H, M, lx0, lx1, y0, y1, false, v => v, fmtT);
+  const M = {l: 36, r: 92, t: 12, b: 24}, A = axes(W, H, M, lx0, lx1, y0, y1, false, v => v, fmtT, ZW);
   const curve = f => { let d = ""; for (let i = 0; i <= 120; i++) { const lx = Math.log10(f.x0) + (Math.log10(f.x1) - Math.log10(f.x0)) * i / 120; d += (i ? "L" : "M") + A.X(lx).toFixed(1) + "," + A.Y(f.f(10 ** lx)).toFixed(1); } return d; };
   let s = A.s + `<defs><clipPath id="mclip"><rect x="${M.l}" y="${M.t}" width="${W - M.l - M.r}" height="${H - M.t - M.b}"/></clipPath></defs><g clip-path="url(#mclip)">`;
   if (st.runs) pairs.forEach(p => runsOf(p).forEach(r => { const c = r.curve.filter(q => xOf(r, q) > 0).map(q => [xOf(r, q), q[2]]); if (c.length < 2) return;
@@ -393,6 +412,14 @@ function mainChart() {
     if (st.pts) rpts[z.k].forEach(p => s += `<circle cx="${A.X(Math.log10(p[0])).toFixed(1)}" cy="${A.Y(p[1]).toFixed(1)}" r="2.6" fill="var(${z.c})" fill-opacity=".7"/>`); });
   pairs.forEach(p => { const f = fits[p.t + p.s]; if (f) s += `<path d="${curve(f)}" fill="none" stroke="var(${col(p.s)})" stroke-width="2.6" ${dasharray(p.dash)}/>`;
     if (st.pts) dpts[p.t + p.s].forEach(q => s += `<circle cx="${A.X(Math.log10(q[0])).toFixed(1)}" cy="${A.Y(q[1]).toFixed(1)}" r="3" fill="var(--panel)" stroke="var(${col(p.s)})" stroke-width="1.5"/>`); });
+  if (zero) {  // the zero-compute column: before RL (filled, left) and distilled from a teacher before RL (hollow, right), each joined faintly to its line
+    zr.forEach(([z, v]) => { const q = rpts[z.k][0];
+      if (q) s += `<line x1="${A.X0 - 6}" y1="${A.Y(v).toFixed(1)}" x2="${A.X(Math.log10(q[0])).toFixed(1)}" y2="${A.Y(q[1]).toFixed(1)}" stroke="var(${z.c})" stroke-width="1" stroke-opacity=".3"/>`;
+      s += `<circle cx="${A.X0 - 6}" cy="${A.Y(v).toFixed(1)}" r="3.6" fill="var(${z.c})"/>`; });
+    zd.forEach(([p, v]) => { const q = dpts[p.t + p.s][0];
+      if (q) s += `<line x1="${A.X0 + 8}" y1="${A.Y(v).toFixed(1)}" x2="${A.X(Math.log10(q[0])).toFixed(1)}" y2="${A.Y(q[1]).toFixed(1)}" stroke="var(${col(p.s)})" stroke-width="1" stroke-opacity=".45" ${dasharray(p.dash)}/>`;
+      s += `<circle cx="${A.X0 + 8}" cy="${A.Y(v).toFixed(1)}" r="3.4" fill="var(--panel)" stroke="var(${col(p.s)})" stroke-width="1.6"/>`; });
+  }
   s += "</g>";
   const endpt = (f, pts) => f ? [f.x1, f.f(f.x1)] : (pts.length ? pts[pts.length - 1] : null);
   SIZES.forEach(z => { const e = endpt(fits[z.k], rpts[z.k]); if (!e) return; s += `<text x="${A.X(Math.log10(e[0])) + 6}" y="${A.Y(e[1]) + 4}" style="fill:var(--ink)">${z.n} RL ${e[1].toFixed(1)}</text>`; });
@@ -400,7 +427,11 @@ function mainChart() {
   s += `<line id="mx" y1="${M.t}" y2="${H - M.b}" stroke="var(--ink2)" visibility="hidden"/>`;
   svg.innerHTML = s;
   const xh = svg.querySelector("#mx");
-  tipOn(fig, svg, W, px => { const lx = lx0 + (px - M.l) / (W - M.l - M.r) * (lx1 - lx0); if (lx < lx0 || lx > lx1) return ""; const T = 10 ** lx;
+  tipOn(fig, svg, W, px => {
+    if (zero && px >= M.l && px < M.l + ZW) { xh.setAttribute("visibility", "hidden");
+      return `<div class="t">0 TFLOPs: before any RL</div>` + zr.map(([z, v]) => `<div class="r">${sw(z.c, "")}<span>${z.n} before RL</span><span>${v.toFixed(1)}</span></div>`).join("") +
+        zd.map(([p, v]) => `<div class="r">${sw(col(p.s), p.dash)}<span>distilled ${p.n}, teacher before RL</span><span>${v.toFixed(1)}</span></div>`).join(""); }
+    const lx = lx0 + (px - M.l - ZW) / (W - M.l - M.r - ZW) * (lx1 - lx0); if (lx < lx0 || lx > lx1) return ""; const T = 10 ** lx;
     xh.setAttribute("x1", A.X(lx)); xh.setAttribute("x2", A.X(lx)); xh.setAttribute("visibility", "visible");
     const inr = f => f && T >= f.x0 / 1.05 && T <= f.x1 * 1.05;
     const near = pts => { const q = pts.filter(p => Math.abs(Math.log10(p[0]) - lx) < 0.1); return q.length ? q.sort((a, b) => Math.abs(Math.log10(a[0]) - lx) - Math.abs(Math.log10(b[0]) - lx))[0] : null; };
@@ -415,7 +446,7 @@ function sideCharts() {
   PAIRS.filter(p => st.pairs.has(p.t + p.s)).forEach(p => MBS.forEach(mb => { if (st.mb !== "both" && +st.mb !== mb) return;
     const rs = D.runs.filter(r => r.teacher === p.t && r.student === p.s && r.mb === mb && r.curve.length > 1).sort((a, b) => a.ttf - b.ttf);
     if (rs.length) series.push({p, mb, pts: rs.map(r => { const f = final(r); const tot = r.ttf + f[1];
-      return {r, x: r.ttf > 0 ? r.ttf : NORL, gap: f[2] - rlAt(r.student, st.acc === "total" ? tot : f[1]), mult: rlCost(r.student, f[2]) / (st.acc === "total" ? tot : f[1])}; })}); }));
+      return {r, x: r.ttf > 0 ? r.ttf : NORL, gap: f[2] - ownAt(r.student, accX(r, f)), mult: rlCost(r.student, f[2]) / accX(r, f)}; })}); }));
 %% if b1 band matched
   $("gLegend").innerHTML = PAIRS.map(p => `<span>${sw(col(p.s), p.dash)}${p.n}</span>`).join("") + `<span>● mb 128 &nbsp;○ mb 32 · x: the teacher's RL TFLOPs</span>`;
 %% if rnd
@@ -424,8 +455,10 @@ function sideCharts() {
   $("gLegend").innerHTML = PAIRS.map(p => `<span>${sw(col(p.s), p.dash)}${p.n}</span>`).join("") + `<span>● 128 prompts a step &nbsp;○ a smaller batch (16 or 32) · x: the teacher's RL TFLOPs</span>`;
 %% end
   $("gCap").textContent = st.acc === "total" ? "At each teacher checkpoint: the distilled student's latest score minus the student's own RL frontier at the same total compute (teacher RL + distillation). Above zero, distillation wins." :
+    st.acc === "teacher" ? "At each teacher checkpoint: the distilled student's latest score minus the student's own RL frontier at the teacher's RL compute alone, the distillation free; for a teacher before RL, minus the student's score before RL. Above zero, distillation wins." :
     "At each teacher checkpoint: the distilled student's latest score minus the student's own RL frontier at the distillation's compute alone. Above zero, distillation wins.";
   $("xCap").textContent = st.acc === "total" ? "The student's own RL compute needed to reach the distilled score, divided by the total compute (teacher RL + distillation). Above 1×, distillation is the cheaper route." :
+    st.acc === "teacher" ? "The student's own RL compute needed to reach the distilled score, divided by the teacher's RL compute alone. Above 1×, distillation is the cheaper route. A teacher before RL has no compute to divide by and is left out." :
     "The student's own RL compute needed to reach the distilled score, divided by the distillation's compute alone. Above 1×, distillation is the cheaper route.";
   const draw = (id, key, logY) => {
     const fig = $(id), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
@@ -451,20 +484,21 @@ function sideCharts() {
 const pairName = r => r.orig ? `${r.teacher.toUpperCase()} original → ${r.student.toUpperCase()} start-matched` : `${r.teacher.toUpperCase()} → ${r.student.toUpperCase()}`;
 function table(runs = D.runs, id = "tbl") {
   const rs = [...runs].sort((a, b) => a.teacher.localeCompare(b.teacher) || a.student.localeCompare(b.student) || a.mb - b.mb || a.ttf - b.ttf);
-  $(id).innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
+  $(id).innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Own RL, teacher RL only</th><th class="n">Gap, teacher RL only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
 %% if b1 band rnd t5
 function table() {
   const rs = [...D.runs].sort((a, b) => a.teacher.localeCompare(b.teacher) || a.student.localeCompare(b.student) || a.mb - b.mb || a.ttf - b.ttf);
-  $("tbl").innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
+  $("tbl").innerHTML = `<thead><tr><th>Teacher → student</th><th class="n">Teacher ckpt</th><th class="n">Teacher TFLOPs</th><th class="n">Teacher</th><th class="n">mb</th><th class="n">Rate</th><th class="n">Step</th><th class="n">Student</th><th class="n">At 250</th><th class="n">Since 250</th><th class="n">Distill TFLOPs</th><th class="n">Own RL, total</th><th class="n">Gap, total</th><th class="n">Own RL, distill only</th><th class="n">Gap, distill only</th><th class="n">Own RL, teacher RL only</th><th class="n">Gap, teacher RL only</th><th class="n">Worth in RL compute</th><th>State</th></tr></thead><tbody>` +
 %% end
     rs.map(r => { if (r.curve.length < 2) return ""; const f = final(r), tot = r.ttf + f[1], a = rlAt(r.student, tot), b = rlAt(r.student, f[1]), c = rlCost(r.student, f[2]);
-      const g1 = f[2] - a, g2 = f[2] - b, m = c / f[1];
+      const g1 = f[2] - a, g2 = f[2] - b, m = c / f[1], t = ownAtTeacher(r), g3 = f[2] - t;
 %% if matched
       return `<tr><td>${pairName(r)}</td><td class="n">${r.tr ? `${r.tB}@${r.tlr}, ${(r.tr / 2**20).toFixed(r.tr < 2**20 ? 3 : 2)}M` : "base (no RL)"}</td><td class="n">${fmtT(r.ttf)}</td><td class="n">${r.tscore.toFixed(1)}</td><td class="n">${r.mb}</td><td class="n">${r.lr}</td><td class="n">${f[0]}${r.target > 250 ? " / " + r.target : ""}</td><td class="n"><b>${f[2].toFixed(1)}</b></td><td class="n">${r.s250 != null ? r.s250.toFixed(1) : "–"}</td><td class="n ${f[0] > 250 && r.s250 != null ? (f[2] - r.s250 >= 0 ? "pos" : "neg") : ""}">${f[0] > 250 && r.s250 != null ? sgn(f[2] - r.s250) : "–"}</td><td class="n">${fmtT(f[1])}</td>` +
 %% if b1 band rnd t5
       return `<tr><td>${r.teacher.toUpperCase()} → ${r.student.toUpperCase()}</td><td class="n">${r.tr ? `${r.tB}@${r.tlr}, ${(r.tr / 2**20).toFixed(r.tr < 2**20 ? 3 : 2)}M` : "base (no RL)"}</td><td class="n">${fmtT(r.ttf)}</td><td class="n">${r.tscore.toFixed(1)}</td><td class="n">${r.mb}</td><td class="n">${r.lr}</td><td class="n">${f[0]}${r.target > 250 ? " / " + r.target : ""}</td><td class="n"><b>${f[2].toFixed(1)}</b></td><td class="n">${r.s250 != null ? r.s250.toFixed(1) : "–"}</td><td class="n ${f[0] > 250 && r.s250 != null ? (f[2] - r.s250 >= 0 ? "pos" : "neg") : ""}">${f[0] > 250 && r.s250 != null ? sgn(f[2] - r.s250) : "–"}</td><td class="n">${fmtT(f[1])}</td>` +
 %% end
         `<td class="n">${Number.isFinite(a) ? a.toFixed(1) : "–"}</td><td class="n ${g1 >= 0 ? "pos" : "neg"}">${Number.isFinite(g1) ? sgn(g1) : "–"}</td><td class="n">${Number.isFinite(b) ? b.toFixed(1) : "–"}</td><td class="n ${g2 >= 0 ? "pos" : "neg"}">${Number.isFinite(g2) ? sgn(g2) : "–"}</td>` +
+        `<td class="n">${Number.isFinite(t) ? t.toFixed(1) : "–"}</td><td class="n ${g3 >= 0 ? "pos" : "neg"}">${Number.isFinite(g3) ? sgn(g3) : "–"}</td>` +
         `<td class="n">${Number.isFinite(m) ? m.toFixed(1) + "× distill / " + (c / tot).toFixed(2) + "× total" : "beyond RL"}</td><td>${r.done ? "done" : "training"}</td></tr>`; }).join("") + "</tbody>";
 }
 
@@ -525,9 +559,9 @@ function ladderChart() {
 function sameChart() {
   // per size: the teacher's RL (the original base, thin dashed), the student's own RL (the start-matched student, solid) and
   // the distillation frontier (dashed, hollow dots), with fitted curves for the last two as in the main chart
-  const rows = D.same.filter(r => r.curve.length > 1).map(r => { const f = final(r); return f[2] - rlAt(r.student, st.acc === "total" ? r.ttf + f[1] : f[1]); });
+  const rows = D.same.filter(r => r.curve.length > 1).map(r => { const f = final(r); return f[2] - ownAt(r.student, accX(r, f)); });
   $("sCap").textContent = `The teacher is the original 50M / 100M 5B base's B3 RL (dotted), the student the same size's forward-KL student, which starts at the 20M's level and has had no RL; student and teacher have the same size, so a distillation win here cannot come from RL on a bigger model being more sample-efficient. ` +
-    `Solid: the student's own RL frontier; dashed with hollow dots: the distillation frontier over every teacher checkpoint, x as chosen (${st.acc === "total" ? "teacher RL + distillation" : "distillation alone"}). ` +
+    `Solid: the student's own RL frontier; dashed with hollow dots: the distillation frontier over every teacher checkpoint, x as chosen (${st.acc === "total" ? "teacher RL + distillation" : st.acc === "teacher" ? "the teacher's RL alone" : "distillation alone"}). ` +
     `${D.same.filter(r => r.done).length} of ${D.samePlanned} runs finished` + (rows.length ? `; ${rows.filter(g => g >= 0).length} of ${rows.length} with validations are at or above the student's own RL at the same compute.` : ".");
   $("sLegend").innerHTML = SAME.map(p => `<span>${sw(col(p.s), "o")}${p.s.toUpperCase()} original base RL</span><span>${sw(col(p.s), "")}${p.s.toUpperCase()} start-matched RL</span><span>${sw(col(p.s), "d")}distilled ${p.n}</span>`).join("");
   const fig = $("sFig"), svg = fig.querySelector("svg"), W = fig.clientWidth, H = fig.clientHeight; if (!W) return;
@@ -614,7 +648,9 @@ function render() {
   ladderChart();
 %% end
   controls();
-  $("mCap").textContent = (st.acc === "total" ? "x: training TFLOPs, with each distilled student placed at its teacher's RL TFLOPs plus the distillation's. " : "x: training TFLOPs, with each distilled student placed at the distillation's TFLOPs alone (the teacher treated as already paid for). ") +
+  $("mCap").textContent = (st.acc === "total" ? "x: training TFLOPs, with each distilled student placed at its teacher's RL TFLOPs plus the distillation's. " :
+    st.acc === "teacher" ? "x: training TFLOPs, with each distilled student placed at its teacher's RL TFLOPs alone (the distillation treated as free). The column left of the axis break is zero compute: each size before RL (filled) and each student distilled from a teacher that has had no RL (hollow). " :
+    "x: training TFLOPs, with each distilled student placed at the distillation's TFLOPs alone (the teacher treated as already paid for). ") +
 %% if matched
     "Dots, joined by thin lines: each size's own RL frontier (filled: at each quarter-doubling of compute, the best smoothed pass@1 using at most that compute) and each teacher → student pair's distillation frontier (hollow); thick lines: the error power law with a floor, 100 − S = E + k·C^−α (ceiling 100 − E), fitted to them (RL from 16k rollouts on) (solid: RL, dashed / dotted: distillation). ‘Show each run’ adds every distillation run's curve. Hover for the fitted values.";
 %% if b1 band rnd

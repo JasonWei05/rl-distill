@@ -534,6 +534,10 @@ def test_500_token_distillation_page(tmp_path):
     assert data["within"]["10m"] == {"cap": 3.0 * 2 ** 16, "rl": data["rl"]["10m"][-1][1], "best": [[m, 7500.0, 52.5, f"{base}_s1000", 750] for m in (1.0, 1.1, 1.2)]}
     assert data["within"]["20m"]["cap"] == 3.0 * 2 ** 16 and data["within"]["50m"] == {"cap": 0.0, "rl": None, "best": [None, None, None]}
     assert 'id="wTbl"' in html and "withinTable();" in html
+    # the point at zero compute: each size's score before RL (rl_run: 30 at step 0), None for a size without runs; the
+    # page's third accounting, the teacher's RL alone, draws it behind an axis break
+    assert (data["rl"]["10m_base"], data["rl"]["20m_base"], data["rl"]["50m_base"], data["rl"]["100m_base"]) == (30.0, 30.0, None, None)
+    assert '["teacher", "Teacher RL FLOPs only (distillation free)"]' in html and 'st.acc === "teacher"' in html and "ownAtTeacher(r)" in html
 
 
 def test_distillation_within_the_rl_compute():
@@ -739,7 +743,7 @@ def test_start_matched_page(tmp_path):
     assert data["ladder"] == {"50m": [1, 2, 3], "100m": [0, 0, 1]}  # complete, validated, launched
     assert (data["planned"], data["samePlanned"]) == (2 * 1 * 2, 2 * 2)  # the 200m is not a same-size control
     rl, orig = data["rl"], data["orig"]
-    assert set(rl) == {s + k for s in curves.SIZES for k in ("", "_grid", "_from")}
+    assert set(rl) == {s + k for s in curves.SIZES for k in ("", "_grid", "_from", "_base")}
     assert set(orig) == {s + k for s in curves.SIZES[1:] for k in ("_grid", "_from")}
     assert {p[2] for p in rl["50m"]} <= {64, 128} and rl["50m"][-1][:2] == [3.0 * 2 ** 16, pytest.approx(line(2 ** 16) - 5 * math.log10(2), abs=0.01)]
     assert rl["20m"][-1] == rl["50m"][-1] and rl["20m_from"] == 3.0 * 2 ** 14 and rl["100m"] == []  # the 20m: its own 5B ladder

@@ -1,7 +1,9 @@
 """A band's RL vs on-policy distillation page: each size's RL frontier against training TFLOPs (the band's 5B ladder;
 ladder_report.py) and the band's distillation runs (fastrl --teacher into a smaller size's 5B base), placed at the
-teacher's RL TFLOPs + the distillation's (total) or at the distillation's alone. Scores are validation pass@1 smoothed
-over three validations, as on the ladder page.
+teacher's RL TFLOPs + the distillation's (total), at the distillation's alone, or at the teacher's RL TFLOPs alone (the
+distillation free; a teacher before RL is then at zero compute, drawn in a column left of an axis break with each
+size's score before RL, `rl[<size>_base]`). Scores are validation pass@1 smoothed over three validations, as on the
+ladder page.
 
 b1 (plans/opd_plan.py): teachers are opd_plan's TEACHERS and EARLY_TEACHERS for the 50m and 100m and the list --teachers
 for the 200m ([[run | "BASE", rollouts, RL TFLOPs, smoothed pass@1]]); runs go to 250 steps unless --continued (the
@@ -28,6 +30,7 @@ the same recipe and stages, the smaller batch rnd_opd.T5_SMALL_MB's. Its page al
 each student's own RL compute (within(), at the multiples `margins` of it).
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -75,7 +78,18 @@ def rl_frontiers(band, rls, prefix=rl_prefix, runs=None):
         top = None if prefix in (rl_prefix, t5_prefix) else N * RND_TOP[size]
         out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4, top=top,
                                                                       names=(runs or {}).get(size))
+        out[size + "_base"] = base_score(rls, prefix(band, size), (runs or {}).get(size))
     return out
+
+
+def base_score(rls, prefix, names=None):
+    """The pass@1 % before RL of the size whose runs are rls/<prefix>_b...: the mean of their validations at step 0
+    (pick_teachers.picks' BASE; names: these run dirs instead of the prefix's); None before any. The page's point at
+    zero compute."""
+    names = [os.path.basename(os.path.dirname(f)) for f in glob.glob(os.path.join(rls, f"{prefix}_b*x4_n*_lr*", "best.json"))] if names is None else names
+    first = [b["history"][0] for b in (best(rls, name) for name in names) if b and b["history"]]
+    scores = [100 * v for step, v in first if step == 0]
+    return round(sum(scores) / len(scores), 1) if scores else None
 
 
 def teacher_point(band, rls, t, cell, rollouts, prefix=rl_prefix):

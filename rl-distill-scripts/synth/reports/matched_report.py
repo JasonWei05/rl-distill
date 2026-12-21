@@ -26,7 +26,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from reports.curves import SIZES, done, frontier, mirror, write_page
-from reports.opd_report import CELL, STUDENTS, opd_runs, teacher_table
+from reports.opd_report import CELL, STUDENTS, base_score, opd_runs, teacher_table
 
 DATA = "chess_rlb_b3full"
 SAME_SIZES = ("50m", "100m")  # the same-size control's sizes
@@ -39,6 +39,7 @@ def collect(rls, opd, ledger, teachers):
     rl, orig, ladder = {}, {}, {}
     for size in SIZES:
         rl[size], rl[size + "_grid"], rl[size + "_from"] = frontier(rls, "20m_5B_B3" if size == "20m" else f"{size}_fkl_B3")
+        rl[size + "_base"] = base_score(rls, "20m_5B_B3" if size == "20m" else f"{size}_fkl_B3")  # the page's point at zero compute
         if size != "20m":
             _, orig[size + "_grid"], orig[size + "_from"] = frontier(rls, f"{size}_5B_B3")
     for r in ledger["runs"]:
