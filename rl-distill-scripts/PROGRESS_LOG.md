@@ -401,8 +401,16 @@ where they live), results (numbers with units) and status. Dates and times are U
   - first RL numbers (02:55Z, validation on the band's 300 puzzles): the 10m on B1 at 1,024 rollouts per update and
     8e-5 from 52.5 to 81.8 at 1.3M rollouts; the 20m on B1 at 8,192 from 68.9 to 89.0 at 1.3M; the 20m on B3 from
     24.4 to 35.0 at 0.9M. Measured cost: 0.065 TFLOPs a rollout for the 10m, 0.11 (B1) to 0.16 (B3) for the 20m.
-- **Status (2026-12-21 02:30Z)**: the doubled SFT is done; the RL ladder is running: 30 of 84 pods (60 of 240 runs)
-  on 120 borrowed GPUs, the loop launches the rest. Next: the distillation driver and the pages for the new names. Earlier (14:00Z): round 23 (six bases), the
+  - loop 2 started 03:09:57Z (pid 1516729; loop 1 ended 03:09:41Z; the worktree `rl-distill-t5` fast-forwarded to
+    363ed70f in between). Its first pass launched the first distillation pods on dedicated GPUs at priority normal:
+    `chess-t5opd-b{1,2,3}-g0`, each the 20m's base into the 10m at 128 and at 32 prompts a step (queued at 03:19Z).
+  - RL pages (`reports/ladder_report.py --t5`, e24fe273, test `test_500_token_ladder_page`; `figs/t5/build_pages.sh`):
+    B1 https://claude.ai/artifact/FsnL829iLhdFGJ7y5MMed6 , B2 https://claude.ai/artifact/QGo7S2b41vpoEm96W5Kg4v , B3
+    https://claude.ai/artifact/1rHcYP73yUUk8XjpDo8Dfz . At 03:18Z a band has 20 runs training and 60 queued; B1's
+    frontier is 85.3 for the 10m at 3.5M rollouts and 91.6 for the 20m at 2M.
+- **Status (2026-12-21 03:20Z)**: the RL ladder is running: 30 of 84 pods (60 of 240 runs) on 120 borrowed GPUs, loop
+  2 launches the rest and the distillations; the first three distillation pods wait in the dedicated queue. Next: the
+  comparison page (`reports/opd_report.py`) for the new names, check-ins. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
