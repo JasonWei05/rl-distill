@@ -368,9 +368,17 @@ where they live), results (numbers with units) and status. Dates and times are U
     `/mnt/efs/jasonwei/figs/t5` (`BORROWED_CAP` 120, `OPD_DEDICATED` 16), ledger `t5_ladder.json` (code a43a8e70, 84
     pods, 240 runs). Canary 02:20Z: `t5_ladder.py --cap 8 --launch` -> `chess-t5-b1-p0`, `chess-t5-b2-p0` (the 10m at
     1,024 rollouts per update, both rates, two GPUs a run); the other pods follow once these train.
-- **Status (2026-12-21 02:25Z)**: the doubled SFT is done; the RL bases and the RL data are on S3; the RL canary (two
-  pods) is starting. Next: passes of `t5_ladder.py --cap 120` until the 84 pods are launched, the distillation driver
-  and the pages for the new names. Earlier (14:00Z): round 23 (six bases), the
+    Canary at 02:26Z (131k rollouts, 32 steps of 4,096): validation on the band's 300 puzzles from 0.530 / 0.542 at
+    step 1 to 0.717 / 0.730 on B1 (8e-5 / 1.13e-4) and from 0.354 / 0.358 to 0.459 / 0.493 on B2; thinking closed in
+    99.9% or more, response 520 to 528 tokens, strict equal to the score, about 11 s a step on two GPUs (12.5 hours
+    for the 16.8M rollouts). Released 02:28Z: a pass at `--cap 120` launched 28 more pods (30 pods, 120 GPUs, 60 runs:
+    the 10m's and 20m's standard-budget runs of the three bands). The rest launch as GPUs free up: `figs/t5/
+    pass_loop.sh` (setsid, pid 792270 at start, a pass every 10 minutes, cap from `figs/t5/BORROWED_CAP`, log
+    `figs/t5/pass.log`, stop with `touch figs/t5/STOP`; ends when the 84 pods are launched), run from the worktree
+    `/mnt/efs/jasonwei/rl-distill-t5` (branch `jiahaoz-t5-live` at c48225e3: not to be edited while the loop is alive).
+    Watcher: `figs/rnd/wait_any4.sh 'chess-t5-*' 110000 0 5`.
+- **Status (2026-12-21 02:30Z)**: the doubled SFT is done; the RL ladder is running: 30 of 84 pods (60 of 240 runs)
+  on 120 borrowed GPUs, the loop launches the rest. Next: the distillation driver and the pages for the new names. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
