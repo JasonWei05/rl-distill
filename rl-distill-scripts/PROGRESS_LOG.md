@@ -408,9 +408,32 @@ where they live), results (numbers with units) and status. Dates and times are U
     B1 https://claude.ai/artifact/FsnL829iLhdFGJ7y5MMed6 , B2 https://claude.ai/artifact/QGo7S2b41vpoEm96W5Kg4v , B3
     https://claude.ai/artifact/1rHcYP73yUUk8XjpDo8Dfz . At 03:18Z a band has 20 runs training and 60 queued; B1's
     frontier is 85.3 for the 10m at 3.5M rollouts and 91.6 for the 20m at 2M.
-- **Status (2026-12-21 03:20Z)**: the RL ladder is running: 30 of 84 pods (60 of 240 runs) on 120 borrowed GPUs, loop
-  2 launches the rest and the distillations; the first three distillation pods wait in the dedicated queue. Next: the
-  comparison page (`reports/opd_report.py`) for the new names, check-ins. Earlier (14:00Z): round 23 (six bases), the
+  - borrowed cap raised from 120 to 180 at 03:42Z (user; `figs/t5/BORROWED_CAP`); the next passes submitted 15 more
+    pods. From about 04:00Z the cluster's borrowed pool, not the cap, sets the pace: admitted pods are preempted back
+    to QUEUED (attempt stays 1) and resume from S3. The first pod done: `chess-t5-b1-p8` (the 20m at 4,096 rollouts
+    per update to 8.4M rollouts, two GPUs) in about 2.5 h.
+  - one run retried in place: `50m_t5_B1_b8x4_n16_lr8e-05_lv` (pod `chess-t5-b1-p16`) at 06:29:54Z, `CUDA error:
+    unspecified launch failure` in a validation's sampling at step 28 after 7 minutes; `pack.py` restarted it on the
+    same GPU from its checkpoint (`JOB_RETRY ... rc=1 try 1`). No run has failed.
+  - distillation: the three first pods were admitted at 04:54Z after 1 h 44 min in the dedicated queue. A 500-step
+    stage (two runs sharing a GPU, validations every 25 steps) takes 18 to 21 minutes. The 20m's base (68.9 / 48.2 /
+    24.4 on B1 / B2 / B3) into the 10m, validation pass@1 of best.json (not smoothed), 128 prompts a step: B1 52.4 ->
+    60.7 at step 425 (60.2 at 1,000, the second stage; no third: the best is not in the stage's last 200 steps), B2
+    35.4 -> 38.3 at 500 (the second stage is queued), B3 15.0 -> 16.4 at 175 (16.4 at 500; no second stage). At 32
+    prompts and half the rate: B1 58.9 at 675, B2 37.2 at 100, B3 16.7 at 25 (15.6 at 500). The reverse KL to the
+    teacher on the validation set falls slowly (B2 at 128: 0.090 -> 0.074 nats a token in 500 steps), entropy level.
+    `chess-t5opd-b1-g2` (the 50m's base into the 10m and the 20m) started at 05:37Z, was preempted after 50 steps and
+    is queued again; at 06:30Z 4 distillation pods are done and 9 queued.
+  - comparison pages (`reports/opd_report.py --t5`, accbea06, test `test_500_token_distillation_page`;
+    `figs/t5/build_opd_pages.sh`): B1 https://claude.ai/artifact/XUct3aMGWmcujHAHJMA4Rx , B2
+    https://claude.ai/artifact/HoV9RHqJwDgSiwkFoGeW2g , B3 https://claude.ai/artifact/UKRbP8vzW2eGAVhpz2Lfn7 .
+  - RL at 06:32Z, best validation pass@1 of a size's runs so far (start -> best; the 50m's and 100m's from their
+    small-batch runs only): B1 10m 52.2 -> 88.7, 20m 68.9 -> 94.4, 50m 84.9 -> 96.6, 100m 88.2 -> 94.5; B2 36.0 ->
+    68.3, 48.2 -> 80.5, 72.0 -> 88.9, 79.5 -> 86.4; B3 15.7 -> 34.6, 24.4 -> 47.7, 45.1 -> 61.5, 54.2 -> 61.6.
+- **Status (2026-12-21 06:45Z)**: the RL ladder is running: 62 of 84 pods submitted (32 running, 13 queued by the
+  cluster, 17 done) under the 180-GPU cap, loop 2 launches the rest and the distillations; distillation runs on the 16
+  dedicated GPUs only until every ladder pod is submitted (4 pods done, 9 queued). Next: check-ins, the pages rebuilt
+  at each. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
   more traces (the `sft` block comes from the dataset's config and `sft.py` overrides only the rate and dtype, so a
   10,000-step run needs a dataset built from a config with `max_steps` and `decay_steps` 10000, about 13 minutes of
