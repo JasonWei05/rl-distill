@@ -592,7 +592,9 @@ where they live), results (numbers with units) and status. Dates and times are U
     it stood at step 1,150 in both). Cause unknown (it stopped between the step-1,173 log and the step-1,175
     validation; no access to the process). Action: `scale-train cancel job job_dckh3niairqg07jk5in0` at 18:36:33Z
     (by ID); the supervisor saw CANCELED (external) at 18:36:58Z and relaunches the pod, the run resumes from its
-    12:03Z checkpoint. A background check reports whether it validates past step 1,175 this time.
+    12:03Z checkpoint. A background check reports whether it validates past step 1,175 this time. 18:43Z: it did (attempt 2,
+    validations at 1,175 / 1,200 / 1,225 / 1,250 within five minutes of the restart), so the hang is not
+    reproducible at that step.
     Within-RL-compute table unchanged but for B3's last two runs (10m 34.3 / 34.3 / 36.6 vs 34.4, 20m 46.6 / 47.7 /
     51.5 vs 47.5, 50m 67.0 x3 vs 70.2 at 1.0x / 1.1x / 1.2x).
 - **Status (2026-12-21 18:37Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (181 done, 1
