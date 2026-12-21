@@ -561,6 +561,18 @@ where they live), results (numbers with units) and status. Dates and times are U
     gate except the 50m and 100m on B3: told the user, students not exported, nothing further launched (options put
     to them: keep these starts; a small rate grid at the same shape, picking the closest as the math session did;
     more steps).
+  - 17:54Z, the user asked what the KL is and how to get closer (analysis only, nothing launched). Validation forward
+    KL per sampled token, step 0 -> 2,000: 20m 0.0915 -> 0.0301, 50m 0.1538 -> 0.0272, 100m 0.1864 -> 0.0257 nats
+    (top-token agreement 89.4 -> 92.9%, 86.8 -> 93.4%, 85.7 -> 93.5%; the student's cross-entropy on the 10m's
+    tokens 0.565 / 0.562 / 0.561 against the 10m's own 0.535). Over a response of about 525 sampled tokens that is
+    about 16 / 14 / 13.5 nats. The students' entropy on their own samples is 0.56 to 0.57 against the 10m's 0.53 to
+    0.54, their first-move accuracy 1.4 to 5.6 points lower (B1 63.1 | 58.6, 60.8, 61.6), thinking closed and calls
+    well-formed in 99.9% for all. The 12-15 runs (64 x 5,000 on 320,000 traces of the 20m) show the same early rise
+    at 4e-3 (and at 2.83e-3 for the 200m) and ended at the same level, 0.0275 / 0.0252 / 0.0251: 2.5x the updates
+    on about the same data bought no lower KL, and in both studies the larger the student the lower its KL. So
+    neither the rate nor the step count alone looks like the lever (this withdraws my rate-grid suggestion); more
+    fresh traces is the untested one. Proposed: 1,024,000 traces, batch 128, 8,000 steps, 5% warmup, cosine to
+    10%, the same rates, evaluated at 2,000 / 4,000 / 8,000 steps; awaiting the user's go.
 - **Status (2026-12-21 16:36Z)**: RL complete (240 of 240 runs, no failed run). Distillation: 182 pods (179 done, 3
   running), 268 of 271 runs finished, nothing due. Loop 2 alive. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
