@@ -715,8 +715,24 @@ where they live), results (numbers with units) and status. Dates and times are U
     steps 2,000, 4,000 and 8,000. Retest prepared: `figs/t5_fkl/retest_wd.py` (weight norms against the base, largest
     residual entry in fp32, validation KL) and `passk_8k.py` (pass@k, closed thinking, puzzles never solved). The
     start-matched ladder from the rescaled students keeps running meanwhile.
-- **Status (2026-12-21 22:57Z)**: main study complete. Start-matched B3: 15 of 20 ladder pods running, 5 queued;
-  distillation from the start-matched bases under way; loop 3 alive. Open with the user: redo the forward-KL step
+  - **12-22: devbox reboot at 00:59Z, recovered 03:13Z.** It killed loop 3, every supervisor and watcher, and wiped
+    /tmp (the pages' mirror re-syncs; the drivers and reports do not need /tmp/jw_chess/pylib; the old scratchpad's
+    helper scripts are gone). The cluster jobs ran on: 16 of the 20 start-matched ladder pods wrote their COMPLETE
+    markers during the outage (their 12-21 state.json files are stale). Supervisors re-attached to the four running
+    pods with ADOPT_JOB_ID (p5, p10, p11, p14; state dirs dated 20261222), loop 3 restarted (pid 516664), its first
+    pass launched the overdue distillations (pods chess-t5mopd-b3-g5 to g18). Ladder: 52 of 60 runs complete.
+  - **Weight decay 0.1 retest (pod `chess-t5fklwd-b` complete 03:05Z): fixed.** Weights against the base (median over
+    the projections and embeddings), 0.01 -> 0.1: 20m 1.73x -> 0.76x, 50m 1.71x -> 0.74x, 100m 1.68x -> 0.87x. Largest
+    residual entry (fp32; fp16's limit 65,504): 20m 16,517 -> 2,851 (base 5,487), 50m 63,942 to 69,061 -> 12,596 to
+    13,287 (base 15,132 to 16,000), 100m 48,027 to 55,281 -> 14,738 to 15,675 (base 10,463 to 12,573). The fp16
+    evaluations are clean without a rescale (the 50m closes its thinking in 99.96 to 99.98% of samples). The match
+    is 0.2 to 0.6 points looser: pass@1 on B1 / B2 / B3 20m 48.4 / 30.6 / 13.3, 50m 51.5 / 33.3 / 14.9, 100m 51.7 /
+    33.5 / 15.0 (0.01: 48.8 / 31.0 / 13.7, 52.0 / 33.3 / 15.1, 52.2 / 33.8 / 15.4; the 10m 52.6 / 35.3 / 15.7); KL
+    0.0249 / 0.0211 / 0.0186 (0.0228 / 0.0196 / 0.0177). 0.1 shrinks the weights below the base's (my estimate of the
+    level-holding value was too high; about 0.05 would hold them). Whether to swap the ladder's starts: the user's.
+- **Status (2026-12-22 03:17Z)**: main study complete. Start-matched B3 (rescaled 0.01 students): 52 of 60 RL runs
+  done, 4 pods running, distillation under way; loop 3 alive (restarted after the reboot). Weight-decay 0.1 students
+  trained and tested, not exported. Open with the user: redo the forward-KL step
   with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
