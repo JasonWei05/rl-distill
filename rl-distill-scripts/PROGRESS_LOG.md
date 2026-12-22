@@ -746,7 +746,7 @@ where they live), results (numbers with units) and status. Dates and times are U
     8e-5, 2,097,152 rollouts; smoothed 83.3 against a start of 88.2) are off the 500-token B1 page and its planned
     count (84 of 84), as the user decided through the math session; the RL run stays. The main study then counts 268
     distillations. The six B3 runs from the below-start 100m checkpoint are still shown (not decided).
-- **Status (2026-12-22 03:41Z)**: main study complete. Start-matched: version t5w (weight decay 0.1; B2, B3) launching
+- **Status (2026-12-22 04:51Z)**: main study complete. Start-matched: version t5m (B3) RL complete 60 of 60 (frontier ends 20m 38.5 / 50m 45.3 / 100m 41.5 against the 10m's 34.4), distillation 55 of 94 done; version t5w (weight decay 0.1; B2, B3) all 40 pods submitted, 10 running (the 20m), 30 queued. Loop 4 alive; cron 2 h check-in.
   under loop 4; version t5m (B3) 52 of 60 RL runs done, distillation under way. Cron 2 h check-in. Open with the user: redo the forward-KL step
   with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
@@ -6602,3 +6602,9 @@ deleted; `checkpoints/tailrl-text-maze` 375 GB → 3.5 GB, every evaluated check
 
 The Qwen3 / Gemma math log, with the pre-fork entries this file used to repeat, is `rl-distill-scripts/PROGRESS_LOG.md`
 on branch `main` (this branch forked from `main` at `53dd501c` on 2026-10-27).
+
+### 2026-12-22 04:51Z check-in (start-matched, both versions)
+- Health: loop 4 alive (one), no JOB_FAILED / JOB_RETRY / SYNC_FAILED; every running pod's GPUs busy.
+- t5m (B3, rescaled students): all 20 RL pods COMPLETE (60 runs). Frontier ends: 20m 38.5 at 1.21M TFLOPs (10m own RL at equal compute 33.9), 50m 45.3 at 1.48M, 100m 41.5 at 1.41M (10m end 34.4 at 1.27M). Main-study B3 ends from the original bases were 47.5 / 70.2 / 73.3. Distillation 55 of 94 done, pods g14, g20..g29 running; within the student's RL compute: 10m 29.6 vs 34.4, 20m 34.0 vs 38.5.
+- t5w (B2 + B3, weight decay 0.1): 40 of 40 ladder pods submitted, 10 running (all 20m), 30 queued for borrowed GPUs. 20m so far: B2 62.8 at 315k TFLOPs (10m 61.7), B3 29.4 at 354k (10m 28.1). Base-teacher distillations (2 per band) done, at the start level.
+- Pages: t5m updated; t5w created: B2 ladder claude.ai/artifact/1ozUedcWZcBiFQMEcJApAx, B3 ladder NqzyCgw3FT6CANHcCMA1ib, B2 comparison HKkCLVsv9TVTnm2Eu5Nv5q, B3 comparison JLvQM4jaHXcsisUbreViW3. Helpers outside git: figs/t5w/wrap_pages.py (full-document wrap for publish_files), checkin_tab.py, checkin_steps.json (hang-guard record).
