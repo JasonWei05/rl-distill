@@ -730,9 +730,24 @@ where they live), results (numbers with units) and status. Dates and times are U
     33.5 / 15.0 (0.01: 48.8 / 31.0 / 13.7, 52.0 / 33.3 / 15.1, 52.2 / 33.8 / 15.4; the 10m 52.6 / 35.3 / 15.7); KL
     0.0249 / 0.0211 / 0.0186 (0.0228 / 0.0196 / 0.0177). 0.1 shrinks the weights below the base's (my estimate of the
     level-holding value was too high; about 0.05 would hold them). Whether to swap the ladder's starts: the user's.
-- **Status (2026-12-22 03:17Z)**: main study complete. Start-matched B3 (rescaled 0.01 students): 52 of 60 RL runs
-  done, 4 pods running, distillation under way; loop 3 alive (restarted after the reboot). Weight-decay 0.1 students
-  trained and tested, not exported. Open with the user: redo the forward-KL step
+  - **Start-matched RL vs distillation from the weight-decay 0.1 students, B2 and B3, launched 03:38Z** (user go,
+    verbatim: "ok let's start the rl vs distill again for these new models. let's do it for both B2 and B3"; on the
+    weights: "slightly smaller is fine"). Students exported as trained, no rescale: `chess/bases/fklt5wd_10m_{20m,50m,
+    100m}` (`figs/t5_fkl/export_wd.sh`). Code 6c19e9a1: `t5_ladder.py --matched --word t5w` (120 runs
+    `<size>_t5w_<BAND>_...`, 40 pods `chess-t5w-<band>-p<k>`, 160 GPUs), `rnd_opd.py --t5 --matched` reads the word
+    from the ledger (pairs `opd_t5w<band>_...`, pods `chess-t5wopd-<band>-g<k>`), the reports likewise. Tests: 314
+    passed over the plan, driver, report and fkl files; `test_sft_on_320k_traces_outside_the_rl_sets` fails for an
+    unrelated reason (the `chess` Python module lived in /tmp/jw_chess/pylib, wiped by the reboot). State dir
+    `/mnt/efs/jasonwei/figs/t5w`; loop `pass_loop4.sh` (pid 722810, stop file STOP4) replaced loop 3 (ended 03:35Z)
+    and also runs the first version's remaining distillation passes (figs/t5m), one borrowed cap of 180 for both.
+    First pass: 39 of 40 ladder pods submitted (5 running, 34 queued at 03:41Z). The first version (rescaled 0.01
+    students, B3) keeps running to its end as a second version.
+  - `opd_report.py` `T5_DROPPED`: the three distillations from B1's degraded 100m checkpoint (128 rollouts an update,
+    8e-5, 2,097,152 rollouts; smoothed 83.3 against a start of 88.2) are off the 500-token B1 page and its planned
+    count (84 of 84), as the user decided through the math session; the RL run stays. The main study then counts 268
+    distillations. The six B3 runs from the below-start 100m checkpoint are still shown (not decided).
+- **Status (2026-12-22 03:41Z)**: main study complete. Start-matched: version t5w (weight decay 0.1; B2, B3) launching
+  under loop 4; version t5m (B3) 52 of 60 RL runs done, distillation under way. Cron 2 h check-in. Open with the user: redo the forward-KL step
   with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
   40,000-trace ablation (24 runs) and the 18 SFT runs on 320,000 traces are all done. Not run and not approved: a second pass or
