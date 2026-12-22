@@ -746,7 +746,7 @@ where they live), results (numbers with units) and status. Dates and times are U
     8e-5, 2,097,152 rollouts; smoothed 83.3 against a start of 88.2) are off the 500-token B1 page and its planned
     count (84 of 84), as the user decided through the math session; the RL run stays. The main study then counts 268
     distillations. The six B3 runs from the below-start 100m checkpoint are still shown (not decided).
-- **Status (2026-12-22 18:50Z): t5m COMPLETE; t5w RL COMPLETE (120 of 120), distillation 184 of 188 planned runs done (B2 89/92, B3 95/96), 2 pods running (b2-g51, b3-g46). Loop 4 alive; cron 2 h check-in.**
+- **Status (2026-12-22 20:50Z): 500-token start-matched studies COMPLETE: t5m (B3) 60 RL runs + 94 distillations; t5w (B2, B3) 120 RL runs + 188 distillations. STOP4 touched 20:50Z (loop 4 ends at its next pass); cron deleted. Nothing running.**
   under loop 4; version t5m (B3) 52 of 60 RL runs done, distillation under way. Cron 2 h check-in. Open with the user: redo the forward-KL step
   with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
@@ -6651,3 +6651,9 @@ on branch `main` (this branch forked from `main` at `53dd501c` on 2026-10-27).
 - t5w distillation: B2 89 of 92, B3 95 of 96.
 - Within the student's RL compute (1.0 / 1.1 / 1.2x) vs own RL: B2 10m 67.5 vs 69.7; 20m 67.2 / 69.3 / 71.5 vs 71.1; 50m 73.5 vs 77.1. B3 10m 33.8 vs 34.4; 20m 32.4 / 38.9 / 38.9 vs 36.8; 50m 39.1 vs 44.1.
 - Four t5w pages rebuilt and updated.
+
+### 2026-12-22 20:50Z final check-in: start-matched t5w / t5m COMPLETE
+- All 204 pods Completed; 0 JOB_FAILED / JOB_RETRY / SYNC_FAILED over the whole run. t5w distillation B2 92 of 92, B3 96 of 96. `touch figs/t5w/STOP4` at 20:50Z; check-in cron deleted.
+- t5w RL (start -> best): B2 20m 30.2 -> 71.1, 50m 33.4 -> 77.1, 100m 33.7 -> 73.4 (10m 35.6 -> 69.7); B3 20m 13.6 -> 36.8, 50m 14.9 -> 44.1, 100m 15.5 -> 39.8 (10m 15.4 -> 34.4).
+- Within the student's RL compute (1.0 / 1.1 / 1.2x) vs own RL: B2 10m 67.5 vs 69.7; 20m 67.2 / 69.3 / 71.5 vs 71.1; 50m 73.5 vs 77.1. B3 10m 33.8 vs 34.4; 20m 32.4 / 38.9 / 38.9 vs 36.8; 50m 39.1 / 39.2 / 39.2 vs 44.1.
+- Four t5w pages rebuilt and updated (final).
