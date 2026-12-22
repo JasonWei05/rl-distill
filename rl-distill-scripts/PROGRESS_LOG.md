@@ -746,7 +746,7 @@ where they live), results (numbers with units) and status. Dates and times are U
     8e-5, 2,097,152 rollouts; smoothed 83.3 against a start of 88.2) are off the 500-token B1 page and its planned
     count (84 of 84), as the user decided through the math session; the RL run stays. The main study then counts 268
     distillations. The six B3 runs from the below-start 100m checkpoint are still shown (not decided).
-- **Status (2026-12-22 14:50Z)**: main study complete. Start-matched: version t5m (B3) COMPLETE; version t5w (weight decay 0.1; B2, B3) 108 of 120 RL runs done (33 of 40 pods complete, 7 running, none queued); distillation 110 of 151 planned runs done. Loop 4 alive; cron 2 h check-in.
+- **Status (2026-12-22 16:50Z)**: main study complete. Start-matched: version t5m (B3) COMPLETE; version t5w (weight decay 0.1; B2, B3) RL COMPLETE (120 of 120), distillation 159 of 188 planned runs done, 8 pods running. Loop 4 alive; cron 2 h check-in.
   under loop 4; version t5m (B3) 52 of 60 RL runs done, distillation under way. Cron 2 h check-in. Open with the user: redo the forward-KL step
   with a larger weight decay (offered), the new accounting on the older studies' pages, RL on dedicated GPUs. Next: check-ins until the distillation stages finish,
   the six pages rebuilt at each, then stop the loop (touch figs/t5/STOP2) and write the final summary. Earlier (14:00Z): round 23 (six bases), the
@@ -6637,5 +6637,11 @@ on branch `main` (this branch forked from `main` at `53dd501c` on 2026-10-27).
 - Health: loop 4 alive (one), no JOB_FAILED / JOB_RETRY / SYNC_FAILED; no run stalled since 12:50Z. RL pods 33 complete, 7 running (12 runs: small-batch 50m and 100m), 0 queued; 12 distillation pods running.
 - RL so far: B2 20m 71.1 (20 of 20), 50m 77.1 (16), 100m 73.4 (18) vs the 10m's 69.7; B3 20m 36.8 (20), 50m 44.1 (19), 100m 39.8 (15) vs 34.4. Batch-1 runs of the 50m / 100m fall below the start (as in the main study).
 - Distillation: B2 52 of 74 planned done, B3 58 of 77. Within the student's RL compute so far: B2 10m 55.6 vs 69.7, 20m 58.0 vs 71.1, 50m 59.3 vs 77.1; B3 10m 22.6 vs 34.4, 20m 24.2 vs 36.8, 50m 21.7 vs 44.1 (late teachers still to come).
+- Four t5w pages updated.
+
+### 2026-12-22 16:50Z check-in (start-matched t5w)
+- Health: loop 4 alive (one), no JOB_FAILED / JOB_RETRY / SYNC_FAILED; no stalled run. **t5w RL COMPLETE**: 40 of 40 pods, 120 runs.
+- RL frontier ends: B2 20m 71.1 / 50m 77.1 / 100m 73.4 (10m 69.7); B3 20m 36.8 / 50m 44.1 / 100m 39.8 (10m 34.4).
+- Distillation: B2 79 of 92 done, B3 80 of 96; 8 pods running. Within the student's RL compute (1.0x / 1.1x / 1.2x): B2 10m 66.5 vs 69.7, 20m 64.0 / 66.8 / 68.5 vs 71.1, 50m 72.3 vs 77.1; B3 10m 33.8 vs 34.4, 20m 31.7 / 37.1 / 37.1 vs 36.8, 50m 37.9 vs 44.1.
 - Four t5w pages updated.
 
