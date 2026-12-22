@@ -44,7 +44,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from drivers.pick_teachers import picks
-from drivers.rnd_opd import LR, STUDENTS as RND_STUDENTS, T5, T5M, T5_SIZES, T5_STUDENTS, data_of, mbs, rate
+from drivers.rnd_opd import LR, STUDENTS as RND_STUDENTS, T5, T5M, T5W, T5_SIZES, T5_STUDENTS, data_of, mbs, rate
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, TEACHERS, opd_name
 from plans.rl_scale_plan import N, RND_FIRST, RND_KP, RND_LOW, RND_TOP, T5_FIRST, T5_TOP, rnd_in_range, with_reruns
 from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
@@ -77,9 +77,9 @@ def rl_frontiers(band, rls, prefix=rl_prefix, runs=None):
     500-token ladders' sizes are rnd_opd.T5_SIZES. runs: {size: its run names} instead of the prefix's runs, for the
     sizes it holds (a ladder with reruns)."""
     out = {}
-    for size in T5_SIZES if prefix in (t5_prefix, t5m_prefix) else SIZES:
+    for size in T5_SIZES if prefix in (t5_prefix, t5m_prefix, t5w_prefix) else SIZES:
         rates = B1_RATES.get(size) if band == "b1" and prefix is rl_prefix else None
-        top = None if prefix in (rl_prefix, t5_prefix, t5m_prefix) else N * RND_TOP[size]
+        top = None if prefix in (rl_prefix, t5_prefix, t5m_prefix, t5w_prefix) else N * RND_TOP[size]
         out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4, top=top,
                                                                       names=(runs or {}).get(size))
         out[size + "_base"] = base_score(rls, prefix(band, size), (runs or {}).get(size))
@@ -169,9 +169,32 @@ def within(caps, rl, runs, sizes):
     return out
 
 
+# The 500-token comparison's teacher checkpoints whose distillations are not shown or counted (user, 2026-12-22): on B1
+# the 100m's run at 128 rollouts an update and 8e-5 at its end, a degraded checkpoint (smoothed 83.3, below its start
+# 88.2) that won the highest compute bin unopposed. (teacher size, rollouts an update, rate, rollouts.) The RL run stays.
+T5_DROPPED = {"b1": {("100m", 128, 8e-05, 2097152)}}
+
+
+def cell_of(run):
+    """(rollouts per update, rate) of an RL run's name."""
+    p, n, lr = re.search(r"_b(\d+)x4_n(\d+)_lr([0-9.e-]+)_", run).groups()
+    return int(p) * int(n), float(lr)
+
+
 def t5m_prefix(band, size):
     """What the band's 500-token start-matched ladder run names of a size start with: the 10m's are its 500-token ladder's."""
     return t5_prefix(band, size) if size == "10m" else f"{size}_t5m_{band.upper()}"
+
+
+def t5w_prefix(band, size):
+    """t5m_prefix for the weight-decay 0.1 students' ladder (<size>_t5w_<BAND>_...)."""
+    return t5_prefix(band, size) if size == "10m" else f"{size}_t5w_{band.upper()}"
+
+
+T5_WD_START = (" <b>Start-matched:</b> the 20M, 50M and 100M start RL from students of the 10M (each fine-tuned base distilled into the "
+               "10M's behaviour with the forward KL on 1,024,000 samples of the 10M, at pretraining's weight decay 0.1 so that the "
+               "weights do not grow: chess/bases/fklt5wd_10m_&lt;size&gt;), so every size starts near the 10M's score; the 10M's "
+               "line is its 500-token ladder.")
 
 
 # The 500-token page's wording (--t5; index: --matched, the start-matched comparison's page).
@@ -201,6 +224,8 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False):
     run was run again are left out. t5: the 500-token comparison (ladder: t5_ladder.py's ledger; the runs of rnd_opd.py
     --t5)."""
     kind, prefix = ((T5M, t5m_prefix) if matched else (T5, t5_prefix)) if t5 else ("rndfkl", rndfkl_prefix) if matched else ("rnd", rnd_prefix)
+    if t5 and matched and ladder.get("word") == T5W:
+        kind, prefix = T5W, t5w_prefix
     data, students, first = data_of(kind, band), T5_STUDENTS if t5 else RND_STUDENTS, T5_FIRST if t5 else RND_FIRST
     in_range = (lambda size, b: b <= T5_TOP[size]) if t5 else rnd_in_range
     kinds = (kind, RND_KP[kind]) if reruns else (kind,)
@@ -233,6 +258,9 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False):
         if stem not in latest or r["target"] > latest[stem]["target"]:
             latest[stem] = r
     sizes = {r["size"] for r in planned}
+    dropped = T5_DROPPED.get(band, ()) if kind == T5 else ()  # teacher checkpoints left off the page, with their distillations
+    latest = {k: r for k, r in latest.items() if (r["teacher"], r["tB"], r["tlr"], r["tr"]) not in dropped}
+    teachers = {t: [p for p in ps if p[0] == "BASE" or (t, *cell_of(p[0]), p[1]) not in dropped] for t, ps in teachers.items()}
     page = {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
             "rl": rl_frontiers(band, rls, prefix, {s: [r["run"] for r in planned if r["size"] == s] for s in sizes} if reruns else None),
             "runs": [{k: v for k, v in r.items() if k != "cell"} for r in latest.values()],
@@ -260,8 +288,11 @@ def main(argv=None):
     ap.add_argument("--no-sync", action="store_true", help="build from the mirror as it is")
     a = ap.parse_args(argv)
     if a.t5:
-        page = rnd_page(a.band, json.load(open(a.ladder)), a.cache, not a.no_sync, matched=a.matched, t5=True)
+        ledger = json.load(open(a.ladder))
+        page = rnd_page(a.band, ledger, a.cache, not a.no_sync, matched=a.matched, t5=True)
         text = {k: v[a.matched] for k, v in T5_TEXT.items()}  # before BAND: the title names the band
+        if a.matched and ledger.get("word") == T5W:
+            text.update(START=T5_WD_START, TITLE="500-token start-matched (weight decay 0.1) RL vs distillation __BAND__")
         write_page("opd_report.html", a.html, page, "t5", **text, BAND=a.band.upper(), BANDL=a.band)
         print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
         return

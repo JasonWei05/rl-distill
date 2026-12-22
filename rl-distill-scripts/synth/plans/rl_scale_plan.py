@@ -717,19 +717,24 @@ def t5_plans(band):
 # fklt5_10m_<size>. Their ladder is the band's 500-token ladder from those bases (t5m of t5_job), runs
 # <size>_t5m_<BAND>_... on the same data. The 10m is not distilled: its ladder is the 500-token one.
 T5M_SIZES = ("20m", "50m", "100m")
+# The start-matched students, by the word in their runs' names. t5m: fkl.py's weight decay 0.01, the weights grown 1.7x
+# and rescaled for fp16. t5w (user 2026-12-22: "start the rl vs distill again for these new models ... for both B2 and
+# B3"): the same distillation with pretraining's weight decay, 0.1 (fkl.py --weight-decay): no growth (weights 0.74 to
+# 0.87x their bases'), no rescale, fp16-safe as trained.
+T5M_BASES = {"t5m": "chess/bases/fklt5_10m_{}", "t5w": "chess/bases/fklt5wd_10m_{}"}
 
 
-def t5m_base(size):
+def t5m_base(size, word="t5m"):
     """The size's start-matched base: the forward-KL student of the 500-token 10m base; for the 10m, that base."""
-    return t5_base(size) if size == "10m" else f"chess/bases/fklt5_10m_{size}"
+    return t5_base(size) if size == "10m" else T5M_BASES[word].format(size)
 
 
-def t5m(job, size, band):
+def t5m(job, size, band, word="t5m"):
     """A 500-token ladder job of the size (t5_job) as the start-matched ladder's: from the size's start-matched base,
-    the run named <size>_t5m_<BAND>_... (its run dir, --out and W&B id)."""
+    the run named <size>_<word>_<BAND>_... (its run dir, --out and W&B id)."""
     assert size in T5M_SIZES, size
-    old, new = f"{size}_t5_{band.upper()}_", f"{size}_t5m_{band.upper()}_"
-    return json.loads(json.dumps(job).replace(t5_base(size), t5m_base(size)).replace(old, new))
+    old, new = f"{size}_t5_{band.upper()}_", f"{size}_{word}_{band.upper()}_"
+    return json.loads(json.dumps(job).replace(t5_base(size), t5m_base(size, word)).replace(old, new))
 
 
 def t5m_runs(band):

@@ -1295,6 +1295,21 @@ def test_t5_ladder_matched_runs_from_the_start_matched_bases(d, world, capsys):
     assert json.load(open(launched[0]["path"])) == next(p["plan"] for p in packed if p["tag"] == launched[0]["tag"])
     with pytest.raises(SystemExit, match="is a start-matched ladder's ledger"):
         T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b3", "--launch"])
+    with pytest.raises(SystemExit, match="is the t5m ladder's ledger, not t5w's"):
+        T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b3", "--matched", "--word", "t5w", "--launch"])
+
+
+def test_t5_ladder_matched_word_t5w(d, world):
+    """--matched --word t5w: the weight-decay 0.1 students' ladder: runs <size>_t5w_<BAND>_... from
+    chess/bases/fklt5wd_10m_<size>, pods chess-t5w-<band>-p<k>, the ledger records the word."""
+    world.s3 |= {f"{paths.S3}/data/chess_rl5_{b}/meta.json" for b in ("b2", "b3")} | {f"{paths.S3}/chess/bases/fklt5wd_10m_{s}/config.json" for s in P.T5M_SIZES}
+    T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b2", "b3", "--matched", "--word", "t5w", "--cap", "8", "--launch"])
+    ledger = json.load(open(f"{d}/t5_ladder.json"))
+    rows = [r for p in ledger["pods"] for r in p["rows"]]
+    assert (ledger["matched"], ledger["word"], len(rows)) == (True, "t5w", 120) and all("_t5w_B" in r["run"] for r in rows)
+    assert [p["tag"] for p in ledger["pods"]][:2] == ["chess-t5w-b2-p0", "chess-t5w-b3-p0"] and [x["TAG"] for x in world.launched] == ["chess-t5w-b2-p0", "chess-t5w-b3-p0"]
+    plan = json.load(open(ledger["pods"][0]["path"]))
+    assert all(j["inputs"] == [f"chess/bases/fklt5wd_10m_{j['run'].rsplit('/', 1)[1].split('_')[0]}"] for j in plan["jobs"])
 
 
 def test_t5_ladder_passes_keep_to_the_cap_and_wait_for_bases_and_data(d, world, tmp_path, capsys):

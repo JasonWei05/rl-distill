@@ -61,7 +61,8 @@ every band by default.
 ledger: the teachers are the picks of its 20m, 50m and 100m runs (<size>_t5m_<BAND>_...) and, as each size's base
 teacher, its start-matched base (rl_scale_plan.t5m_base: the forward-KL student of the 10m); the students are the
 start-matched bases of the smaller sizes (the 10m's is its own 500-token base). The same recipe, batches and stages
-as --t5; pairs opd_t5m<band>_..., pods chess-t5mopd-<band>-g<k>. Its state dir is its own.
+as --t5; pairs opd_t5m<band>_..., pods chess-t5mopd-<band>-g<k>. Its state dir is its own. A ledger with "word": "t5w"
+(t5_ladder.py --matched --word t5w: the weight-decay 0.1 students): pairs opd_t5w<band>_..., pods chess-t5wopd-...
 
     python drivers/rnd_opd.py --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32]
         [--dedicated 0] [--also LEDGER.jsonl] [--no-sync] [--matched | --t5] [--rerun LEDGER ...] [--earlier LEDGER ...] [--launch]
@@ -102,9 +103,9 @@ SMALL_X = {"20m": 2, "50m": 2, "100m": 0.25}  # the rate over OPD_LR at the stud
 BASES = {"rnd": rnd_base, "rndfkl": rndfkl_base}  # kind (the ladder's run-name word): a size's base; rndfkl: --matched
 BASES.update({RND_KP[kind]: base for kind, base in list(BASES.items())})  # --rerun: the reruns' word names the pairs
 # --t5, the 500-token ladders: the 10m joins below the 20m (at the 20m's rates and memory settings) and the 200m is gone
-T5, T5M = "t5", "t5m"  # the ladder's run-name word; t5m: --t5 --matched, the start-matched one
-BASES.update({T5: t5_base, T5M: t5m_base})
-T5_KINDS = (T5, T5M)
+T5, T5M, T5W = "t5", "t5m", "t5w"  # the ladder's run-name word; t5m, t5w: --t5 --matched, the start-matched ones
+BASES.update({T5: t5_base, T5M: t5m_base, T5W: lambda size: t5m_base(size, T5W)})
+T5_KINDS = (T5, T5M, T5W)
 T5_SIZES, T5_STUDENTS = tuple(T5_LRS), {"20m": ("10m",), "50m": ("10m", "20m"), "100m": ("10m", "20m", "50m")}
 T5_SMALL_MB = {"10m": 32, "20m": 32, "50m": 16}  # the student's smaller batch (prompts a step), each tested before at 2x
 SMALL_X["10m"] = SMALL_X["20m"]
@@ -243,14 +244,14 @@ def main(argv=None):
         ap.error(f"--ladder {a.ladder} is {'' if ladder.get('matched') else 'not '}a start-matched ladder's ledger")
     if a.earlier and not a.rerun:
         ap.error("--earlier is --rerun's")
-    t5 = all("_t5_" in row["run"] or "_t5m_" in row["run"] for pod in ladder["pods"] for row in pod["rows"])
+    t5 = all(any(f"_{k}_" in row["run"] for k in T5_KINDS) for pod in ladder["pods"] for row in pod["rows"])
     if a.t5 != t5 or (a.t5 and a.rerun):
         ap.error(f"--ladder {a.ladder} is {'' if t5 else 'not '}a 500-token ladder's ledger (--t5, without --rerun)")
     a.bands = a.bands or list(RND_BANDS if a.t5 else RND_BANDS[:2])
     reruns = [read_json(name) for name in a.rerun]
     if any(not r.get("rerun") or bool(r.get("matched")) != a.matched for r in reruns):
         ap.error(f"--rerun: not all are {'start-matched' if a.matched else 'rounded-law'} ladders' rerun ledgers")
-    kind = (T5M if a.matched else T5) if a.t5 else "rndfkl" if a.matched else "rnd"
+    kind = (ladder.get("word", T5M) if a.matched else T5) if a.t5 else "rndfkl" if a.matched else "rnd"
     earlier = {run for name in a.earlier for run in read_json(name)["runs"]}
     if reruns:
         ladder = with_reruns(ladder, reruns)  # the reruns' pods count towards the cap as the ladder's do

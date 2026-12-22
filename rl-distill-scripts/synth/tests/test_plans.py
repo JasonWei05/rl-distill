@@ -978,6 +978,9 @@ def test_the_500_token_start_matched_ladder():
         assert "cot320k4x2" not in json.dumps(j) and "_t5_" not in json.dumps(j)
     with pytest.raises(AssertionError):
         P.t5m(P.t5_job("10m", "b3", 32, 8e-5), "10m", "b3")
+    w = P.t5m(P.t5_job("50m", "b2", 64, 8e-5), "50m", "b2", "t5w")  # the weight-decay 0.1 students: their own bases and word
+    assert w["run"] == "runs/chess_rl5_b2/rls/50m_t5w_B2_b4x4_n16_lr8e-05_lv" and w["inputs"] == ["chess/bases/fklt5wd_10m_50m"] == [P.t5m_base("50m", "t5w")]
+    assert "_t5m_" not in json.dumps(w) and "fklt5_10m" not in json.dumps(w) and P.t5m_base("10m", "t5w") == P.t5_base("10m")
 
 
 def test_sft_twice_as_long_on_two_traces_a_puzzle(tmp_path, monkeypatch):

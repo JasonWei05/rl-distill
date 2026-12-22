@@ -345,8 +345,9 @@ def main(argv=None):
                 "old": {s: [p[:2] for p in own[s]["frontier"]] for s in SIZES if s != "20m" and own[s]["frontier"]}}
     elif a.t5 and a.matched:
         in_range, sizes = (lambda size, b: b <= T5_TOP[size]), tuple(T5_LRS)
-        root = mirror(a.cache, f"chess_rl5_{a.band}", "rls", [f"*_{w}_{a.band.upper()}_*" for w in ("t5m", "t5")], sync=not a.no_sync)
-        mine, ref = matched_ledgers(json.load(open(a.matched)), ledger, a.band, in_range, "10m")
+        matched = json.load(open(a.matched))
+        root = mirror(a.cache, f"chess_rl5_{a.band}", "rls", [f"*_{w}_{a.band.upper()}_*" for w in (matched.get("word", "t5m"), "t5")], sync=not a.no_sync)
+        mine, ref = matched_ledgers(matched, ledger, a.band, in_range, "10m")
         own = collect(a.band, ref, root, rnd=True, sizes=sizes)["sizes"]
         data = {**collect(a.band, mine, root, a.supervisors, rnd=True, sizes=sizes),
                 "old": {s: [p[:2] for p in own[s]["frontier"]] for s in sizes if s != "10m" and own[s]["frontier"]}}
@@ -367,6 +368,11 @@ def main(argv=None):
                     LEDE="the 10M, 20M, 50M and 100M pretrained on 500 tokens per parameter and fine-tuned on half-length traces")
         if a.matched:
             text.update(T5_MATCHED_TEXT)
+            if json.load(open(a.matched)).get("word") == "t5w":
+                text.update(TITLE="500-token start-matched (weight decay 0.1) RL __BAND__", START=text["START"].replace(
+                    "then rescaled by a factor of four along an exact symmetry of the network so that half-precision sampling stays in range "
+                    "(chess/bases/fklt5_10m_&lt;size&gt;)", "with pretraining's weight decay 0.1 so that the weights do not grow "
+                    "(chess/bases/fklt5wd_10m_&lt;size&gt;)"))
     write_page("ladder_report.html", a.html, data, "t5" if a.t5 else "rnd" if a.rnd else "b1" if a.band == "b1" else "band", **text, BANDL=a.band,
                BAND=a.band.upper(), GAMES2022=RND_GAMES2022[a.band == "b3"], CAPACITY=RND_CAPACITY[a.band == "b3"])
     print("\n".join(status(data)))

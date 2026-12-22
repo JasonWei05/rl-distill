@@ -879,6 +879,11 @@ def test_rnd_opd_t5_matched_passes(d, world, tmp_path, capsys):
             RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", str(ladder), "--cache", cache, *bad])
     with pytest.raises(SystemExit):  # and a 500-token ladder's ledger is not --matched's
         RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", t5_ladder(tmp_path)[0], "--cache", cache, "--t5", "--matched"])
+    # a ledger with the word t5w (the weight-decay 0.1 students): its own pairs, bases and pods
+    j = RO.job("b2", "100m", "BASE", 0, "50m", 500, kind="t5w")
+    assert j["run"] == "runs/chess_rl5_b2/opd/opd_t5wb2_100m_base_to_50m_rkl4x_s500" and j["inputs"] == ["chess/bases/fklt5wd_10m_50m", "chess/bases/fklt5wd_10m_100m"]
+    assert RO.job("b2", "20m", "BASE", 0, "10m", 500, kind="t5w")["inputs"] == ["chess/bases/cot320k4x2_10m@10000", "chess/bases/fklt5wd_10m_20m"]
+    assert RO.mbs("100m", "BASE", "50m", "t5w") == (128, 16)
 
 
 def test_rnd_opd_t5_passes(d, world, tmp_path, capsys):

@@ -8,6 +8,8 @@ chess-t5-<band>-p<k>, every pod on borrowed capacity.
 --matched (user 2026-12-21): the start-matched ladder instead: rl_scale_plan.t5m_runs' runs, the 20m, 50m and 100m from
 their start-matched bases (t5m_base: forward-KL students of the 10m), named <size>_t5m_<BAND>_..., on the same data and
 with the same flags and packing; pods chess-t5m-<band>-p<k>. Its state dir is its own; the ledger says "matched".
+--word t5w (with --matched): the students distilled with weight decay 0.1 instead (rl_scale_plan.T5M_BASES), runs
+<size>_t5w_<BAND>_..., pods chess-t5w-<band>-p<k>; the ledger records the word.
 
     python drivers/t5_ladder.py --state-dir DIR --code-ref SHA [--bands b1 b2 b3] [--matched] [--cap 120] [--also LEDGER.jsonl] [--launch]
 
@@ -45,13 +47,13 @@ def hours(size, rollouts, budget):
     return HPM[size] * (budget + 0.5 * nval * 300 * 32) / 2 ** 20 * (1.5 if rollouts <= 128 else 1.0)
 
 
-def rows(band, matched=False):
+def rows(band, matched=False, word="t5m"):
     """A band's runs, each with band, gpus, h (estimated wall hours), its job without the startup test and its ledger row.
     matched: the start-matched ladder's (rl_scale_plan.t5m)."""
     out = []
     for size, b, lr in P.t5m_runs(band) if matched else P.t5_runs(band):
         j, budget = P.t5_job(size, band, b, lr), P.t5_budget(size, b)
-        j = P.t5m(j, size, band) if matched else j
+        j = P.t5m(j, size, band, word) if matched else j
         gpus = 2 if size in TWO and budget == P.T5_BUDGET[size] else 1
         c = [*j["cmds"][1], *(["--gpus", "2"] if gpus == 2 else [])]
         out.append({"band": band, "gpus": gpus, "h": hours(size, b, budget) / (TWO_SPEED if gpus == 2 else 1),
@@ -61,23 +63,23 @@ def rows(band, matched=False):
     return out
 
 
-def pack(d, band, matched=False):
+def pack(d, band, matched=False, word="t5m"):
     """One band's pods in launch order: its two-GPU runs two to a pod, then its other runs four to a pod, each kind
     longest first; pods chess-t5-<band>-p<k> (matched: chess-t5m-<band>-p<k>)."""
-    packed, rs = [], rows(band, matched)
+    packed, rs = [], rows(band, matched, word)
     for gpus in (2, 1):
         kind = sorted((r for r in rs if r["gpus"] == gpus), key=lambda r: -r["h"])
         for i in range(0, len(kind), K.GPUS // gpus):
-            g, tag = kind[i:i + K.GPUS // gpus], f"chess-{'t5m' if matched else 't5'}-{band}-p{len(packed)}"
+            g, tag = kind[i:i + K.GPUS // gpus], f"chess-{word if matched else 't5'}-{band}-p{len(packed)}"
             packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": sum(r["gpus"] for r in g),
                            "h": round(max(r["h"] for r in g), 1), "plan": {"data": [P.t5_data(band)], "jobs": [r["job"] for r in g]},
                            "rows": [r["row"] for r in g]})
     return packed
 
 
-def ladder(d, bands, matched=False):
+def ladder(d, bands, matched=False, word="t5m"):
     """The pods in launch order: the bands in turn, a band's pods longest first."""
-    return [pod for turn in itertools.zip_longest(*(pack(d, band, matched) for band in bands)) for pod in turn if pod]
+    return [pod for turn in itertools.zip_longest(*(pack(d, band, matched, word) for band in bands)) for pod in turn if pod]
 
 
 def main(argv=None):
@@ -86,6 +88,7 @@ def main(argv=None):
     ap.add_argument("--code-ref", required=True, help="the commit of the main checkout the pods run")
     ap.add_argument("--bands", nargs="+", default=list(P.RND_BANDS), choices=P.RND_BANDS)
     ap.add_argument("--matched", action="store_true", help="the start-matched ladder: the 20m, 50m and 100m from the 10m's forward-KL students")
+    ap.add_argument("--word", default="t5m", choices=sorted(P.T5M_BASES), help="with --matched: which students (t5w: weight decay 0.1)")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the --also pods")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--launch", action="store_true")
@@ -100,9 +103,12 @@ def main(argv=None):
             sys.exit(f"{path} was launched at code {ledger['code']}, not {a.code_ref}")
         if bool(ledger.get("matched")) != a.matched:
             sys.exit(f"{path} is {'' if ledger.get('matched') else 'not '}a start-matched ladder's ledger")
+        if a.matched and ledger.get("word", "t5m") != a.word:
+            sys.exit(f"{path} is the {ledger.get('word', 't5m')} ladder's ledger, not {a.word}'s")
     else:
-        packed = ladder(d, a.bands, a.matched)
+        packed = ladder(d, a.bands, a.matched, a.word)
         ledger = {"code": a.code_ref, "bands": a.bands, **({"matched": True} if a.matched else {}),
+                  **({"word": a.word} if a.matched and a.word != "t5m" else {}),
                   "pods": [{**{k: v for k, v in pod.items() if k != "plan"}, "launched": None} for pod in packed]}
     if a.launch and packed:
         os.makedirs(f"{d}/plans", exist_ok=True)
@@ -119,7 +125,7 @@ def main(argv=None):
         if a.launch and pods.known([pod["tag"]]):  # launched by an earlier pass that did not get to write the ledger
             pod["launched"] = "before"
             continue
-        base = P.t5m_base if a.matched else P.t5_base
+        base = (lambda size: P.t5m_base(size, a.word)) if a.matched else P.t5_base
         needs = sorted({f"{base(row['size'])}/config.json" for row in pod["rows"]}) + [f"data/{P.t5_data(pod['band'])}/meta.json"]
         for x in needs:
             if x not in there:
