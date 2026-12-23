@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SYNTH = os.path.dirname(HERE)
 sys.path.insert(0, SYNTH)
 
-from drivers import ev_sweep as E, pack_ladder as K, paths, pods, racer as R, rnd_ladder as L, split_pods as S, t5_ladder as T5  # noqa: E402
+from drivers import ev_sweep as E, pack_ladder as K, paths, pods, racer as R, rnd_ladder as L, split_pods as S, t5_double as X2, t5_ladder as T5  # noqa: E402
 from plans import rl_scale_plan as P  # noqa: E402
 
 LAUNCH_ENV = ("CODE_REF", "TAG", "GPUS", "PLAN", "ALLOW_BORROWING", "DEADLINE_HOURS")
@@ -187,7 +187,7 @@ def test_the_launcher_is_read_on_demand(tmp_path, monkeypatch):
         m.supervisors()
 
 
-@pytest.mark.parametrize("mod", ["paths", "pods", "ev_sweep", "racer", "pack_ladder", "split_pods", "rnd_ladder", "rnd_opd"])
+@pytest.mark.parametrize("mod", ["paths", "pods", "ev_sweep", "racer", "pack_ladder", "split_pods", "rnd_ladder", "rnd_opd", "t5_double"])
 def test_import_does_nothing(mod, world, tmp_path, monkeypatch):
     """Importing a driver runs no command and writes nothing, the scripts only run under __main__, and none names a
     checkout: the synth dir is the file's own."""
@@ -1346,3 +1346,145 @@ def test_t5_ladder_passes_keep_to_the_cap_and_wait_for_bases_and_data(d, world, 
     with pytest.raises(SystemExit, match="was launched at code"):
         T5.main(["--state-dir", d, "--code-ref", "ffff0000", "--launch"])
 
+
+
+# ---- t5_double: the largest batches continued to twice their rollouts ----
+
+def first_launch(tmp_path, world, bands, matched=False):
+    """A fully launched t5_ladder.py ledger in its own state dir; returns its path."""
+    src = tmp_path / "ladder"
+    src.mkdir()
+    base = (lambda size: P.t5m_base(size, "t5w")) if matched else P.t5_base
+    world.s3 |= {f"{paths.S3}/{base(size)}/config.json" for size in P.T5_LRS} | {f"{paths.S3}/data/chess_rl5_{b}/meta.json" for b in bands}
+    T5.main(["--state-dir", str(src), "--code-ref", CODE, "--bands", *bands, "--cap", "1000", "--launch",
+             *(["--matched", "--word", "t5w"] if matched else [])])
+    world.sessions.clear()  # the ladder's pods are over
+    world.launched.clear()
+    return str(src / "t5_ladder.json")
+
+
+def test_doubled_changes_only_the_steps_and_the_validations():
+    """A continued run is its first launch's job with --steps doubled and validations at 5/4, 6/4 and 7/4 of the old
+    budget added: the old budget and the new end are --val-rollouts', which stays."""
+    for size, b in (("10m", 16384), ("20m", 2048), ("50m", 1024), ("100m", 512)):
+        j = P.t5_job(size, "b3", b, P.T5_LRS[size][0])
+        job, budget = {**j, "cmds": [j["cmds"][1] + ["--gpus", "2"] * (size != "100m")]}, P.T5_BUDGET[size]
+        (old,), new = job["cmds"], X2.doubled(job, budget)
+        (c,) = new["cmds"]
+        at = lambda cmd: [int(x) for x in cmd[cmd.index("--val-at") + 1:cmd.index("--val-n")]]
+        assert {k: v for k, v in new.items() if k != "cmds"} == {k: v for k, v in job.items() if k != "cmds"}
+        assert int(c[c.index("--steps") + 1]) == 2 * int(old[old.index("--steps") + 1]) == 2 * budget // (4 * b)
+        assert at(c) == at(old) + [budget * 5 // 4, budget * 6 // 4, budget * 7 // 4] and at(c) == sorted(at(c))
+        assert all(x % (4 * b) == 0 for x in at(c)) and c[c.index("--val-rollouts") + 1] == str(budget)
+        rest = lambda cmd: [x for i, x in enumerate(cmd) if i != cmd.index("--steps") + 1 and not cmd.index("--val-at") < i < cmd.index("--val-n")]
+        assert rest(c) == rest(old)  # the run dir, the rate, the batch, the seed, the W&B id: as they were
+    with pytest.raises(AssertionError):
+        X2.doubled(job, budget // 2)  # not the budget the run was launched to
+    with pytest.raises(AssertionError):
+        X2.doubled({**job, "cmds": [old + ["--lr-decay", "0.1"]]}, budget)  # a decayed run's --steps is checked on a resume
+
+
+def test_double_packs_the_three_largest_batches(d, world, tmp_path):
+    """Of a band's 80 runs the 24 at each size's three largest batch sizes, both rates: the two-GPU runs two to a pod (a
+    batch size's rates together), the 100m's six on a 4-GPU and a 2-GPU pod; pods chess-t5x2-<band>-p<k>."""
+    ladder = json.load(open(first_launch(tmp_path, world, ["b1", "b3"])))
+    packed = X2.pack(d, ladder, "b3")
+    rows = [r for p in packed for r in p["rows"]]
+    want = {(size, P.T5_TOP[size] >> k, lr) for size, lrs in P.T5_LRS.items() for lr in lrs for k in range(3)}
+    assert {(r["size"], r["B"], r["lr"]) for r in rows} == want and len(rows) == 24
+    assert all(r["budget"] == 2 * P.T5_BUDGET[r["size"]] and "_t5_B3_" in r["run"] for r in rows)
+    assert [p["tag"] for p in packed] == [f"chess-t5x2-b3-p{k}" for k in range(11)] and [p["gpus"] for p in packed] == [4] * 10 + [2]
+    for p in packed:
+        assert [j["run"].rsplit("/", 1)[1] for j in p["plan"]["jobs"]] == [r["run"] for r in p["rows"]] and p["plan"]["data"] == ["chess_rl5_b3"]
+        assert sum(j["gpus"] for j in p["plan"]["jobs"]) == p["gpus"] and p["path"] == f"{d}/plans/{p['tag']}.json"
+        if p["rows"][0]["size"] != "100m":
+            assert len(p["rows"]) == 2 and len({(r["size"], r["B"]) for r in p["rows"]}) == 1 and all(j["gpus"] == 2 for j in p["plan"]["jobs"])
+        else:
+            assert all(j["gpus"] == 1 and r["size"] == "100m" for j, r in zip(p["plan"]["jobs"], p["rows"]))
+        for j, r in zip(p["plan"]["jobs"], p["rows"]):
+            first = next(x for q in ladder["pods"] for x in json.load(open(q["path"]))["jobs"] if x["run"] == j["run"])
+            assert j == X2.doubled(first, r["budget"] // 2)
+    both = X2.packs(d, ladder)
+    assert [p["tag"] for p in both] == [f"chess-t5x2-{b}-p{k}" for k in range(11) for b in ("b1", "b3")]
+    hs = [p["h"] for p in packed if p["rows"][0].get("gpus") == 2]
+    assert hs == sorted(hs, reverse=True)
+
+
+def test_double_passes_reopen_the_runs_and_keep_to_the_cap(d, world, tmp_path, capsys):
+    """A pass moves a pod's runs' COMPLETE.json aside (S3 with the profile that may delete, and the cache) and launches
+    it at the ladder's code ref, within the cap; a pod with an unfinished run or a failed move waits; a dry pass does nothing."""
+    src = first_launch(tmp_path, world, ["b2", "b3"], matched=True)
+    ladder, cache = json.load(open(src)), tmp_path / "cache"
+    args = ["--state-dir", d, "--ladder", src, "--cache", str(cache), "--cap", "10"]
+    marker = lambda p, r, name="COMPLETE.json": f"{paths.S3}/runs/chess_rl5_{p['band']}/rls/{r['run']}/{name}"
+    packed = X2.packs(d, ladder)
+    assert len(packed) == 16 and sum(len(p["rows"]) for p in packed) == 36 and packed[0]["tag"] == "chess-t5wx2-b2-p0"
+    for p in packed[2:]:
+        world.s3 |= {marker(p, r) for r in p["rows"]}
+    world.s3.add(marker(packed[0], packed[0]["rows"][0]))  # the first pod's second run did not finish
+    local = cache / f"chess_rl5_{packed[2]['band']}" / "rls" / packed[2]["rows"][0]["run"]
+    local.mkdir(parents=True)
+    (local / "COMPLETE.json").write_text("{}")
+    X2.main(args)  # dry
+    assert os.listdir(d) == [] and not world.launched and not world.moved and "would launch" in capsys.readouterr().out
+    world.sessions.add("rl-other")
+    also = tmp_path / "also.jsonl"
+    also.write_text('{"tag": "other", "gpus": 2}\n')
+    args += ["--also", str(also), "--launch"]
+    X2.main(args)
+    ledger = json.load(open(f"{d}/t5_ladder.json"))
+    assert (ledger["code"], ledger["double"], ledger["source"], ledger["matched"], ledger["word"], ledger["bands"]) == (CODE, True, src, True, "t5w", ["b2", "b3"])
+    assert [p["tag"] for p in ledger["pods"]] == [p["tag"] for p in packed] and json.load(open(packed[2]["path"])) == packed[2]["plan"]
+    # 2 GPUs of another ledger + two 4-GPU pods = the cap; the first two pods' runs have no marker, so the next two go
+    assert [x["TAG"] for x in world.launched] == [p["tag"] for p in packed[2:4]] == [p["tag"] for p in ledger["pods"] if p["launched"]]
+    assert all((x["ALLOW_BORROWING"], x["CODE_REF"], x["DEADLINE_HOURS"], x["GPUS"]) == ("true", CODE, "120", "4") for x in world.launched)
+    moved = [(marker(p, r), marker(p, r, f"COMPLETE_{r['budget'] // 2}.json"), "ml-worker") for p in packed[2:4] for r in p["rows"]]
+    assert world.moved == moved  # the first pod, with an unfinished run, moved nothing
+    assert not (local / "COMPLETE.json").exists() and "waits for its runs' completion markers" in capsys.readouterr().out
+    X2.main(args)  # the cap is full
+    assert len(world.launched) == 2
+    world.sessions.discard(f"rl-{packed[2]['tag']}")
+    world.s3 |= {marker(packed[0], packed[0]["rows"][0], f"COMPLETE_{2 ** 23}.json"), marker(packed[0], packed[0]["rows"][1])}
+    world.s3.discard(marker(packed[0], packed[0]["rows"][0]))
+    world.mv_rc = 1  # the first run was moved aside by an earlier pass; the second run's move fails: the pod waits
+    n = len(world.moved)
+    X2.main(args)
+    assert len(world.launched) == 2 and world.moved[n][0] == marker(packed[0], packed[0]["rows"][1])
+    assert marker(packed[0], packed[0]["rows"][0]) not in [m[0] for m in world.moved]  # a run moved before is not moved again
+    world.mv_rc = 0
+    X2.main(args)
+    assert [x["TAG"] for x in world.launched[2:]] == [packed[0]["tag"]]  # 2 + 4 + 4: the cap again
+    world.fail.add(packed[4]["tag"])
+    world.sessions.clear()
+    with pytest.raises(SystemExit, match=f"not submitted: {packed[4]['tag']}"):
+        X2.main(args)
+    after = {p["tag"]: p["launched"] for p in json.load(open(f"{d}/t5_ladder.json"))["pods"]}
+    assert not after[packed[4]["tag"]] and not after[packed[1]["tag"]] and after[packed[5]["tag"]] and after[packed[6]["tag"]]
+    done = len(world.launched)
+    world.sessions.clear()
+    world.fail.clear()
+    X2.main(args)
+    again = [x["TAG"] for x in world.launched[done:]]
+    assert packed[4]["tag"] in again and not {p["tag"] for p in packed[:4]} & set(again)  # a pod is launched once
+
+
+def test_double_refuses_the_wrong_ledgers(d, world, tmp_path):
+    src = first_launch(tmp_path, world, ["b1"])
+    with pytest.raises(SystemExit):
+        X2.main(["--state-dir", os.path.dirname(src), "--ladder", src, "--cache", str(tmp_path)])  # the ladder's own state dir
+    ladder = json.load(open(src))
+    ladder["pods"][0]["launched"] = None
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(ladder))
+    with pytest.raises(SystemExit):
+        X2.main(["--state-dir", d, "--ladder", str(other), "--cache", str(tmp_path)])  # not fully launched
+    for p in X2.packs(d, json.load(open(src))):
+        world.s3 |= {f"{paths.S3}/runs/chess_rl5_b1/rls/{r['run']}/COMPLETE.json" for r in p["rows"]}
+    X2.main(["--state-dir", d, "--ladder", src, "--cache", str(tmp_path), "--launch"])
+    with pytest.raises(SystemExit):
+        X2.main(["--state-dir", d, "--ladder", f"{d}/t5_ladder.json", "--cache", str(tmp_path)])  # a doubling ledger, and this state dir's
+    again = tmp_path / "again"
+    again.mkdir()
+    (again / "t5_ladder.json").write_text(open(src).read())
+    with pytest.raises(SystemExit, match="continues"):
+        X2.main(["--state-dir", d, "--ladder", str(again / "t5_ladder.json"), "--cache", str(tmp_path)])

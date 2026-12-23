@@ -483,7 +483,7 @@ def test_the_package_docstring_lists_every_driver():
     listed = re.findall(r"^  (\w+\.py) ", drivers.__doc__, re.M)
     assert sorted(listed) == sorted(set(os.listdir(os.path.join(SYNTH, "drivers"))) - {"__init__.py", "__pycache__"})
     launchers = [f for f in listed if '"--launch"' in open(os.path.join(SYNTH, "drivers", f)).read()]
-    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 8
+    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 9
 
 
 @pytest.mark.parametrize("mod", ["opd_waves", "pick_teachers"])

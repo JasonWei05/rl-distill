@@ -382,6 +382,7 @@ drivers/rnd_opd.py     --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.js
                        [--matched] [--rerun LEDGER ... [--earlier DIR/rnd_opd.json ...]]   # --rerun: the picks the keep-pad reruns changed, distilled again (fastrl --keep-pad)
                        [--t5 [--matched]]   # the 500-token ladders' distillations (t5_ladder.py's ledger); with --matched the start-matched ones (opd_t5m<band>_...)
 drivers/t5_ladder.py   --state-dir DIR --code-ref SHA [--bands b1 b2 b3] [--matched] [--cap 120] [--also LEDGER.jsonl] [--launch]   # the 500-token ladders; --matched: the 20m, 50m and 100m from the 10m's forward-KL students (<size>_t5m_<BAND>_...)
+drivers/t5_double.py   --state-dir DIR --ladder LEDGER --cache DIR [--cap 180] [--also LEDGER.jsonl] [--launch]   # a t5_ladder.py ledger's three largest batch sizes per size resumed in place to twice their rollouts (COMPLETE.json moved aside to COMPLETE_<old budget>.json); pods chess-<word>x2-<band>-p<k>
 drivers/split_pods.py  --state-dir DIR --code-ref SHA --prefix P [--stem S] [--deadline-hours H] [--launch] plan.json ...
 drivers/opd_waves.py   <kind> --state-dir DIR --code-ref SHA --runs LEDGER --cache CACHE [--sync] [--init] [--launch]
 drivers/ev_sweep.py    --state-dir DIR --code-ref SHA [--init] [--launch]
