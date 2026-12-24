@@ -6657,3 +6657,15 @@ on branch `main` (this branch forked from `main` at `53dd501c` on 2026-10-27).
 - t5w RL (start -> best): B2 20m 30.2 -> 71.1, 50m 33.4 -> 77.1, 100m 33.7 -> 73.4 (10m 35.6 -> 69.7); B3 20m 13.6 -> 36.8, 50m 14.9 -> 44.1, 100m 15.5 -> 39.8 (10m 15.4 -> 34.4).
 - Within the student's RL compute (1.0 / 1.1 / 1.2x) vs own RL: B2 10m 67.5 vs 69.7; 20m 67.2 / 69.3 / 71.5 vs 71.1; 50m 73.5 vs 77.1. B3 10m 33.8 vs 34.4; 20m 32.4 / 38.9 / 38.9 vs 36.8; 50m 39.1 / 39.2 / 39.2 vs 44.1.
 - Four t5w pages rebuilt and updated (final).
+
+### 2026-12-23/24: rollout doubling of the five 500-token RL-vs-distillation comparisons COMPLETE
+- Design (user 12-23): per size the three largest batch rungs (10m 4,096-16,384; 20m 2,048-8,192; 50m 1,024-4,096; 100m 512-2,048 rollouts per update), both rates, resumed in place to twice the rollouts: 108 runs (72 main B1-B3, 36 start-matched wd 0.1 B2/B3). Driver `synth/drivers/t5_double.py` (0d0a27c9), state dirs figs/t5x2 and figs/t5wx2, loop figs/t5x2/pass_loop5.sh from worktree rl-distill-t5x2. Launched 12-23 18:50Z.
+- Queue: 4-GPU pods waited up to 11 h on borrowed capacity; dedicated (priority normal, 16 GPUs) admitted only now and then. 12-24 06:20Z every still-queued pod was split into one pod per run (1 or 2 GPUs; tags chess-t5s-* / chess-t5ws-*, plans figs/t5*x2/plans/split, figs/t5wx2/split_map.txt + split_markers.sh writes the original pod's marker when its parts finish): the queue of 43 small pods drained by 11:05Z. One GPU hardware fault (b2-p0, 12-23 19:40Z), recovered by the supervisor's relaunch.
+- All 108 continuation runs complete 12-24 14:30Z; distillation passes on figs/t5 and figs/t5w then ran to 19:37Z (nothing due, no pod live). Distillation runs now 90 / 95 / 113 (main B1 / B2 / B3) and 103 / 107 (start-matched B2 / B3). `touch figs/t5x2/STOP5` 19:42Z.
+- Own RL best -> distilled within 1.0 / 1.1 / 1.2x the student's RL compute (teacher RL + distillation), val pass@1 %:
+  - main B1: 10m 90.3 -> 86.5; 20m 94.6 -> 91.7; 50m 97.8 -> 97.4.
+  - main B2: 10m 73.0 -> 68.0; 20m 82.2 -> 77.3; 50m 93.2 -> 89.7.
+  - main B3: 10m 38.4 -> 38.5; 20m 50.5 -> 52.5 / 56.2 / 56.2; 50m 71.8 -> 69.1.
+  - start-matched B2: 10m 73.0 -> 71.8; 20m 76.2 -> 71.5 / 71.5 / 76.7; 50m 82.3 -> 77.4. (own RL before doubling: 69.7 / 71.1 / 77.1)
+  - start-matched B3: 10m 38.4 -> 35.9 / 35.9 / 37.7 (39.0 at any compute); 20m 42.7 -> 41.1 (43.8 at any compute); 50m 51.7 -> 46.0. (own RL before doubling: 34.4 / 36.8 / 44.1)
+- Pages rebuilt and updated: combined page KH5VMtp1j7jdWYn5KmYNcS and the five per-band comparison pages.
