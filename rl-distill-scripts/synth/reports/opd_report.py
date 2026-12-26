@@ -305,13 +305,14 @@ def main(argv=None):
             text.update(START=T5K_START, TITLE="500-token data-constrained (1,024 puzzles) RL vs distillation __BAND__")
         if a.matched and ledger.get("word") == T5W:
             text.update(START=T5_WD_START, TITLE="500-token start-matched (weight decay 0.1) RL vs distillation __BAND__")
-        write_page("opd_report.html", a.html, page, "t5", **text, BAND=a.band.upper(), BANDL=a.band)
+        write_page("opd_report.html", a.html, page, "t5", **text, BAND=a.band.upper(), BANDL=a.band,
+                   PUZZLES="1,024-puzzle" if ledger.get("word") == T5K else "1M-puzzle")
         print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
         return
     if a.rnd:
         page = rnd_page(a.band, json.load(open(a.ladder)), a.cache, not a.no_sync, a.matched, [json.load(open(p)) for p in a.rerun])
         text = {k: v[a.matched] for k, v in RND_TEXT.items()}  # before BAND: the title names the band
-        write_page("opd_report.html", a.html, page, "rnd", **text, RERUN=RERUN_TEXT[bool(a.rerun)], BAND=a.band.upper(), BANDL=a.band, RATING="")
+        write_page("opd_report.html", a.html, page, "rnd", **text, RERUN=RERUN_TEXT[bool(a.rerun)], BAND=a.band.upper(), BANDL=a.band, RATING="", PUZZLES="1M-puzzle")
         print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
         return
     data, picked = f"chess_rlb_{a.band}full", json.load(open(a.teachers)) if a.teachers else None
