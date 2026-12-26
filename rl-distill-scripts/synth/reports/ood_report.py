@@ -182,8 +182,8 @@ td.num, th.num { text-align:right; } td.home { font-weight:600; background:#F3F5
 td.study { vertical-align:top; color:var(--body); } tr.sep td { border-top:2px solid var(--rule); }
 .legend { display:flex; flex-wrap:wrap; align-items:center; gap:8px 28px; margin-top:16px; font-size:15px; }
 .legend .key { display:flex; align-items:center; gap:10px; } .legend svg { display:block; }
-.panels { display:flex; flex-wrap:wrap; gap:28px; margin-top:20px; }
-.panel { flex:1 1 400px; min-width:0; } .panel svg { width:100%; height:auto; display:block; }
+.panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr)); gap:28px; margin-top:20px; }
+.panel { min-width:0; } .panel svg { width:100%; height:auto; display:block; }
 h3.sub { font-size:19px; margin-top:36px; }
 .notes { margin-top:56px; font-size:14px; max-width:95ch; } .notes p + p { margin-top:8px; }
 .toggle { position:sticky; top:env(safe-area-inset-top, 0px); z-index:5; background:var(--paper); padding:12px 0; margin-top:20px; border-bottom:1px solid var(--rule); display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; font-size:15px; }
