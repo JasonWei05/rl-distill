@@ -139,17 +139,26 @@ def kl_loss(logp, teacher_logp, mask, tokens, forward=False):
 
 class PromptOrder:
     """verl's train prompts per step: an epoch of RandomSampler(generator seeded with seed) is one torch.randperm, plus a
-    second one it draws for the remainder slice [:0] when the epoch runs out; batches drop the remainder."""
+    second one it draws for the remainder slice [:0] when the epoch runs out; batches drop the remainder. A batch of
+    more prompts than the split holds (a data-constrained split; a whole number of epochs: asserted) is that many
+    epochs in a row, each drawn the same way."""
 
     def __init__(self, n, batch, seed):
         self.n, self.batch, self.gen, self.perm, self.epoch = n, batch, torch.Generator().manual_seed(seed), None, -1
+        assert batch <= n or batch % n == 0, f"a batch of {batch} prompts of a split of {n}: not a whole number of epochs"
 
-    def __call__(self, step):
-        epoch, i = divmod(step - 1, self.n // self.batch)
+    def epoch_perm(self, epoch):
         while self.epoch < epoch:
             self.perm, _ = torch.randperm(self.n, generator=self.gen), torch.randperm(self.n, generator=self.gen)
             self.epoch += 1
-        return self.perm[i * self.batch:(i + 1) * self.batch].numpy()
+        return self.perm
+
+    def __call__(self, step):
+        if self.batch > self.n:
+            k = self.batch // self.n
+            return torch.cat([self.epoch_perm((step - 1) * k + j) for j in range(k)]).numpy()
+        epoch, i = divmod(step - 1, self.n // self.batch)
+        return self.epoch_perm(epoch)[i * self.batch:(i + 1) * self.batch].numpy()
 
 
 def train_tflops(c, seqlens):

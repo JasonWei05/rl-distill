@@ -1043,3 +1043,13 @@ def test_keep_pad_reruns_a_ladder_job_under_a_name_of_its_own():
     assert P.rnd_parse("200m_rndfkl_B3_b1x4_n4_lr4e-05_lv") == ("200m", "rndfkl", "b3", 1, 4, 4e-5)
     with pytest.raises(AssertionError):
         P.keep_pad(P.keep_pad(own, "20m", "b1"), "20m", "b1")  # a keep-pad job is not rerun again
+
+
+def test_t5k_is_the_500_token_ladder_on_the_constrained_data():
+    """t5k: the same job on chess_rl5k_<band> under its own run name; nothing else changes (base, flags, budget)."""
+    j = P.t5_job("10m", "b2", 16384, 8e-5)
+    k = P.t5k(j, "10m", "b2")
+    assert k["run"] == "runs/chess_rl5k_b2/rls/10m_t5k_B2_b1024x4_n16_lr8e-05_lv" and k["inputs"] == j["inputs"]
+    c = k["cmds"][1]
+    assert c[c.index("--data") + 1] == "data/chess_rl5k_b2" and c[c.index("--out") + 1] == k["run"] and c[c.index("--batch") + 1] == "4096"
+    assert json.dumps(k).replace("rl5k", "rl5").replace("_t5k_", "_t5_") == json.dumps(j) and "chess_rl5_" not in json.dumps(k)

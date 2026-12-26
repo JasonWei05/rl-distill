@@ -742,6 +742,28 @@ def t5m_runs(band):
     return [cell for cell in t5_runs(band) if cell[0] in T5M_SIZES]
 
 
+# The 500-token data-constrained ladder (user 2026-12-26: "test out what happens when data constrained, so instead of a
+# 1M sizes trainined dataset, let's just do a 1024 sizes dataset for each. Randomley selected. Keep the same vals ...
+# redo rl vs distill for B1-B3"; "do 16M rollouts for 10M, 8M for 20M, ... like we did intiially"): every run of the
+# band's 500-token ladder again, same bases, rates, batch sizes, budgets and validations, on chess_rl5k_<band>: 1,024
+# of the band's 2^20 train puzzles (datagen/rl_subset.py, seed 0) and its 300 validation puzzles. Runs
+# <size>_t5k_<BAND>_... under runs/chess_rl5k_<band>/. The 10m at 2^24 rollouts samples each puzzle 16 times in 1,024
+# epochs. The cells of more than 1,024 prompts a step (4 x the update's: the 10m's two largest batches and the 20m's
+# largest) take 2 or 4 whole epochs a step (fastrl.PromptOrder).
+T5K = "t5k"
+
+
+def t5k_data(band):
+    return f"chess_rl5k_{band.lower()}"
+
+
+def t5k(job, size, band):
+    """A 500-token ladder job of the size (t5_job) as the data-constrained ladder's: on the band's 1,024-puzzle data,
+    the run named <size>_t5k_<BAND>_... (its run dir, --out and W&B id)."""
+    old, new = f"{size}_t5_{band.upper()}_", f"{size}_{T5K}_{band.upper()}_"
+    return json.loads(json.dumps(job).replace(t5_data(band), t5k_data(band)).replace(old, new))
+
+
 # The rounded-law start-matched ladder (user 2026-12-15; as the 5B bases' B3 start-matched ladder of 2026-12-02): the
 # 50m, 100m and 200m start RL at the 20m's level. Their bases are forward-KL students of the rounded-law 20m base
 # (fkl.py on 320,000 traces of the 20m, one of each of 106,667 distinct RL train prompts of B1, B2 and B3; 5,000 steps

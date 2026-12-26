@@ -91,7 +91,7 @@ from drivers.pick_teachers import picks  # noqa: E402
 from files import read_json, write_json  # noqa: E402
 from plans.opd_plan import KV_GB, NODE_MICRO, OPD_LR, VAL_EVERY  # noqa: E402
 from plans.rl_scale_plan import (RND_BANDS, RND_FIRST, RND_KP, RND_LOW, T5_FIRST, T5_LRS, T5_TOP, WU, rnd_base, rnd_in_range,  # noqa: E402
-                                 rndfkl_base, t5_base, t5_data, t5m_base, with_reruns)
+                                 rndfkl_base, t5_base, t5_data, t5k_data, t5m_base, with_reruns)
 from reports import curves  # noqa: E402
 
 STAGE, MAX_STEPS, LATE = 500, 2000, 200  # steps of a stage, of a run at most; a best this late continues the run
@@ -105,7 +105,9 @@ BASES.update({RND_KP[kind]: base for kind, base in list(BASES.items())})  # --re
 # --t5, the 500-token ladders: the 10m joins below the 20m (at the 20m's rates and memory settings) and the 200m is gone
 T5, T5M, T5W = "t5", "t5m", "t5w"  # the ladder's run-name word; t5m, t5w: --t5 --matched, the start-matched ones
 BASES.update({T5: t5_base, T5M: t5m_base, T5W: lambda size: t5m_base(size, T5W)})
-T5_KINDS = (T5, T5M, T5W)
+T5K = "t5k"  # the data-constrained 500-token ladder (--t5, t5_ladder.py --word t5k's ledger): its own bases, the 1,024-puzzle data
+BASES[T5K] = t5_base
+T5_KINDS = (T5, T5M, T5W, T5K)
 T5_SIZES, T5_STUDENTS = tuple(T5_LRS), {"20m": ("10m",), "50m": ("10m", "20m"), "100m": ("10m", "20m", "50m")}
 T5_SMALL_MB = {"10m": 32, "20m": 32, "50m": 16}  # the student's smaller batch (prompts a step), each tested before at 2x
 SMALL_X["10m"] = SMALL_X["20m"]
@@ -114,7 +116,7 @@ LR, MICRO = {**OPD_LR, "10m": OPD_LR["20m"]}, {**NODE_MICRO, "10m": NODE_MICRO["
 
 def data_of(kind, band):
     """The band's RL data of a ladder kind."""
-    return t5_data(band) if kind in T5_KINDS else f"chess_rlm_{band}"
+    return t5k_data(band) if kind == T5K else t5_data(band) if kind in T5_KINDS else f"chess_rlm_{band}"
 
 
 def mbs(teacher, run, student, kind="rnd"):
@@ -251,7 +253,7 @@ def main(argv=None):
     reruns = [read_json(name) for name in a.rerun]
     if any(not r.get("rerun") or bool(r.get("matched")) != a.matched for r in reruns):
         ap.error(f"--rerun: not all are {'start-matched' if a.matched else 'rounded-law'} ladders' rerun ledgers")
-    kind = (ladder.get("word", T5M) if a.matched else T5) if a.t5 else "rndfkl" if a.matched else "rnd"
+    kind = ladder.get("word", T5M if a.matched else T5) if a.t5 else "rndfkl" if a.matched else "rnd"
     earlier = {run for name in a.earlier for run in read_json(name)["runs"]}
     if reruns:
         ladder = with_reruns(ladder, reruns)  # the reruns' pods count towards the cap as the ladder's do

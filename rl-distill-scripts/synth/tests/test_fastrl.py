@@ -485,6 +485,18 @@ def test_prompt_order_is_one_permutation_per_epoch():
     assert list(fastrl.PromptOrder(100, 16, 3)(7)) == list(o(7))
 
 
+def test_prompt_order_batch_of_several_epochs():
+    """A batch larger than the split is whole epochs in a row, the same from a fresh order (a resume); a batch that
+    is not a whole number of epochs is refused."""
+    o = fastrl.PromptOrder(8, 16, 3)
+    a, b = o(1), o(2)
+    assert all(sorted(x[i:i + 8]) == list(range(8)) for x in (a, b) for i in (0, 8))
+    assert list(fastrl.PromptOrder(8, 16, 3)(2)) == list(b) and list(a) != list(b)
+    assert sorted(fastrl.PromptOrder(8, 8, 3)(5)) == list(range(8))
+    with pytest.raises(AssertionError, match="whole number of epochs"):
+        fastrl.PromptOrder(8, 12, 3)
+
+
 def dp_update(a):
     """One fastrl training step's update (a.minibatches optimizer steps, a.micro-row micro-batches) from the base on a
     fixed random batch of 8 prompts x 16 samples, this rank's share of it (the prompts of each mini-batch split over the

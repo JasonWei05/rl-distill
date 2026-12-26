@@ -44,7 +44,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from drivers.pick_teachers import picks
-from drivers.rnd_opd import LR, STUDENTS as RND_STUDENTS, T5, T5M, T5W, T5_SIZES, T5_STUDENTS, data_of, mbs, rate
+from drivers.rnd_opd import LR, STUDENTS as RND_STUDENTS, T5, T5K, T5M, T5W, T5_SIZES, T5_STUDENTS, data_of, mbs, rate
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, TEACHERS, opd_name
 from plans.rl_scale_plan import N, RND_FIRST, RND_KP, RND_LOW, RND_TOP, T5_FIRST, T5_TOP, rnd_in_range, with_reruns
 from reports.curves import SIZES, best, distilled, frontier, mirror, smoothed, teacher_cell, write_page
@@ -77,9 +77,9 @@ def rl_frontiers(band, rls, prefix=rl_prefix, runs=None):
     500-token ladders' sizes are rnd_opd.T5_SIZES. runs: {size: its run names} instead of the prefix's runs, for the
     sizes it holds (a ladder with reruns)."""
     out = {}
-    for size in T5_SIZES if prefix in (t5_prefix, t5m_prefix, t5w_prefix) else SIZES:
+    for size in T5_SIZES if prefix in (t5_prefix, t5m_prefix, t5w_prefix, t5k_prefix) else SIZES:
         rates = B1_RATES.get(size) if band == "b1" and prefix is rl_prefix else None
-        top = None if prefix in (rl_prefix, t5_prefix, t5m_prefix, t5w_prefix) else N * RND_TOP[size]
+        top = None if prefix in (rl_prefix, t5_prefix, t5m_prefix, t5w_prefix, t5k_prefix) else N * RND_TOP[size]
         out[size], out[size + "_grid"], out[size + "_from"] = frontier(rls, prefix(band, size), rates, from_step=4, top=top,
                                                                       names=(runs or {}).get(size))
         out[size + "_base"] = base_score(rls, prefix(band, size), (runs or {}).get(size))
@@ -191,6 +191,14 @@ def t5w_prefix(band, size):
     return t5_prefix(band, size) if size == "10m" else f"{size}_t5w_{band.upper()}"
 
 
+def t5k_prefix(band, size):
+    """What the band's data-constrained 500-token ladder run names of a size start with."""
+    return f"{size}_t5k_{band.upper()}"
+
+
+T5K_START = (" <b>Data-constrained:</b> every RL run and every distillation here trains on the same 1,024 of the band's 1,048,576 "
+             "training puzzles (drawn at random once per band), with the same bases, rates, batch sizes, rollout budgets and "
+             "validation puzzles as the 500-token study: the 10M's 16.8M rollouts are 1,024 passes over those puzzles.")
 T5_WD_START = (" <b>Start-matched:</b> the 20M, 50M and 100M start RL from students of the 10M (each fine-tuned base distilled into the "
                "10M's behaviour with the forward KL on 1,024,000 samples of the 10M, at pretraining's weight decay 0.1 so that the "
                "weights do not grow: chess/bases/fklt5wd_10m_&lt;size&gt;), so every size starts near the 10M's score; the 10M's "
@@ -226,6 +234,8 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False):
     kind, prefix = ((T5M, t5m_prefix) if matched else (T5, t5_prefix)) if t5 else ("rndfkl", rndfkl_prefix) if matched else ("rnd", rnd_prefix)
     if t5 and matched and ladder.get("word") == T5W:
         kind, prefix = T5W, t5w_prefix
+    if t5 and not matched and ladder.get("word") == T5K:
+        kind, prefix = T5K, t5k_prefix
     data, students, first = data_of(kind, band), T5_STUDENTS if t5 else RND_STUDENTS, T5_FIRST if t5 else RND_FIRST
     in_range = (lambda size, b: b <= T5_TOP[size]) if t5 else rnd_in_range
     kinds = (kind, RND_KP[kind]) if reruns else (kind,)
@@ -291,6 +301,8 @@ def main(argv=None):
         ledger = json.load(open(a.ladder))
         page = rnd_page(a.band, ledger, a.cache, not a.no_sync, matched=a.matched, t5=True)
         text = {k: v[a.matched] for k, v in T5_TEXT.items()}  # before BAND: the title names the band
+        if not a.matched and ledger.get("word") == T5K:
+            text.update(START=T5K_START, TITLE="500-token data-constrained (1,024 puzzles) RL vs distillation __BAND__")
         if a.matched and ledger.get("word") == T5W:
             text.update(START=T5_WD_START, TITLE="500-token start-matched (weight decay 0.1) RL vs distillation __BAND__")
         write_page("opd_report.html", a.html, page, "t5", **text, BAND=a.band.upper(), BANDL=a.band)

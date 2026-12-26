@@ -884,6 +884,11 @@ def test_rnd_opd_t5_matched_passes(d, world, tmp_path, capsys):
     assert j["run"] == "runs/chess_rl5_b2/opd/opd_t5wb2_100m_base_to_50m_rkl4x_s500" and j["inputs"] == ["chess/bases/fklt5wd_10m_50m", "chess/bases/fklt5wd_10m_100m"]
     assert RO.job("b2", "20m", "BASE", 0, "10m", 500, kind="t5w")["inputs"] == ["chess/bases/cot320k4x2_10m@10000", "chess/bases/fklt5wd_10m_20m"]
     assert RO.mbs("100m", "BASE", "50m", "t5w") == (128, 16)
+    # the data-constrained ladder's word t5k: its own bases, the 1,024-puzzle data for the teacher checkpoint, the student and the run
+    j = RO.job("b2", "50m", "50m_t5k_B2_b4x4_n16_lr8e-05_lv", 4096, "10m", 500, kind="t5k")
+    assert j["run"] == "runs/chess_rl5k_b2/opd/opd_t5kb2_50m_b4x4_lr8e-05_r00004096_to_10m_rkl4x_s500"
+    assert j["inputs"] == ["chess/bases/cot320k4x2_10m@10000", "runs/chess_rl5k_b2/rls/50m_t5k_B2_b4x4_n16_lr8e-05_lv/ckpts/r00004096"]
+    assert j["cmds"][0][j["cmds"][0].index("--data") + 1] == "data/chess_rl5k_b2" and RO.data_of("t5", "b2") == "chess_rl5_b2"
 
 
 def test_rnd_opd_t5_passes(d, world, tmp_path, capsys):

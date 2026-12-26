@@ -352,7 +352,8 @@ def main(argv=None):
         data = {**collect(a.band, mine, root, a.supervisors, rnd=True, sizes=sizes),
                 "old": {s: [p[:2] for p in own[s]["frontier"]] for s in sizes if s != "10m" and own[s]["frontier"]}}
     elif a.t5:
-        root = mirror(a.cache, f"chess_rl5_{a.band}", "rls", [f"*_t5_{a.band.upper()}_*"], sync=not a.no_sync)
+        k = ledger.get("word") == "t5k"  # the data-constrained ladder (t5_ladder.py --word t5k): its own data dir and run-name word
+        root = mirror(a.cache, f"chess_rl5{'k' if k else ''}_{a.band}", "rls", [f"*_{'t5k' if k else 't5'}_{a.band.upper()}_*"], sync=not a.no_sync)
         mine = rnd_ledger(ledger, a.band, lambda size, b: b <= T5_TOP[size])
         data = {**collect(a.band, mine, root, a.supervisors, rnd=True, sizes=tuple(T5_LRS)), "old": {}}
     elif a.rnd:

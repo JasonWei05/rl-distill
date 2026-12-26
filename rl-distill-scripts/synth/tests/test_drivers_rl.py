@@ -1299,6 +1299,24 @@ def test_t5_ladder_matched_runs_from_the_start_matched_bases(d, world, capsys):
         T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b3", "--matched", "--word", "t5w", "--launch"])
 
 
+def test_t5_ladder_word_t5k(d, world):
+    """--word t5k (without --matched): the data-constrained ladder: every run of the 500-token ladder as
+    <size>_t5k_<BAND>_... on chess_rl5k_<band>, pods chess-t5k-<band>-p<k>, the ledger records the word; a pod waits for
+    its band's 1,024-puzzle data; --matched with it and the other ledgers are refused."""
+    world.s3 |= {f"{paths.S3}/chess/bases/cot320k4x2_{s}@10000/config.json" for s in P.T5_LRS} | {f"{paths.S3}/data/chess_rl5k_b1/meta.json"}
+    with pytest.raises(SystemExit):
+        T5.main(["--state-dir", d, "--code-ref", CODE, "--matched", "--word", "t5k"])
+    T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b1", "b2", "--word", "t5k", "--cap", "8", "--launch"])
+    ledger = json.load(open(f"{d}/t5_ladder.json"))
+    rows = [r for p in ledger["pods"] for r in p["rows"]]
+    assert ledger["word"] == "t5k" and "matched" not in ledger and len(rows) == 160 and all("_t5k_B" in r["run"] for r in rows)
+    assert [x["TAG"] for x in world.launched] == ["chess-t5k-b1-p0", "chess-t5k-b1-p1"]  # b2's data is not there yet
+    plan = json.load(open(f"{d}/plans/chess-t5k-b1-p0.json"))
+    assert plan["data"] == ["chess_rl5k_b1"] and all(j["run"].startswith("runs/chess_rl5k_b1/rls/") for j in plan["jobs"])
+    with pytest.raises(SystemExit, match="is the data-constrained ladder's ledger"):
+        T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b1", "b2", "--launch"])
+
+
 def test_t5_ladder_matched_word_t5w(d, world):
     """--matched --word t5w: the weight-decay 0.1 students' ladder: runs <size>_t5w_<BAND>_... from
     chess/bases/fklt5wd_10m_<size>, pods chess-t5w-<band>-p<k>, the ledger records the word."""
