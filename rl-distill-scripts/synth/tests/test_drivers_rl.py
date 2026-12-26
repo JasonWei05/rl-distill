@@ -1313,6 +1313,9 @@ def test_t5_ladder_word_t5k(d, world):
     assert [x["TAG"] for x in world.launched] == ["chess-t5k-b1-p0", "chess-t5k-b1-p1"]  # b2's data is not there yet
     plan = json.load(open(f"{d}/plans/chess-t5k-b1-p0.json"))
     assert plan["data"] == ["chess_rl5k_b1"] and all(j["run"].startswith("runs/chess_rl5k_b1/rls/") for j in plan["jobs"])
+    assert max(p["gpus"] for p in ledger["pods"]) == 4
+    two = T5.ladder(d, ["b1"], word="t5k", pod_gpus=2)  # --pod-gpus 2: a two-GPU run alone, the others two to a pod
+    assert max(p["gpus"] for p in two) == 2 and sum(len(p["rows"]) for p in two) == 80 and {len(p["rows"]) for p in two} == {1, 2}
     with pytest.raises(SystemExit, match="is the data-constrained ladder's ledger"):
         T5.main(["--state-dir", d, "--code-ref", CODE, "--bands", "b1", "b2", "--launch"])
 

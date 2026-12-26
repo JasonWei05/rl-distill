@@ -63,23 +63,24 @@ def rows(band, matched=False, word="t5m"):
     return out
 
 
-def pack(d, band, matched=False, word="t5m"):
+def pack(d, band, matched=False, word="t5m", pod_gpus=K.GPUS):
     """One band's pods in launch order: its two-GPU runs two to a pod, then its other runs four to a pod, each kind
-    longest first; pods chess-t5-<band>-p<k> (matched: chess-t5m-<band>-p<k>)."""
+    longest first; pods chess-t5-<band>-p<k> (matched: chess-t5m-<band>-p<k>). pod_gpus: the GPUs of a pod instead of four
+    (2: a two-GPU run alone, the others two to a pod; smaller pods are admitted sooner on a busy cluster)."""
     packed, rs = [], rows(band, matched, word)
     for gpus in (2, 1):
         kind = sorted((r for r in rs if r["gpus"] == gpus), key=lambda r: -r["h"])
-        for i in range(0, len(kind), K.GPUS // gpus):
-            g, tag = kind[i:i + K.GPUS // gpus], f"chess-{word if matched or word == P.T5K else 't5'}-{band}-p{len(packed)}"
+        for i in range(0, len(kind), pod_gpus // gpus):
+            g, tag = kind[i:i + pod_gpus // gpus], f"chess-{word if matched or word == P.T5K else 't5'}-{band}-p{len(packed)}"
             packed.append({"tag": tag, "band": band, "path": f"{d}/plans/{tag}.json", "gpus": sum(r["gpus"] for r in g),
                            "h": round(max(r["h"] for r in g), 1), "plan": {"data": [P.t5k_data(band) if word == P.T5K else P.t5_data(band)], "jobs": [r["job"] for r in g]},
                            "rows": [r["row"] for r in g]})
     return packed
 
 
-def ladder(d, bands, matched=False, word="t5m"):
+def ladder(d, bands, matched=False, word="t5m", pod_gpus=K.GPUS):
     """The pods in launch order: the bands in turn, a band's pods longest first."""
-    return [pod for turn in itertools.zip_longest(*(pack(d, band, matched, word) for band in bands)) for pod in turn if pod]
+    return [pod for turn in itertools.zip_longest(*(pack(d, band, matched, word, pod_gpus) for band in bands)) for pod in turn if pod]
 
 
 def main(argv=None):
@@ -90,6 +91,7 @@ def main(argv=None):
     ap.add_argument("--matched", action="store_true", help="the start-matched ladder: the 20m, 50m and 100m from the 10m's forward-KL students")
     ap.add_argument("--word", default="t5m", choices=sorted([*P.T5M_BASES, P.T5K]), help="with --matched: which students (t5w: weight decay 0.1); "
                     "without it, t5k: the data-constrained ladder (the 1,024-puzzle bands chess_rl5k_<band>, runs <size>_t5k_<BAND>_..., pods chess-t5k-<band>-p<k>)")
+    ap.add_argument("--pod-gpus", type=int, default=K.GPUS, choices=(2, 4), help="GPUs of a pod (the first pass packs with it; later passes read the ledger)")
     ap.add_argument("--cap", type=int, default=CAP, help="GPUs in use at most, with the --also pods")
     ap.add_argument("--also", action="append", default=[], help="a jsonl ledger of other pods that count towards the cap")
     ap.add_argument("--launch", action="store_true")
@@ -111,7 +113,7 @@ def main(argv=None):
         if not a.matched and (ledger.get("word") == P.T5K) != (a.word == P.T5K):
             sys.exit(f"{path} is {'' if ledger.get('word') == P.T5K else 'not '}the data-constrained ladder's ledger")
     else:
-        packed = ladder(d, a.bands, a.matched, a.word)
+        packed = ladder(d, a.bands, a.matched, a.word, a.pod_gpus)
         ledger = {"code": a.code_ref, "bands": a.bands, **({"matched": True} if a.matched else {}),
                   **({"word": a.word} if a.word != "t5m" else {}),
                   "pods": [{**{k: v for k, v in pod.items() if k != "plan"}, "launched": None} for pod in packed]}
