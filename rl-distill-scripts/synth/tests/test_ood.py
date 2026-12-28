@@ -27,3 +27,12 @@ def test_frontiers():
     runs = [{"name": "p_s500", "teacher": "20m", "student": "10m", "ttf": 100.0, "curve": [[0, 0, 1.0], [25, 10.0, 3.0], [50, 20.0, 2.0]]},
             {"name": "q_s500", "teacher": "20m", "student": "10m", "ttf": 50.0, "curve": [[0, 0, 1.0], [25, 70.0, 2.5]]}]
     assert sorted((r["name"], step) for r, step, _, _ in ood_points.opd_points(runs)) == [("p_s500", 25), ("q_s500", 25)]
+
+
+def test_plan_sample_count():
+    pts = [{"size": "10m", "ckpt": "chess/bases/a"}, {"size": "100m", "ckpt": "chess/bases/b"}]
+    made = ood_plan.plans(pts, "k256", n=256)
+    assert sorted(made) == ["chess-ood-k256-100m-j00", "chess-ood-k256-10m-j00"]
+    cmd = made["chess-ood-k256-10m-j00"]["jobs"][0]["cmds"][0]
+    assert cmd[cmd.index("--n") + 1] == "256" and cmd[cmd.index("--ckpt") + 1] == "chess/bases/a"
+    assert ood_plan.plans(pts, "t5")["chess-ood-t5-10m-j00"]["jobs"][0]["cmds"][0].count("32") == 1
