@@ -921,3 +921,56 @@ def test_rnd_opd_t5_passes(d, world, tmp_path, capsys):
     with pytest.raises(SystemExit):
         RO.main(["--state-dir", d, "--code-ref", CODE, "--ladder", ladder, "--cache", cache])
 
+
+
+# ---- the three-seed ladders (drivers/t5_seeds.py): the seed mean and the middle seed ----
+
+def test_seed_mean_picks_the_middle_seed(tmp_path):
+    """A cell over seeds 0, 1, 2: its record is the mean at the steps every seed has validated, the frontier and the
+    picks are the mean's, and a pick is the checkpoint of the seed whose smoothed score is the median at that step;
+    a seed without a record leaves the cell out and holds the picks open."""
+    from drivers import t5_seeds as SD
+    from reports import curves
+    root, s1, s2 = str(tmp_path), SD.name(A, 1), SD.name(A, 2)
+    assert (curves.seeded(A, 0), curves.seeded(A, 1)) == (A, s1) and curves.teacher_cell(s2) == "b4x4_lr8e-05s2" and curves.teacher_cell(A) == "b4x4_lr8e-05"
+    rl(root, A, A_PTS, complete=True)
+    rl(root, s1, [(s, v + .06, t + 30) for s, v, t in A_PTS], complete=True)
+    assert curves.seed_mean(root, A, (0, 1, 2)) is None and T.picks([A], root, seeds=(0, 1, 2)) == [] and curves.frontier(root, "50m_5B_B3", seeds=(0, 1, 2))[0] == []
+    rl(root, s2, [(s, v + (.03 if s < 64 else -.03), t) for s, v, t in A_PTS if s != 32] + [(256, .9, 48000.0)])  # no validation at step 32, one more at the end
+    m = curves.seed_mean(root, A, (0, 1, 2))
+    assert [s for s, _ in m["history"]] == [0, 16, 64, 128] and m["history"][1][1] == pytest.approx(.53) and m["tflops"][0] == [16, pytest.approx(3010.0)]
+    assert m["middle"] == {0: s2, 16: s2, 64: A, 128: A}  # seed 2 is the middle one early and the lowest late
+    front = curves.frontier(root, "50m_5B_B3", seeds=(0, 1, 2))[0]
+    assert front == [[3010.0, 51.67, 64, 8e-05], [12010.0, 61.0, 64, 8e-05], [24010.0, 65.0, 64, 8e-05]]  # the mean, smoothed
+    assert curves.frontier(root, "50m_5B_B3")[0][0][:2] == [3000.0, 50.0]  # without seeds: the seed-0 run alone, the other seeds' dirs are no ladder runs
+    got = T.picks([A], root, seeds=(0, 1, 2))
+    assert [(run, r, final) for run, r, _, _, final in got] == [("BASE", 0, True), (s2, 4096, True), (A, 16384, True)]  # seed 2 is unfinished: the last common validation waits
+    rl(root, s2, [(s, v + (.03 if s < 64 else -.03), t) for s, v, t in A_PTS], complete=True)
+    assert [(run, r, final) for run, r, _, _, final in T.picks([A], root, seeds=(0, 1, 2))][2:] == [(s2, 8192, True), (A, 16384, True), (A, 32768, True)]
+    assert RO.pair("b3", "50m", s2, 8192, "20m") == "opd_rndb3_50m_b4x4_lr8e-05s2_r00008192_to_20m_rkl4x"
+
+
+def test_rnd_opd_t5_seeds(d, world, tmp_path, capsys):
+    """--t5 --seeds: the teachers are the middle seeds' checkpoints of the smaller-rate cells, a pair of another seed
+    names it and reads that seed's checkpoint, and the runs of --earlier's ledgers are not launched again."""
+    from drivers import t5_seeds as SD
+    ladder, name = t5_ladder(tmp_path)
+    rls, at = tmp_path / "cache" / "chess_rl5_b2" / "rls", [0, 16, 32, 64, 128]  # the 20m at 32 rollouts an update: steps of 128
+    for seed, up in ((1, .02), (2, .01)):
+        for size in RSP.T5_LRS:
+            b = json.load(open(rls / name(size) / "best.json"))
+            fake_run(rls, SD.name(name(size), seed), [[st, v + up] for st, v in b["history"]], b["tflops"], "max_steps")
+    args = ["--state-dir", d, "--code-ref", CODE, "--ladder", ladder, "--cache", str(tmp_path / "cache"), "--t5", "--bands", "b2", "--no-sync", "--cap", "40"]
+    with pytest.raises(SystemExit):
+        RO.main(args + ["--earlier", ladder])  # --earlier needs --seeds or --rerun
+    final = {t: [(run, r) for run, r, *_ in T.picks([name(t)], rls, RSP.T5_FIRST[t], RSP.RND_LOW, (0, 1, 2))] for t in RO.T5_STUDENTS}
+    assert all(run in ("BASE", SD.name(name(t), 2)) for t in final for run, _ in final[t]) and len(final["20m"]) > 2  # seed 2 is the middle one everywhere
+    want = {f"{RO.pair('b2', t, run, r, s, mb, 't5')}_s500" for t, students in RO.T5_STUDENTS.items() for run, r in final[t] for s in students
+            for mb in RO.mbs(t, run, s, "t5")}
+    before = tmp_path / "before.json"  # the distillation launched before: the base teachers' pairs
+    before.write_text(json.dumps({"code": CODE, "pods": [], "runs": {w: "chess-t5opd-b2-g0" for w in want if "_base_to_" in w}}))
+    RO.main(args + ["--seeds", "0", "1", "2", "--earlier", str(before), "--launch"])
+    ledger = json.load(open(f"{d}/rnd_opd.json"))
+    assert set(ledger["runs"]) == {w for w in want if "_base_to_" not in w} and all("s2_r" in w for w in ledger["runs"])
+    jobs = [j for p in ledger["pods"] for j in json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]]
+    assert jobs and all(f"/rls/{SD.name(name(j['inputs'][1].split('/rls/')[1].split('_')[0]), 2)}/ckpts/r" in j["inputs"][1] for j in jobs)

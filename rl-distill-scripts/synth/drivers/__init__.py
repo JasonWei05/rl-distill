@@ -4,6 +4,7 @@
   rnd_ladder.py     the rounded-law ladders (rl_scale_plan.rnd_plans), packed the same way, launched in passes under a GPU cap
   t5_ladder.py      the 500-token ladders (rl_scale_plan.t5_runs: the 10m to the 100m on B1-B3), one run per GPU, in passes under a GPU cap
   t5_double.py      a 500-token ladder's three largest batch sizes per size continued in place to twice their rollouts, in passes under a GPU cap
+  t5_seeds.py       a 500-token ladder's smaller-rate runs repeated at other seeds (new puzzle order and sampling), to seed 0's budgets, in passes under a GPU cap
   split_pods.py     queued multi-GPU pod plans relaunched as one-GPU pods, each on both capacity pools
   ev_sweep.py       the even-validation sweep's driver: pods, seed-1 picks and continuations, one pass per call
   opd_waves.py      on-policy distillation in waves while the teachers' RL ladder trains, and the B3 ablations

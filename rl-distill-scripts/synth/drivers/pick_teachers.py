@@ -37,16 +37,20 @@ from reports import curves  # noqa: E402
 FIRST = 4096  # rollouts of the first saved checkpoint
 
 
-def picks(planned, root, first=FIRST, low=1e4):
+def picks(planned, root, first=FIRST, low=1e4, seeds=None):
     """[(run | "BASE", rollouts, RL TFLOPs, score, final)] of one teacher size, [] before its first validation. planned:
     the names of every planned run of the size; root: the dir of their run dirs. first, low: the rollouts of the first
     checkpoint and the end of the first TFLOPs bin (the rounded-law ladders start earlier: rl_scale_plan.RND_FIRST,
-    RND_LOW)."""
+    RND_LOW). seeds (the three-seed ladders, drivers/t5_seeds.py; user 2026-12-29): planned are the cells' seed-0 runs,
+    a cell's record is its mean over these seeds (curves.seed_mean: it has none until every seed has validated, and is
+    complete when every seed is), and a pick is the checkpoint of the cell's middle seed at the picked step."""
     pts, firsts, base, reach, early = [], [], [], [], []
     for name in sorted(planned):
         prompts, n = map(int, re.search(r"_b(\d+)x4_n(\d+)_", name).groups())
         per = 4 * prompts * n  # rollouts per step: 4 updates of <prompts> prompts x <n> samples
         b, done = curves.best(root, name), curves.done(root, name)
+        if seeds:
+            b, done = curves.seed_mean(root, name, seeds), all(curves.done(root, curves.seeded(name, s)) for s in seeds)
         if not b:  # queued, or running and not validated yet: holds every bin open
             reach.append(0.0)
             early.append((per, 0))
@@ -57,9 +61,10 @@ def picks(planned, root, first=FIRST, low=1e4):
         early.append((per, float("inf") if done else max(st for st, _ in h) * per))
         for i, (st, sm) in enumerate(curves.smoothed(h)):
             if st in tf and st > 0 and (i + 1 < len(h) or done):
-                pts.append((tf[st], sm, st * per, name))
+                run = b["middle"][st] if seeds else name
+                pts.append((tf[st], sm, st * per, run))
                 if st * per == first:
-                    firsts.append((100 * h[i][1], tf[st], name))
+                    firsts.append((100 * h[i][1], tf[st], run))
     if not base:
         return []
     out = [("BASE", 0, 0.0, round(sum(base) / len(base), 1), True)]

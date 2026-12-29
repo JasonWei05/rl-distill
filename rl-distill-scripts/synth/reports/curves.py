@@ -58,6 +58,28 @@ def done(root, name):
     return os.path.exists(os.path.join(root, name, "COMPLETE.json"))
 
 
+def seeded(name, seed):
+    """A cell's run dir at a seed: the ladder's run at seed 0, drivers/t5_seeds.py's name of it at another."""
+    return name if seed == 0 else f"{name[:-3]}_s{seed}_lv"
+
+
+def seed_mean(root, name, seeds):
+    """The cell's record over its seeds' runs (seeded(name, seed)), None until every seed has validated: a best.json's
+    history and tflops, each the mean over the seeds at the steps every seed has validated, and "middle": step -> the
+    run dir of the seed whose smoothed score there is the median (of an even count, the upper of the two), the seed
+    whose checkpoint stands for the cell at that step."""
+    recs = [(seeded(name, seed), best(root, seeded(name, seed))) for seed in seeds]
+    if not all(b and b["history"] for _, b in recs):
+        return None
+    steps = [st for st, _ in recs[0][1]["history"] if all(st in dict(map(tuple, b["history"])) for _, b in recs)]
+    hs = [[[st, dict(map(tuple, b["history"]))[st]] for st in steps] for _, b in recs]
+    tfs = [dict(map(tuple, b.get("tflops", []))) for _, b in recs]
+    sm = [dict(smoothed(h)) for h in hs]
+    return {"history": [[st, sum(h[i][1] for h in hs) / len(hs)] for i, st in enumerate(steps)],
+            "tflops": [[st, sum(tf[st] for tf in tfs) / len(tfs)] for st in steps if all(st in tf for tf in tfs)],
+            "middle": {st: sorted((s[st], run) for s, (run, _) in zip(sm, recs))[len(recs) // 2][1] for st in steps}}
+
+
 def smoothed(history):
     """[(step, pass@1 %)] of a best.json history, each validation averaged with the one before and the one after."""
     s = [100 * v for _, v in history]
@@ -70,10 +92,11 @@ def octave(n):
     return 1 / np.array([np.sum(o == k) for k in o])
 
 
-def frontier(root, prefix, rates=None, from_step=0, top=None, names=None):
+def frontier(root, prefix, rates=None, from_step=0, top=None, names=None, seeds=None):
     """The RL runs root/<prefix>_b<prompts>x4_n<samples>_lr<rate>_<wu10|lv> against training TFLOPs (rates: only these rates, as
     the run names spell them; top: only the batches of at most this many rollouts per update; names: these run dirs of
-    root instead of the prefix's, e.g. a ladder with reruns in their first runs' places), from their smoothed
+    root instead of the prefix's, e.g. a ladder with reruns in their first runs' places; seeds: each run is its cell's
+    mean over these seeds, seed_mean, and counts once every seed has validated), from their smoothed
     validations after step 0 and from step from_step on:
     (frontier, grid, start). frontier: [[TFLOPs, best pass@1 so far, rollouts per update, rate]], one point per new best;
     grid: [[TFLOPs, best pass@1 using at most that compute]] at every quarter-doubling of TFLOPs that holds a validation
@@ -87,6 +110,10 @@ def frontier(root, prefix, rates=None, from_step=0, top=None, names=None):
         if not m or (rates and m.group(3) not in rates) or (top and int(m.group(1)) * int(m.group(2)) > top):
             continue
         B, b = int(m.group(1)) * int(m.group(2)), merged(json.load(open(f)))
+        if seeds:
+            b = seed_mean(root, os.path.basename(os.path.dirname(f)), seeds)
+            if not b:
+                continue
         tf = dict(map(tuple, b.get("tflops", [])))
         pts += [(tf[s], v, B, float(m.group(3))) for s, v in smoothed(b["history"]) if s in tf and s > 0 and s >= from_step]
         early += [tf[s] for s, _ in smoothed(b["history"]) if s in tf and s * 4 * B >= 2 ** 14]
@@ -116,11 +143,12 @@ def distilled(root, name):
 
 def teacher_cell(run):
     """A teacher RL run's cell as distillation run names spell it: <...>_b4x4_n16_lr8e-05_lv -> b4x4_lr8e-05, a group of
-    8 or 4 samples named (<...>_b1x4_n8_lr4e-05_lv -> b1x4n8_lr4e-05); BASE -> base."""
+    8 or 4 samples named (<...>_b1x4_n8_lr4e-05_lv -> b1x4n8_lr4e-05), a seed other than 0 named
+    (<...>_b4x4_n16_lr8e-05_s2_lv -> b4x4_lr8e-05s2); BASE -> base."""
     if run == "BASE":
         return "base"
-    b, n, lr = re.search(r"_(b\d+)x4_n(\d+)_lr([0-9.e-]+)_lv$", run).groups()
-    return f"{b}x4{'' if n == '16' else 'n' + n}_lr{lr}"
+    b, n, lr, seed = re.search(r"_(b\d+)x4_n(\d+)_lr([0-9.e-]+)(?:_s(\d+))?_lv$", run).groups()
+    return f"{b}x4{'' if n == '16' else 'n' + n}_lr{lr}{'s' + seed if seed else ''}"
 
 
 def page_data(page):

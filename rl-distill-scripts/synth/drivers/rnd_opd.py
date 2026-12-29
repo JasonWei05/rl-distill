@@ -64,8 +64,17 @@ start-matched bases of the smaller sizes (the 10m's is its own 500-token base). 
 as --t5; pairs opd_t5m<band>_..., pods chess-t5mopd-<band>-g<k>. Its state dir is its own. A ledger with "word": "t5w"
 (t5_ladder.py --matched --word t5w: the weight-decay 0.1 students): pairs opd_t5w<band>_..., pods chess-t5wopd-...
 
+--t5 --seeds 0 1 2 (user 2026-12-29: three seeds of every run at a size's smaller rate, drivers/t5_seeds.py; the
+distillation itself is not repeated): the teachers are picked from the mean over the seeds of each batch size's runs
+at the smaller rate, and a pick is the checkpoint of the cell's middle seed at the picked step (pick_teachers.picks);
+a pair from another seed's checkpoint names the seed in its cell (..._b4x4_lr8e-05s2_r...). --earlier LEDGER ...: the
+ledgers of the distillations launched before from the same ladder; their runs count as launched here, so a pick that
+is the seed-0 checkpoint distilled before is not launched again (its later stages follow the usual rule). The state
+dir is its own.
+
     python drivers/rnd_opd.py --state-dir DIR --code-ref SHA --ladder DIR/rnd_ladder.json --cache CACHE [--cap 32]
-        [--dedicated 0] [--also LEDGER.jsonl] [--no-sync] [--matched | --t5] [--rerun LEDGER ...] [--earlier LEDGER ...] [--launch]
+        [--dedicated 0] [--also LEDGER.jsonl] [--no-sync] [--matched | --t5] [--rerun LEDGER ...] [--earlier LEDGER ...]
+        [--seeds 0 1 2] [--launch]
 
 A call is one pass: it mirrors the ladders' and the distillations' records into --cache (not with --no-sync), and lists
 the runs that are due: the first stage of every final pick's pairs and the continuations. Without --launch it prints
@@ -176,21 +185,25 @@ def due(root, stem, launched):
     return last + STAGE if late and last < MAX_STEPS else None
 
 
-def due_jobs(band, ladder, cache, launched, sync, only=None, kind="rnd", rerun=False, earlier=()):
+def due_jobs(band, ladder, cache, launched, sync, only=None, kind="rnd", rerun=False, earlier=(), seeds=None):
     """The band's runs to launch now, from the ladder's ledger and the mirrors of its RL and distillation records; of the
     batches `only` (prompts a step) when given: the other batches' runs are held back. kind: the ladder's (BASES).
     rerun: the ladder holds reruns in their first runs' places (with_reruns), the pairs are named with the reruns' word,
     and a pick that is no rerun's checkpoint and whose first stage is in `earlier` (the run names launched before from
-    the ladder as it was) is distilled already."""
+    the ladder as it was) is distilled already. seeds: the three-seed ladders' picks (pick_teachers.picks: the cells
+    are the ladder's runs at each size's smaller rate, the ones drivers/t5_seeds.py repeats; their seeds' records are
+    mirrored with the ladder's)."""
     data, kinds = data_of(kind, band), (kind, RND_KP[kind]) if rerun else (kind,)
     students, first = (T5_STUDENTS, T5_FIRST) if kind in T5_KINDS else (STUDENTS, RND_FIRST)
     in_range = (lambda size, b: b <= T5_TOP[size]) if kind in T5_KINDS else rnd_in_range
     rls = curves.mirror(cache, data, "rls", [f"*_{k}_{band.upper()}_*" for k in kinds], sync)
     opd = curves.mirror(cache, data, "opd", [f"opd_{k}{band}_*" for k in kinds], sync)
     planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"] if in_range(row["size"], row["B"])]  # the equal ladders
+    if seeds:
+        planned = [row for row in planned if row["lr"] == min(T5_LRS[row["size"]])]
     jobs = []
     for teacher, smaller in students.items():
-        for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls, first[teacher], RND_LOW):
+        for run, rollouts, *_, final in picks([r["run"] for r in planned if r["size"] == teacher], rls, first[teacher], RND_LOW, seeds):
             for student, mb in [(s, mb) for s in smaller if final for mb in mbs(teacher, run, s, kind) if not only or mb in only]:
                 if f"_{kinds[-1]}_" not in run and f"{pair(band, teacher, run, rollouts, student, mb, kind)}_s{STAGE}" in earlier:
                     continue  # the same checkpoint (a first run's, or the base) as before: distilled already
@@ -236,6 +249,8 @@ def main(argv=None):
                     "ladder with every rerun in its first run's place; the pairs take the reruns' word and fastrl --keep-pad")
     ap.add_argument("--earlier", nargs="+", default=[], help="with --rerun: the ledgers (rnd_opd.json) of the distillations launched "
                     "before; their pairs from checkpoints that are still picked are not launched again")
+    ap.add_argument("--seeds", nargs="+", type=int, help="with --t5: pick the teachers from the mean over these seeds of the smaller-rate "
+                    "runs, each pick the middle seed's checkpoint; --earlier's runs count as launched")
     ap.add_argument("--launch", action="store_true")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.state_dir):
@@ -244,8 +259,10 @@ def main(argv=None):
     path, ladder = f"{d}/rnd_opd.json", read_json(a.ladder)
     if a.matched != bool(ladder.get("matched")):
         ap.error(f"--ladder {a.ladder} is {'' if ladder.get('matched') else 'not '}a start-matched ladder's ledger")
-    if a.earlier and not a.rerun:
-        ap.error("--earlier is --rerun's")
+    if a.earlier and not (a.rerun or a.seeds):
+        ap.error("--earlier is --rerun's or --seeds'")
+    if a.seeds and not a.t5:
+        ap.error("--seeds is --t5's")
     t5 = all(any(f"_{k}_" in row["run"] for k in T5_KINDS) for pod in ladder["pods"] for row in pod["rows"])
     if a.t5 != t5 or (a.t5 and a.rerun):
         ap.error(f"--ladder {a.ladder} is {'' if t5 else 'not '}a 500-token ladder's ledger (--t5, without --rerun)")
@@ -263,7 +280,8 @@ def main(argv=None):
     also = [(row["tag"], row["gpus"]) for name in a.also for row in map(json.loads, open(name))]
     used, ded, failed = in_use(ladder, ledger, also), dedicated(ledger), []
     for band in a.bands:
-        jobs = due_jobs(band, ladder, a.cache, set(ledger["runs"]), not a.no_sync, a.batches, kind, bool(reruns), earlier)
+        launched = set(ledger["runs"]) | (earlier if a.seeds else set())
+        jobs = due_jobs(band, ladder, a.cache, launched, not a.no_sync, a.batches, kind, bool(reruns), earlier, a.seeds)
         print(f"{band}: {len(jobs)} runs due ({sum(not j['run'].endswith(f'_s{STAGE}') for j in jobs)} continuations); {used} of {a.cap} GPUs in use"
               + (f", {ded} of {a.dedicated} dedicated" if a.dedicated else ""))
         for g in groups(jobs, PER):
