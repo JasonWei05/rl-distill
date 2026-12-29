@@ -20,6 +20,7 @@ SYNTH = os.path.dirname(HERE)
 sys.path.insert(0, SYNTH)
 
 from drivers import ev_sweep as E, pack_ladder as K, paths, pods, racer as R, rnd_ladder as L, split_pods as S, t5_double as X2, t5_ladder as T5  # noqa: E402
+from drivers import t5_seeds as SD  # noqa: E402
 from plans import rl_scale_plan as P  # noqa: E402
 
 LAUNCH_ENV = ("CODE_REF", "TAG", "GPUS", "PLAN", "ALLOW_BORROWING", "DEADLINE_HOURS")
@@ -1509,3 +1510,59 @@ def test_double_refuses_the_wrong_ledgers(d, world, tmp_path):
     (again / "t5_ladder.json").write_text(open(src).read())
     with pytest.raises(SystemExit, match="continues"):
         X2.main(["--state-dir", d, "--ladder", str(again / "t5_ladder.json"), "--cache", str(tmp_path)])
+
+
+# ---- t5_seeds: more seeds of the smaller-rate runs ----
+
+def test_seeds_pack_the_smaller_rate_runs_to_seed_0s_budgets(d, world, tmp_path):
+    """Of a band's 80 runs the 40 at each size's smaller rate, again at the seed under <run>_s<S>_lv: the three largest
+    batch sizes with t5_double's flags (twice the budget in one run), the others as first launched; the two-GPU runs
+    alone, the one-GPU runs two to a pod; pods chess-t5sd<S>-<band>-p<k>."""
+    ladder = json.load(open(first_launch(tmp_path, world, ["b1", "b3"])))
+    packed = SD.pack(d, ladder, "b3", 2)
+    rows = [r for p in packed for r in p["rows"]]
+    assert {(r["size"], r["B"], r["lr"]) for r in rows} == {(size, b, min(lrs)) for size, lrs in P.T5_LRS.items() for b in P.t5_batches(size)}
+    assert len(rows) == 40 and all(r["seed"] == 2 and r["run"].endswith("_s2_lv") and "_t5_B3_" in r["run"] for r in rows)
+    assert [p["tag"] for p in packed] == [f"chess-t5sd2-b3-p{k}" for k in range(len(packed))] and {p["gpus"] for p in packed} <= {1, 2}
+    firsts = {x["run"]: x for q in ladder["pods"] for x in json.load(open(q["path"]))["jobs"]}
+    for p in packed:
+        assert sum(j["gpus"] for j in p["plan"]["jobs"]) == p["gpus"] and p["plan"]["data"] == ["chess_rl5_b3"]
+        for j, r in zip(p["plan"]["jobs"], p["rows"]):
+            top = r["B"] >= P.T5_TOP[r["size"]] >> 2
+            assert r["budget"] == (2 if top else 1) * P.t5_budget(r["size"], r["B"])
+            old = firsts[j["run"].replace("_s2_lv", "_lv")]
+            want = X2.doubled(old, r["budget"] // 2) if top else old
+            (c,), (w,) = j["cmds"], want["cmds"]
+            assert j["run"] == old["run"][:-3] + "_s2_lv" and j["inputs"] == old["inputs"] and j["gpus"] == old["gpus"]
+            assert c[c.index("--seed") + 1] == "2" and c[c.index("--out") + 1] == j["run"] and c[c.index("--wandb-id") + 1].endswith("_s2_lv")
+            fixed = lambda cmd: [x for i, x in enumerate(cmd) if i not in (cmd.index("--seed") + 1, cmd.index("--out") + 1, cmd.index("--wandb-id") + 1)]
+            assert fixed(c) == fixed(w)  # the base, data, batch, rate, steps and validations: seed 0's
+            per = int(c[c.index("--batch") + 1]) * int(c[c.index("--n") + 1])
+            assert int(c[c.index("--steps") + 1]) * per == r["budget"]
+    both = SD.packs(d, ladder, [1, 2])
+    assert [p["tag"] for p in both[:4]] == ["chess-t5sd1-b1-p0", "chess-t5sd2-b1-p0", "chess-t5sd1-b3-p0", "chess-t5sd2-b3-p0"]
+    assert len({r["run"] for p in both for r in p["rows"]}) == 160 and len({p["tag"] for p in both}) == len(both)
+
+
+def test_seeds_passes_keep_to_the_cap_and_launch_once(d, world, tmp_path, capsys):
+    src = first_launch(tmp_path, world, ["b2", "b3"], matched=True)
+    args = ["--state-dir", d, "--ladder", src, "--seeds", "1", "2", "--cap", "6"]
+    SD.main(args)  # dry
+    assert os.listdir(d) == [] and not world.launched and "would launch" in capsys.readouterr().out
+    SD.main(args + ["--launch"])
+    ledger = json.load(open(f"{d}/t5_ladder.json"))
+    assert (ledger["code"], ledger["seeds"], ledger["source"], ledger["word"]) == (CODE, [1, 2], src, "t5w")
+    assert sum(len(p["rows"]) for p in ledger["pods"]) == 120 and ledger["pods"][0]["tag"] == "chess-t5wsd1-b2-p0"
+    assert [x["TAG"] for x in world.launched] == [p["tag"] for p in ledger["pods"][:3]] and all(p["launched"] for p in ledger["pods"][:3])
+    assert all((x["ALLOW_BORROWING"], x["CODE_REF"], x["DEADLINE_HOURS"], x["GPUS"]) == ("true", CODE, "120", "2") for x in world.launched)
+    SD.main(args + ["--launch"])  # the cap is full
+    assert len(world.launched) == 3
+    world.sessions.clear()
+    SD.main(args + ["--launch"])
+    assert [x["TAG"] for x in world.launched[3:]] == [p["tag"] for p in ledger["pods"][3:6]]  # a pod is launched once
+    with pytest.raises(SystemExit):
+        SD.main(["--state-dir", d, "--ladder", src, "--seeds", "3"])  # another seed set on this state dir
+    with pytest.raises(SystemExit):
+        SD.main(["--state-dir", d, "--ladder", src, "--seeds", "0", "1"])
+    with pytest.raises(SystemExit):
+        SD.main(["--state-dir", os.path.dirname(src), "--ladder", src, "--seeds", "1"])
