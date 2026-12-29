@@ -940,3 +940,38 @@ def test_ev_sweep_page(tmp_path, capsys):
     spent = sum(hours("20m", p, lr) for p in P.EV_PROMPTS for lr in P.EV_LRS["20m"]) + hours("50m", 4, 8e-05) / 32 + hours("50m", 8, 8e-05) / 256
     assert data["progress"] == round(100 * spent / planned, 1)
     assert capsys.readouterr().out.strip().endswith(f"UTC: {data['progress']}% of seed-0 GPU-hours, 54/108 done")
+
+
+def test_500_token_three_seed_distillation_page(tmp_path):
+    """opd_report --t5 --seeds 0 1 2: the RL frontier is the seed mean's (a cell at the larger rate has one seed and is
+    left out), the teachers are the middle seeds' checkpoints, and only their distillations are shown, each at its
+    cell's mean score."""
+    from drivers import rnd_opd as RO
+    cache = tmp_path / "cache"
+    rls, opd = cache / "chess_rl5_b3" / "rls", cache / "chess_rl5_b3" / "opd"
+    run, fast = P.t5_name("20m", "b3", 32, 8e-5), P.t5_name("20m", "b3", 32, 1.13e-4)
+    s1, s2 = curves.seeded(run, 1), curves.seeded(run, 2)
+    rl_run(rls, run, 2, loglin(64), 2 ** 16)
+    rl_run(rls, s1, 2, lambda n: loglin(64)(n) + 6, 2 ** 16)
+    rl_run(rls, s2, 2, lambda n: loglin(64)(n) + 3, 2 ** 16)
+    rl_run(rls, fast, 2, lambda n: 99.0, 2 ** 16)  # the larger rate: seed 0 only
+    rows = [{"run": r, "size": "20m", "B": 32, "lr": lr, "budget": 2 ** 16, "share": 1.0} for r, lr in ((run, 8e-5), (fast, 1.13e-4))]
+    ledger = write_json(tmp_path / "t5_ladder.json", {"code": "89abcdef", "bands": ["b3"], "pods": [
+        {"tag": "chess-t5-b3-p0", "band": "b3", "gpus": 4, "launched": "2026-12-21 02:20 UTC", "rows": rows}]})
+    table = T.picks([run], rls, P.T5_FIRST["20m"], P.RND_LOW, (0, 1, 2))
+    assert {p[0] for p in table} == {"BASE", s2} and len(table) > 2  # seed 2 is the middle one at every step
+    mid, old = (f"{RO.pair('b3', '20m', r, 16384, '10m', kind='t5')}_s500" for r in (s2, run))
+    assert "_b2x4_lr8e-05s2_r00016384_" in mid and "_b2x4_lr8e-05_r00016384_" in old
+    fake_run(opd, mid, [[0, 0.3], [250, 0.45]])
+    fake_run(opd, old, [[0, 0.3], [250, 0.9]])  # from seed 0's checkpoint: no pick of the means
+    fake_run(opd, "opd_t5b3_20m_base_to_10m_rkl4x_s500", [[0, 0.3], [250, 0.4]])
+    out = str(tmp_path / "t5_opd_b3.html")
+    opd_report.main(["b3", "--t5", "--seeds", "0", "1", "2", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "<b>Seeds:</b> every RL run at its size's smaller rate was run at 3 seeds" in html
+    assert {r["name"] for r in data["runs"]} == {mid, "opd_t5b3_20m_base_to_10m_rkl4x_s500"}
+    pick = next(p for p in table if p[1] == 16384)
+    assert [(r["tr"], r["ttf"], r["tscore"]) for r in data["runs"] if r["name"] == mid] == [(16384, pick[2], pick[3])]
+    assert max(v for _, v, *_ in data["rl"]["20m"]) < 90 and data["rl"]["20m"] == curves.frontier(rls, "20m_t5_B3", from_step=4, seeds=(0, 1, 2))[0]
+    opd_report.main(["b3", "--t5", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])  # without --seeds: as before
+    assert {r["name"] for r in curves.page_data(out)["runs"]} == {old, mid, "opd_t5b3_20m_base_to_10m_rkl4x_s500"}  # a seed's pair shows at its own run's score
