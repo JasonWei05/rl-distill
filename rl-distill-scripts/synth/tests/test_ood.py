@@ -36,3 +36,18 @@ def test_plan_sample_count():
     cmd = made["chess-ood-k256-10m-j00"]["jobs"][0]["cmds"][0]
     assert cmd[cmd.index("--n") + 1] == "256" and cmd[cmd.index("--ckpt") + 1] == "chess/bases/a"
     assert ood_plan.plans(pts, "t5")["chess-ood-t5-10m-j00"]["jobs"][0]["cmds"][0].count("32") == 1
+
+
+def test_merged_passes():
+    import ood_eval
+    from fkl_eval import band_result
+    a = band_result([1, 0, 2], {"legal": 5.0}, [6.0, 12.0, 30.0], 2)
+    b = band_result([4, 1, 0], {"legal": 9.0}, [10.0, 8.0, 50.0], 4)
+    whole = band_result([5, 1, 2], {"legal": 14.0}, [16.0, 20.0, 80.0], 6)
+    got = ood_eval.merged([a, b], [2, 4])
+    assert got["correct"] == whole["correct"] and len(got["pass@k"]) == 6
+    for k in ("legal", "entropy", "nll", "tokens"):
+        assert abs(got[k] - whole[k]) < 1e-9
+    assert all(abs(x - y) < 1e-9 for x, y in zip(got["pass@k"], whole["pass@k"]))
+    cmd = ood_plan.plans([{"size": "100m", "ckpt": "c"}], "k", n=256, per_pass=64)["chess-ood-k-100m-j00"]["jobs"][0]["cmds"][0]
+    assert cmd[cmd.index("--per-pass") + 1] == "64"

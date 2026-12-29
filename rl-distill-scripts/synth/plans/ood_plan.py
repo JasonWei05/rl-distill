@@ -14,7 +14,7 @@ DATA = ("chess_rl5_b1", "chess_rl5_b2", "chess_rl5_b3")
 N = 32
 
 
-def plans(points, name, n=N):
+def plans(points, name, n=N, per_pass=None):
     """{pod tag: plan}; n samples a puzzle."""
     out = {}
     for size, per in PER.items():
@@ -24,7 +24,7 @@ def plans(points, name, n=N):
             part = ckpts[k:k + per]
             out[f"chess-ood-{name}-{size}-j{k // per:02d}"] = {"data": list(DATA), "jobs": [{
                 "run": run, "done": "COMPLETE.json", "inputs": part, "share": 1.0, "gpus": 1,
-                "cmds": [["ood_eval.py", "--ckpt", *part, "--data", *[f"data/{d}" for d in DATA], "--n", str(n), "--out", run]]}]}
+                "cmds": [["ood_eval.py", "--ckpt", *part, "--data", *[f"data/{d}" for d in DATA], "--n", str(n), *(["--per-pass", str(per_pass)] if per_pass else []), "--out", run]]}]}
     return out
 
 
@@ -34,9 +34,10 @@ def main(argv=None):
     ap.add_argument("--name", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--n", type=int, default=N, help="samples a puzzle")
+    ap.add_argument("--per-pass", type=int, help="ood_eval.py --per-pass")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    made = plans(json.load(open(a.points)), a.name, a.n)
+    made = plans(json.load(open(a.points)), a.name, a.n, a.per_pass)
     for tag, plan in made.items():
         with open(os.path.join(a.out, f"{tag}.json"), "w") as f:
             json.dump(plan, f)
