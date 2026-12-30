@@ -974,3 +974,14 @@ def test_rnd_opd_t5_seeds(d, world, tmp_path, capsys):
     assert set(ledger["runs"]) == {w for w in want if "_base_to_" not in w} and all("s2_r" in w for w in ledger["runs"])
     jobs = [j for p in ledger["pods"] for j in json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]]
     assert jobs and all(f"/rls/{SD.name(name(j['inputs'][1].split('/rls/')[1].split('_')[0]), 2)}/ckpts/r" in j["inputs"][1] for j in jobs)
+
+
+def test_three_seed_picks_use_sqrt2_bins(tmp_path):
+    """The three-seed ladders pick one teacher per sqrt(2) of RL TFLOPs (user 2026-12-30), the single-seed ladders one per 2x:
+    two checkpoints inside one 2x bin, 11k and 15k TFLOPs, are both picked from the seed mean and only the better one without."""
+    from drivers import t5_seeds as SD
+    root, pts = str(tmp_path), [(0, .4, 0.0), (16, .5, 3000.0), (32, .6, 11000.0), (48, .7, 15000.0)]
+    for s in (0, 1, 2):
+        rl(root, SD.name(A, s) if s else A, pts, complete=True)
+    assert [r for _, r, *_ in T.picks([A], root, seeds=(0, 1, 2))] == [0, 4096, 8192, 12288]
+    assert [r for _, r, *_ in T.picks([A], root)] == [0, 4096, 12288]

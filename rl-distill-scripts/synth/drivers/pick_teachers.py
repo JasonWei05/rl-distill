@@ -3,7 +3,7 @@ model size, from the validation records (best.json) of the size's ladder runs:
 
   BASE     the size's starting model, no RL; its score is the mean of the runs' step-0 validations
   first    the first saved checkpoint, 4,096 rollouts, of the run with the best raw validation there
-  per bin  in every 2x bin of RL TFLOPs (the bins end at 1e4 x 2^k), the checkpoint with the best validation pass@1
+  per bin  in every 2x bin of RL TFLOPs (the bins end at 1e4 x 2^k; sqrt(2) bins for the three-seed ladders), the checkpoint with the best validation pass@1
            smoothed over three validations; a run's last validation counts once the run is complete (it needs its next
            one); 4,096-rollout checkpoints are left to `first`
 
@@ -35,6 +35,7 @@ from files import read_json, write_json  # noqa: E402
 from reports import curves  # noqa: E402
 
 FIRST = 4096  # rollouts of the first saved checkpoint
+SEED_BIN = 2 ** 0.5  # the three-seed ladders' TFLOPs bins: two per doubling (user 2026-12-30), so twice the teachers
 
 
 def picks(planned, root, first=FIRST, low=1e4, seeds=None):
@@ -43,7 +44,8 @@ def picks(planned, root, first=FIRST, low=1e4, seeds=None):
     checkpoint and the end of the first TFLOPs bin (the rounded-law ladders start earlier: rl_scale_plan.RND_FIRST,
     RND_LOW). seeds (the three-seed ladders, drivers/t5_seeds.py; user 2026-12-29): planned are the cells' seed-0 runs,
     a cell's record is its mean over these seeds (curves.seed_mean: it has none until every seed has validated, and is
-    complete when every seed is), and a pick is the checkpoint of the cell's middle seed at the picked step."""
+    complete when every seed is), and a pick is the checkpoint of the cell's middle seed at the picked step; their bins
+    are SEED_BIN wide, not 2x (every 2x bin end is still a bin end)."""
     pts, firsts, base, reach, early = [], [], [], [], []
     for name in sorted(planned):
         prompts, n = map(int, re.search(r"_b(\d+)x4_n(\d+)_", name).groups())
@@ -71,14 +73,15 @@ def picks(planned, root, first=FIRST, low=1e4, seeds=None):
     if firsts:
         score, t, name = max(firsts)
         out.append((name, first, round(t, 1), round(score, 1), all(r >= 2 * first for per, r in early if per <= first)))
-    end = low
-    while pts and end / 2 < max(q[0] for q in pts):
-        inside = [q for q in pts if end / 2 < q[0] <= end and q[2] != first]
+    k, step = (-1, SEED_BIN) if seeds else (0, 2)  # the first bin starts at low / 2 either way
+    while pts and low * step ** (k - 1) < max(q[0] for q in pts):
+        start, end = low * step ** (k - 1), low * step ** k
+        inside = [q for q in pts if start < q[0] <= end and q[2] != first]
         if inside:
             t, sm, r, name = max(inside, key=lambda q: q[1])
             if (name, r) not in [(q[0], q[1]) for q in out]:
                 out.append((name, r, round(t, 1), round(sm, 1), min(reach) >= end))
-        end *= 2
+        k += 1
     return out
 
 
