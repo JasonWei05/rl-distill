@@ -291,6 +291,82 @@ class Dump:
             self.curl.kill()
 
 
+class Parquet:
+    """A month of Lichess's Hugging Face copy of the dumps (HF dataset Lichess/standard-chess-games: data/year=Y/month=M/
+    train-<i>-of-<n>.parquet, the dump's games in its order, a row a game) as the stream a Dump gives: read(n) is PGN, each
+    game its Event, WhiteElo, BlackElo and UTCDate headers (all work() reads) and its movetext. No transfer limit: the
+    files are fetched --fetch at a time ahead of the reader into `cache` and deleted once read. from_date: the games
+    from that day on only (the files before it are skipped by their last row's date, the rows before it dropped)."""
+
+    def __init__(self, repo, month, cache, from_date=None, fetch=8):
+        from concurrent.futures import ThreadPoolExecutor
+        from huggingface_hub import HfApi
+        year, mon = month.split("-")
+        self.repo, self.cache, self.got = repo, cache, 0
+        self.day = from_date and datetime.date.fromisoformat(from_date)
+        tree = HfApi().list_repo_tree(repo, repo_type="dataset", path_in_repo=f"data/year={year}/month={mon}")
+        self.files = sorted(f.path for f in tree if f.path.endswith(".parquet"))
+        assert self.files, f"{repo}: no files of {month}"
+        self.pool, self.fetch, self.next, self.flying, self.buf = ThreadPoolExecutor(fetch), fetch, self.first(), collections.deque(), b""
+        self.rows = self.groups()
+
+    def get(self, i):
+        from huggingface_hub import hf_hub_download
+        return hf_hub_download(self.repo, self.files[i], repo_type="dataset", local_dir=self.cache)
+
+    def last_day(self, i):
+        import pyarrow.parquet as pq
+        path = self.get(i)
+        f = pq.ParquetFile(path)
+        day = f.read_row_group(f.metadata.num_row_groups - 1, columns=["UTCDate"])["UTCDate"][-1].as_py()
+        os.remove(path)
+        return day
+
+    def first(self):
+        """The first file with a game of from_date or later (the files are in the order of the dates)."""
+        lo, hi = 0, len(self.files) - 1
+        while self.day and lo < hi:
+            mid = (lo + hi) // 2
+            lo, hi = (mid + 1, hi) if self.last_day(mid) < self.day else (lo, mid)
+        return lo
+
+    def groups(self):
+        import pyarrow as pa
+        import pyarrow.compute as pc
+        import pyarrow.parquet as pq
+        text = lambda col: pc.fill_null(pc.cast(col, pa.string()), "?")
+        while self.next < len(self.files) or self.flying:
+            while self.next < len(self.files) and len(self.flying) < self.fetch:
+                self.flying.append(self.pool.submit(self.get, self.next))
+                self.next += 1
+            path = self.flying.popleft().result()
+            f = pq.ParquetFile(path)
+            for k in range(f.metadata.num_row_groups):
+                t = f.read_row_group(k, columns=["Event", "WhiteElo", "BlackElo", "UTCDate", "movetext"])
+                if self.day:
+                    t = t.filter(pc.greater_equal(t["UTCDate"], pa.scalar(self.day, pa.date32())))
+                if not len(t):
+                    continue
+                pgn = pc.binary_join_element_wise(
+                    '[Event "', text(t["Event"]), '"]\n[WhiteElo "', text(t["WhiteElo"]), '"]\n[BlackElo "', text(t["BlackElo"]),
+                    '"]\n[UTCDate "', pc.strftime(t["UTCDate"], format="%Y.%m.%d"), '"]\n\n', text(t["movetext"]), "\n\n", "")
+                yield "".join(pgn.to_pylist()).encode()
+            self.got += os.path.getsize(path)
+            os.remove(path)
+
+    def read(self, n):
+        while len(self.buf) < n:
+            more = next(self.rows, None)
+            if more is None:
+                break
+            self.buf += more
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def close(self, whole):
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
 def save_shard(path, games):
     def write(tmp):
         with open(tmp, "wb") as f:
@@ -305,8 +381,10 @@ def month(a):
         return
     os.makedirs(out, exist_ok=True)
     for name in os.listdir(out):  # a month without DONE starts over
-        os.remove(os.path.join(out, name))
+        if os.path.isfile(os.path.join(out, name)):
+            os.remove(os.path.join(out, name))
     global POSITIONS, HASHES
+    parquet = getattr(a, "parquet", None)  # the HF copy instead of the dump
     POSITIONS, HASHES = puzzle_positions(a.puzzles), np.load(a.hashes)
     assert HASHES.dtype == np.uint64 and (HASHES[1:] > HASHES[:-1]).all(), f"{a.hashes}: not sorted unique hashes"
     print(f"{a.month}: {len(POSITIONS):,} puzzle positions, {len(HASHES):,} corpus hashes", flush=True)
@@ -330,7 +408,8 @@ def month(a):
             flush()
 
     with multiprocessing.get_context("fork").Pool(a.workers) as pool:
-        dump = Dump(url)  # after the fork: a worker that held zstd's input open would keep the stream from ending
+        # after the fork: a worker that held zstd's input open would keep the stream from ending
+        dump = Parquet(parquet, a.month, os.path.join(out, "parquet"), a.from_date) if parquet else Dump(url)
         for batch in batches(dump.read, a.limit_games, BATCH):
             flying.append(pool.apply_async(work, (batch,)))
             if len(flying) == 2 * a.workers:  # the stream waits for the pool: at most this many batches in memory
@@ -344,7 +423,7 @@ def month(a):
     dump.close(whole=a.limit_games is None or n["read"] < a.limit_games)
     if held():
         flush()
-    done = {"month": a.month, "url": url, "games_read": n["read"], "dropped": {k: n[k] for k in DROPS}, "kept_games": n["kept"],
+    done = {"month": a.month, "url": url, **({"parquet": parquet, "from_date": a.from_date} if parquet else {}), "games_read": n["read"], "dropped": {k: n[k] for k in DROPS}, "kept_games": n["kept"],
             "kept_tokens": n["tokens"], "shards": shards, "seconds": round(time.time() - t0), "dump_bytes": dump.got,
             "limit_games": a.limit_games, "hashes": {"file": a.hashes, "entries": len(HASHES)},
             "puzzle_positions": len(POSITIONS), "filters": FILTERS}
@@ -569,6 +648,9 @@ def main():
     p.add_argument("--limit-games", type=int, help="stop after this many games read")
     p.add_argument("--shard-games", type=int, default=2_000_000, help="about this many kept games a shard")
     p.add_argument("--url", default=URL, help="the dump's URL, {month} in it (a file:// URL reads a local copy)")
+    p.add_argument("--parquet", help="read the month from this HF dataset instead of the dump (Lichess/standard-chess-games: "
+                   "the same games, no transfer limit)")
+    p.add_argument("--from-date", help="with --parquet: only the games from this day on, as 2022-05-13")
     p = sub.add_parser("assemble", help="the months' games, shuffled, as corpus.py's parts")
     p.add_argument("--in", dest="inp", required=True, help="the months' directory")
     p.add_argument("--out", required=True)

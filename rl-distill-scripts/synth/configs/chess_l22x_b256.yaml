@@ -1,0 +1,12 @@
+# The starting models of plans/a2_plan.py (user 2026-12-31: the 10m, 20m, 50m and 100m each pretrained on the same four token counts, 1.151B, 5.754B, 28.77B and 115.1B): the 256-row step (the 100m at 5.754B, the 20m and 50m at 28.77B).
+# The same corpus order as chess_l22s.yaml (the shuffled Lichess 2022 corpus): its validation set and its first 100 parts
+# (corpus.parts; the data dir is a copy of those arrays with this config in meta.json: figs/tpp500/mk_step_data_l22s.sh).
+corpus: {vocab: 81, bos: 0, eos: 1, source: chess_l22, months: ["2022-01", "2022-03", "2022-04", "2022-05", "2022-07", "2022-09"],
+         val_games: 10000, seed: 0, part_tokens: 293000000, parts: 100}
+# chess_l22s's recipe (warmup over 5% of the steps, cosine to 10% of the peak lr, weight decay 0.1) at a step of 256 rows
+# of 1024 holding the games that begin in 256,000 tokens of the corpus order; the validation loss and the log every
+# 20.48M tokens
+pretrain: {context: 1024, batch: 256, step_tokens: 256000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           val_every: 80, saves: 10, log_every: 80}
+# per size: its share of a GPU and its rows per forward (on each of its GPUs)
+pack: {pretrain: {20m: {share: 1.0, chunk: 64}, 50m: {share: 1.0, chunk: 64}, 100m: {share: 1.0, chunk: 32}}}

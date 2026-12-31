@@ -1053,3 +1053,37 @@ def test_t5k_is_the_500_token_ladder_on_the_constrained_data():
     c = k["cmds"][1]
     assert c[c.index("--data") + 1] == "data/chess_rl5k_b2" and c[c.index("--out") + 1] == k["run"] and c[c.index("--batch") + 1] == "4096"
     assert json.dumps(k).replace("rl5k", "rl5").replace("_t5k_", "_t5_") == json.dumps(j) and "chess_rl5_" not in json.dumps(k)
+
+
+def test_a2_plan_levels_1_to_3():
+    """The approach-2 starting models: four sizes at the same token counts, each at its standard step and rate. Levels 1
+    to 3: 11 runs (the 10m at level 2 is round 23's run), every one in a chess_l22x config whose first parts hold its
+    tokens and whose rows divide over its GPUs' forwards; the 100m at level 2 and the 50m at level 3 on 2 GPUs, the 100m
+    at level 3 on 4, each a pod of its own; the one-GPU runs over four pods."""
+    import plan as base
+    from plans import a2_plan as A
+    want = {("10m", 1): ("chess_l22x_b64", 2.83e-3, 1), ("20m", 1): ("chess_l22x_b64", 2.83e-3, 1), ("50m", 1): ("chess_l22x_b64", 2e-3, 1),
+            ("100m", 1): ("chess_l22x_b128", 2e-3, 1), ("20m", 2): ("chess_l22x_b128", 2e-3, 1), ("50m", 2): ("chess_l22x_b128", 2e-3, 1),
+            ("100m", 2): ("chess_l22x_b256", 2e-3, 2), ("10m", 3): ("chess_l22x_b128", 2e-3, 1), ("20m", 3): ("chess_l22x_b256", 2e-3, 1),
+            ("50m", 3): ("chess_l22x_b256", 1.41e-3, 2), ("100m", 3): ("chess_l22x", 1.41e-3, 4)}
+    assert A.recipe("10m", 2) == ("chess_l22x_b128", 2e-3) and A.run("10m", 2) == "runs/chess_l22s_b128/pretrain/10m_5.754B_lr0.002_s0"
+    assert [A.recipe(s, 4) for s in A.SIZES] == [("chess_l22x4_b256", 1.41e-3), ("chess_l22x4_b256", 1.41e-3), ("chess_l22x4", 1.41e-3),
+                                                 ("chess_l22x4", 1.41e-3)]
+    plans = A.plans([1, 2, 3])
+    jobs = {j["run"]: (pod, j) for pod, p in plans.items() for j in p["jobs"]}
+    assert len(jobs) == len(want) == 11
+    assert sorted(plans) == ["pt-a2-100m-l2", "pt-a2-100m-l3", "pt-a2-50m-l3", "pt-a2-l123-0", "pt-a2-l123-1", "pt-a2-l123-2", "pt-a2-l123-3"]
+    ref, budget = base.config("chess_l22s"), {1: "1.151B", 2: "5.754B", 3: "28.77B"}
+    for (size, level), (cfg, lr, gpus) in want.items():
+        pod, job = jobs[f"runs/{cfg}/pretrain/{size}_{budget[level]}_lr{lr:g}_s0"]
+        c = base.config(cfg)
+        p, steps = c["pretrain"], int(A.LEVELS[level]) // c["pretrain"]["step_tokens"]
+        assert job["gpus"] == gpus and cfg in plans[pod]["data"] and (gpus == 1 or len(plans[pod]["jobs"]) == 1)
+        assert job["cmds"][0][job["cmds"][0].index("--tokens") + 1] == f"{A.LEVELS[level]:g}"
+        assert job["cmds"][1][job["cmds"][1].index("--step") + 1] == str(steps) and job["done"] == "NOCOT.json"
+        assert p["batch"] * 1000 == p["step_tokens"] and p["batch"] % (c["pack"]["pretrain"][size]["chunk"] * gpus) == 0
+        assert p["val_every"] * p["step_tokens"] == 20_480_000 and p["log_every"] == p["val_every"]
+        assert {k: v for k, v in p.items() if k not in ("batch", "step_tokens", "val_every", "log_every")} == \
+            {k: v for k, v in ref["pretrain"].items() if k not in ("batch", "step_tokens", "val_every", "log_every")}
+        assert {k: v for k, v in c["corpus"].items() if k != "parts"} == ref["corpus"]
+        assert c["corpus"]["parts"] * 290e6 > A.LEVELS[level]  # a part is about 293M tokens
