@@ -44,7 +44,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # synth/: its modules, from any directory
 
 from drivers.pick_teachers import picks
-from drivers.rnd_opd import LR, STUDENTS as RND_STUDENTS, T5, T5K, T5M, T5W, T5_SIZES, T5_STUDENTS, data_of, mbs, rate
+from drivers.rnd_opd import LR, STUDENTS as RND_STUDENTS, T5, T5K, T5M, T5P, T5P_STUDENTS, T5W, T5_SIZES, T5_STUDENTS, data_of, mbs, rate
 from plans.opd_plan import EARLY_TEACHERS, EXT, EXT_STEPS, TEACHERS, opd_name
 from plans.rl_scale_plan import N, RND_FIRST, RND_KP, RND_LOW, RND_TOP, T5_FIRST, T5_LRS, T5_TOP, rnd_in_range, with_reruns
 from reports.curves import SIZES, best, distilled, frontier, mirror, seeded, smoothed, teacher_cell, write_page
@@ -221,6 +221,10 @@ T5_TEXT = {
               "size starts near the 10M's score; the 10M's line is its 500-token ladder."),
     "STUDENTS": ("their own fine-tuned bases", "the same start-matched bases (the 10M from its fine-tuned base)"),
 }
+T5P_START = (" <b>Size-matched:</b> teacher and student have the same size. The student is the start-matched base of the 20M, 50M or "
+             "100M (its fine-tuned base distilled down to the 10M's behaviour, weight decay 0.1) and its own RL is the start-matched "
+             "ladder's; the teacher is the regular ladder's model of the same size, from its own fine-tuned base. Optimization is "
+             "held fixed (one size) and only the starting point differs.")
 # --rerun's paragraph of the setup (index: the page has reruns).
 RERUN_TEXT = ("", "\n      <p><b>Reruns.</b> Some RL runs were run again with a sampler fix (see the ladder page: in the first runs a sampled "
               "token id 0, the padding id, ended the rollout outside the loss, and some runs learned to emit it and collapsed). Here "
@@ -230,7 +234,7 @@ RERUN_TEXT = ("", "\n      <p><b>Reruns.</b> Some RL runs were run again with a 
               "checkpoints that are still picked are the earlier ones.</p>")
 
 
-def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seeds=None):
+def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seeds=None, pretrain=False):
     """The page's data for a band's rounded-law comparison; matched: its start-matched one (ladder: rnd_ladder.py
     --matched's ledger; the runs of rnd_opd.py --matched). reruns: rnd_ladder.py --rerun's ledgers, each rerun in its
     first run's place (the ladder page's and rnd_opd.py --rerun's way): the redo's pairs (the reruns' word in their
@@ -238,19 +242,25 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seed
     run was run again are left out. t5: the 500-token comparison (ladder: t5_ladder.py's ledger; the runs of rnd_opd.py
     --t5). seeds (with t5; rnd_opd.py --seeds): the three-seed comparison: the RL frontiers are those of the mean over
     these seeds of each smaller-rate cell, the teachers the middle seeds' checkpoints picked from the means
-    (pick_teachers.picks), and only the distillations from those picks are shown (a teacher's point is its cell's mean)."""
+    (pick_teachers.picks), and only the distillations from those picks are shown (a teacher's point is its cell's mean).
+    pretrain (with t5 and seeds on the regular ladder; rnd_opd.py --pretrain): the size-matched comparison: each
+    start-matched 20m / 50m / 100m student's own RL (the weight-decay 0.1 ladder's runs, in the same data dir) against
+    the same student distilled from the regular ladder's teacher of its own size."""
     kind, prefix = ((T5M, t5m_prefix) if matched else (T5, t5_prefix)) if t5 else ("rndfkl", rndfkl_prefix) if matched else ("rnd", rnd_prefix)
     if t5 and matched and ladder.get("word") == T5W:
         kind, prefix = T5W, t5w_prefix
     if t5 and not matched and ladder.get("word") == T5K:
         kind, prefix = T5K, t5k_prefix
-    data, students, first = data_of(kind, band), T5_STUDENTS if t5 else RND_STUDENTS, T5_FIRST if t5 else RND_FIRST
+    own = prefix  # what the students' own RL runs start with
+    if pretrain:
+        kind, own = T5P, t5w_prefix
+    data, students, first = data_of(kind, band), T5P_STUDENTS if pretrain else T5_STUDENTS if t5 else RND_STUDENTS, T5_FIRST if t5 else RND_FIRST
     in_range = (lambda size, b: b <= T5_TOP[size]) if t5 else rnd_in_range
     kinds = (kind, RND_KP[kind]) if reruns else (kind,)
     ladder = with_reruns(ladder, reruns) if reruns else ladder
     opd = mirror(cache, data, "opd", [f"opd_{k}{band}_*" for k in kinds], sync=sync)
     anchor = [] if not matched else [f"10m_t5_{band.upper()}_*"] if t5 else [f"20m_rnd_{band.upper()}_*"]  # the start-matched page's own-base size
-    rls = mirror(cache, data, "rls", [f"*_{k}_{band.upper()}_*" for k in kinds] + anchor, sync=sync)
+    rls = mirror(cache, data, "rls", [f"*_{k}_{band.upper()}_*" for k in ((T5, T5W) if pretrain else kinds)] + anchor, sync=sync)
     planned = [row for pod in ladder["pods"] if pod["band"] == band for row in pod["rows"] if in_range(row["size"], row["B"])]
     if seeds:
         planned = [row for row in planned if row["lr"] == min(T5_LRS[row["size"]])]
@@ -284,13 +294,13 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seed
     latest = {k: r for k, r in latest.items() if (r["teacher"], r["tB"], r["tlr"], r["tr"]) not in dropped}
     teachers = {t: [p for p in ps if p[0] == "BASE" or (t, *cell_of(p[0]), p[1]) not in dropped] for t, ps in teachers.items()}
     page = {"built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
-            "rl": rl_frontiers(band, rls, prefix, {s: [r["run"] for r in planned if r["size"] == s] for s in sizes} if reruns else None, seeds),
+            "rl": rl_frontiers(band, rls, own, {s: [r["run"] for r in planned if r["size"] == s] for s in sizes} if reruns else None, seeds),
             "runs": [{k: v for k, v in r.items() if k != "cell"} for r in latest.values()],
             "planned": sum(len(mbs(t, run, s, kind)) for t, ps in teachers.items() for run, *_, final in ps if final for s in students[t])}
     if t5:
         taught = [s for s in T5_SIZES if any(s in ss for ss in students.values())]
-        own = lambda s: [os.path.basename(os.path.dirname(f)) for f in glob.glob(os.path.join(rls, f"{prefix(band, s)}_b*x4_n*_lr*", "best.json"))]
-        page["margins"], page["within"] = list(MARGINS), within({s: spent(rls, own(s)) for s in taught}, page["rl"], page["runs"], taught)
+        mine = lambda s: [os.path.basename(os.path.dirname(f)) for f in glob.glob(os.path.join(rls, f"{own(band, s)}_b*x4_n*_lr*", "best.json"))]
+        page["margins"], page["within"] = list(MARGINS), within({s: spent(rls, mine(s)) for s in taught}, page["rl"], page["runs"], taught)
     return page
 
 
@@ -305,6 +315,8 @@ def main(argv=None):
     ap.add_argument("--rerun", nargs="*", default=[], help="with --rnd: drivers/rnd_ladder.py --rerun's ledgers: each rerun in its first run's place")
     ap.add_argument("--seeds", nargs="+", type=int, help="with --t5: the three-seed comparison (rnd_opd.py --seeds): seed-mean frontiers, "
                     "middle-seed teachers")
+    ap.add_argument("--pretrain", action="store_true", help="with --t5 --seeds on the regular ladder: the size-matched comparison "
+                    "(rnd_opd.py --pretrain): the start-matched students' own RL against distillation from the regular teacher of their size")
     ap.add_argument("--teachers", help="the picked teachers (b1: the 200m's list; a band: every size's)")
     ap.add_argument("--continued", help="b1: the 500-step continuation's run ledger")
     ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/")
@@ -313,12 +325,14 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.t5:
         ledger = json.load(open(a.ladder))
-        page = rnd_page(a.band, ledger, a.cache, not a.no_sync, matched=a.matched, t5=True, seeds=a.seeds)
+        page = rnd_page(a.band, ledger, a.cache, not a.no_sync, matched=a.matched, t5=True, seeds=a.seeds, pretrain=a.pretrain)
         text = {k: v[a.matched] for k, v in T5_TEXT.items()}  # before BAND: the title names the band
         if not a.matched and ledger.get("word") == T5K:
             text.update(START=T5K_START, TITLE="500-token data-constrained (1,024 puzzles) RL vs distillation __BAND__")
         if a.matched and ledger.get("word") == T5W:
             text.update(START=T5_WD_START, TITLE="500-token start-matched (weight decay 0.1) RL vs distillation __BAND__")
+        if a.pretrain:
+            text.update(START=T5P_START, TITLE="500-token size-matched RL vs distillation __BAND__")
         if a.seeds:
             text["START"] += SEEDS_START.replace("__N__", str(len(a.seeds)))
         write_page("opd_report.html", a.html, page, "t5", **text, BAND=a.band.upper(), BANDL=a.band,
