@@ -974,6 +974,23 @@ def test_rnd_opd_t5_seeds(d, world, tmp_path, capsys):
     assert set(ledger["runs"]) == {w for w in want if "_base_to_" not in w} and all("s2_r" in w for w in ledger["runs"])
     jobs = [j for p in ledger["pods"] for j in json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]]
     assert jobs and all(f"/rls/{SD.name(name(j['inputs'][1].split('/rls/')[1].split('_')[0]), 2)}/ckpts/r" in j["inputs"][1] for j in jobs)
+    assert ledger["pods"] and all(p["tag"].startswith("chess-t5sdopd-b2-g") for p in ledger["pods"])  # not the earlier distillations' tags
+    # --pretrain: the same picks, each into the start-matched (t5w) base of its own size; the base teacher is the regular base
+    os.mkdir(f"{d}/pre")
+    pre = [a if a != d else f"{d}/pre" for a in args] + ["--seeds", "0", "1", "2", "--pretrain"]
+    with pytest.raises(SystemExit):
+        RO.main([a if a != "b2" else "b1" for a in pre])  # the start-matched students have no B1 ladder
+    with pytest.raises(SystemExit):
+        RO.main(pre[:-4] + ["--pretrain"])  # needs --seeds
+    RO.main(pre + ["--launch"])
+    led = json.load(open(f"{d}/pre/rnd_opd.json"))
+    want = {f"{RO.pair('b2', t, run, r, t, mb, 't5p')}_s500" for t in RO.T5P_STUDENTS for run, r in final[t] for mb in RO.mbs(t, run, t, "t5p")}
+    assert set(led["runs"]) == want and any("_100m_base_to_100m_rkl4x_s500" in w for w in want) and not any("to_100m_rkl2x" in w or "to_10m" in w for w in want)
+    assert all(p["tag"].startswith("chess-t5psdopd-b2-g") for p in led["pods"])
+    for j in [j for p in led["pods"] for j in json.load(open(f"{d}/pre/plans/{p['tag']}.json"))["jobs"]]:
+        size = j["run"].rsplit("_to_", 1)[1].split("_")[0]
+        assert j["inputs"][0] == RSP.t5m_base(size, "t5w") and j["run"].startswith("runs/chess_rl5_b2/opd/opd_t5pb2_")
+        assert j["inputs"][1] == RSP.t5_base(size) if "_base_to_" in j["run"] else f"/rls/{SD.name(name(size), 2)}/ckpts/r" in j["inputs"][1]
 
 
 def test_three_seed_picks_use_sqrt2_bins(tmp_path):
