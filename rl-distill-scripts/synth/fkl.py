@@ -5,7 +5,8 @@ at every sampled token of the teacher's responses.
   runs on each batch for its full next-token distributions, so the traces hold only tokens.
 - Loss: sum_v p_T(v) (log p_T(v) - log p_S(v)) at the trained tokens (the sampled response tokens, not the
   environment's: sft.py's mask), averaged over the batch's trained tokens. bf16 forwards, fp32 log-softmax.
-- One pass over train.npy in a fixed shuffled order, --batch traces per step (sft.Batches), --chunk rows per forward.
+- One pass over train.npy in a fixed shuffled order, --batch traces per step (sft.Batches), --chunk rows per forward;
+  --epochs allows more passes, each in its own shuffled order (the default 1 refuses a run longer than one pass).
   fp32 weights, AdamW (0.9, 0.95), weight decay --weight-decay (0.01) off the norms, grad-norm clip 1.0; lr: linear
   warmup over --warmup steps, then cosine to --min-lr-frac x --lr at the last step. At 0.01 a long run at a
   pretraining-size rate grows every weight matrix (8,000 steps at twice the pretraining rate: about 1.7x, and the
@@ -133,6 +134,7 @@ def parser():
     ap.add_argument("--batch", type=int, default=64, help="traces per step")
     ap.add_argument("--chunk", type=int, default=8, help="rows per forward")
     ap.add_argument("--seed", type=int, default=0, help="the data order")
+    ap.add_argument("--epochs", type=int, default=1, help="passes over the traces that --steps may take (each reshuffled)")
     ap.add_argument("--val-every", type=int, default=25)
     ap.add_argument("--val-at", type=int, nargs="*", default=[], help="also validate at these steps")
     ap.add_argument("--save-every", type=int, default=50)
@@ -144,5 +146,5 @@ def parser():
 
 if __name__ == "__main__":
     a = parser().parse_args()
-    assert len(Dataset(a.traces).split("train")) >= a.batch * a.steps, "more steps than one pass over the traces"
+    assert a.epochs * (len(Dataset(a.traces).split("train")) // a.batch) >= a.steps, "more steps than --epochs passes over the traces"
     FKL(a).run()

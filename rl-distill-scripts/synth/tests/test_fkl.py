@@ -364,3 +364,15 @@ def test_short_run(tmp_path):
     assert {"fkl_B1", "fkl_B2", "fkl_B3"} <= set(val[0])
     assert sorted(os.listdir(tmp_path / "ckpt")) == ["0.safetensors", "10.safetensors", "20.safetensors"]
     assert t.s["weight_decay"] == 0.01 and t.opt.param_groups[0]["weight_decay"] == 0.01 and t.opt.param_groups[1]["weight_decay"] == 0.0  # not on the norms
+
+
+def test_second_epoch_reshuffles_all_rows():
+    """fkl.py --epochs 2: steps past one pass take the next epoch's own permutation of every row (sft.Batches)."""
+    from sft import Batches
+    b = Batches.__new__(Batches)
+    b.rows, b.batch, b.seed, b.per_epoch, b.perm = np.zeros((40, 1)), 8, 0, 5, (None, None)
+    first, second = ([b.indices(s, sort=False) for s in range(e * 5 + 1, e * 5 + 6)] for e in (0, 1))
+    assert sorted(np.concatenate(first)) == sorted(np.concatenate(second)) == list(range(40))
+    assert not np.array_equal(np.concatenate(first), np.concatenate(second))
+    assert fkl.parser().parse_args(["--traces", "t", "--teacher", "a", "--student", "b", "--lr", "1", "--out", "o", "--wandb-project",
+                                    "x", "--wandb-id", "x"]).epochs == 1
