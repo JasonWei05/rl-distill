@@ -15,7 +15,7 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
-## 2026-12-31 — chess "approach-2" starting models: 4 sizes x 4 pretraining levels, fine-tuning, start matching (complete 2027-01-01 22:14Z; level-4 two-pass 20m run pending)
+## 2026-12-31 — chess "approach-2" starting models: 4 sizes x 4 pretraining levels, fine-tuning, start matching (complete 2027-01-01)
 
 - **Goal.** Starting models for a later RL-vs-distillation study in which model size and pretraining amount vary
   separately: 10m / 20m / 50m / 100m, each pretrained on the same number of tokens at four levels (L1 1.151B, L2 5.754B,
@@ -86,17 +86,18 @@ where they live), results (numbers with units) and status. Dates and times are U
   our current start matching just for 20M"). `fkl.py --epochs` (2587a497) allows more than one pass; 16,000 steps =
   two passes over the same samples, everything else the same. Runs `runs/fkl_t5/fklt5_10m_to_20m_b128_s16000_lr4e-3_wd0.1_e2`
   (the original 500-token study's 20m, 256 samples) and `runs/fkl_a2/a2l<L>_10m_to_20m_b128_s16000_lr<lr>_wd0.1_e2`;
-  pod `chess-a2-fkl-e2` (L4: `chess-a2-fkl-e2-l4`, launched 01-01 22:16Z, pending). Final validation KL 8,000 ->
-  16,000: original 0.0249 -> 0.0227, L1 0.0199 -> 0.0160, L2 0.0244 -> 0.0216, L3 0.0223 -> 0.0195. pass@1 gap to the
+  pod `chess-a2-fkl-e2` (L4: `chess-a2-fkl-e2-l4`, complete 01-01 evening). Final validation KL 8,000 ->
+  16,000: original 0.0249 -> 0.0227, L1 0.0199 -> 0.0160, L2 0.0244 -> 0.0216, L3 0.0223 -> 0.0195, L4 0.0198 -> 0.0175. pass@1 gap to the
   10m (B1 / B2 / B3): original -4.2 / -4.7 / -2.4 -> -4.0 / -4.1 / -1.6; L1 -2.0 / -1.5 / -0.5 -> -1.5 / -1.0 / -0.4;
-  L2 -2.7 / -1.8 / -1.8 -> -1.9 / -1.6 / -1.2; L3 -3.7 / -2.6 / -1.8 -> -3.6 / -2.3 / -1.6. A small gain in every
+  L2 -2.7 / -1.8 / -1.8 -> -1.9 / -1.6 / -1.2; L3 -3.7 / -2.6 / -1.8 -> -3.6 / -2.3 / -1.6; L4 -3.2 / -5.2 / -2.4 ->
+  -2.9 / -4.4 / -1.9. A small gain in every
   cell; it does not close the 20m's gap.
 - **Scripts and ledgers.** `figs/a2/` (copies in `synth/ledgers/a2/`): `launch_pt.sh`, `sft_loop.sh`, `launch_sft.sh`,
   `export_sft.sh`, `fix_synth.py`, `fkl_loop.sh`, `mk_fkl_plans.py`, `mk_e2_plans.py`, `results.py`, `ledger.jsonl`
   (every pod with its plan and code), `BASES`, `ext_meta.json` (the extension parts' meta).
 - **Failures.** The first sampling pod failed three times on `same_build` (the shorter fine-tuning configs differ
   from the original in schedule fields); fixed by `fix_synth.py`, no result affected.
-- **Status.** Complete except the level-4 two-pass 20m run.
+- **Status.** Complete.
 
 ## 2026-12-31 — chess 500-token RL vs distillation with three RL seeds: base (B1-B3), start-matched (B2-B3) and size-matched (B2-B3) (complete 2027-01-01 07:24Z)
 
