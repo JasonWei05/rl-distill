@@ -15,6 +15,41 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-31 — chess 500-token RL vs distillation with three RL seeds: base (B1-B3), start-matched (B2-B3) and size-matched (B2-B3) (complete 2027-01-01 07:24Z)
+
+- **Goal.** Repeat the 500-token RL vs distillation comparison with three seeds of every RL batch size, so frontier
+  points are seed means, and add the size-matched control (same model size for teacher and student; the student starts
+  from the weaker start-matched base).
+- **RL.** Seeds 0, 1, 2 of every batch size of the regular ladders (10m / 20m / 50m / 100m, B1-B3; ledger
+  `figs/t5/t5_ladder.json`, code a43a8e70) and of the start-matched weight-decay 0.1 ladders (20m / 50m / 100m students
+  distilled from the 10m, B2-B3; `figs/t5w/t5_ladder.json`). New seeds change the puzzle order. 248 pods, all complete.
+- **Distillation protocol.** Frontier points are picked on the seed mean per batch size, in bins of sqrt(2) in compute;
+  the teacher checkpoint is the middle seed's; distillation is not seeded. Recipe unchanged: `fastrl.py --teacher
+  --distill-loss rkl`, 128 prompts a step at 4x the student's RL rate (plus the small-batch second run for base teachers
+  and teachers at their size's two smallest batches), 500-step stages continued to 2,000 while the best validation is
+  in the last 200 steps. Driver `drivers/rnd_opd.py --t5 --seeds 0 1 2` (`--matched` for start-matched, `--pretrain`
+  for size-matched), run by `figs/t5sdopd/pass_loop9.sh` from worktree `rl-distill-t5sdopd` (6a3c0821); code refs
+  363ed70f (regular) and 6c19e9a1 (start-matched, size-matched). State dirs `figs/t5sdopd`, `figs/t5wsdopd`,
+  `figs/t5psdopd`. Cap 40 borrowed + 16 dedicated GPUs, one-GPU pods, five runs a GPU.
+- **Runs.** 1,000 distillation runs on the pages (regular B1 / B2 / B3 167 / 166 / 164, start-matched B2 / B3 173 / 171,
+  size-matched B2 / B3 80 / 79), all done; launched 2026-12-31 12:57Z, last run ended 2027-01-01 about 07:00Z. Runs
+  under `runs/chess_rl5_b<k>/opd/opd_t5[w|p]b<k>_...`. Five first attempts failed at startup, all on node
+  i-0613ed66eaa05f0ea, and were redone by their supervisors.
+- **Results** (best validation pass@1, %, at the end of the student's RL budget: own RL seed mean vs best distilled
+  point within the same total compute).
+  - Regular B1: 10m 90.0 vs 86.9, 20m 94.4 vs 91.7, 50m 97.6 vs 96.6. B2: 72.9 vs 68.4, 81.3 vs 78.8, 92.8 vs 89.6.
+    B3: 37.9 vs 37.1 (38.5 with 20% more compute), 49.9 vs 48.6 (52.1 with 10% more), 72.9 vs 70.7. Own RL leads every
+    student at equal compute; on B3 the 10m and 20m catch up just past the budget.
+  - Start-matched B2: 10m 72.9 vs 68.9, 20m 76.3 vs 71.8, 50m 82.1 vs 76.4 (own RL leads). B3: 10m 37.9 vs 37.2,
+    20m 41.8 vs 43.1 (distillation ahead), 50m 50.4 vs 44.8.
+  - Size-matched B2: 20m 76.3 vs 77.4, 50m 82.1 vs 88.7, 100m 77.8 vs 88.5. B3: 20m 41.8 vs 44.1, 50m 50.4 vs 65.9,
+    100m 45.4 vs 67.5. Distillation from the better-pretrained model of the same size beats the student's own RL for
+    every student.
+- **Pages.** `reports/opd_report.py <band> --t5 [--matched] --seeds 0 1 2 [--pretrain]` (63962f1a adds `--pretrain`);
+  combined page built by `figs/t5sdopd/build_all.sh` + `figs/t5sdopd/all_page_sd.py` (outside git).
+- **Status.** Complete. Loop 9 stopped 2027-01-01 07:34Z. Not done: distilling from all three teacher seeds (estimated
+  about 1,300 GPU-hours; not launched).
+
 ## 2026-12-19 — chess pretraining at 500 tokens per parameter on a shuffled Lichess 2022 corpus (round 23 complete 2026-12-20); the SFT trace-length ablation on 40,000 and 320,000 traces (complete 2026-12-20); the doubled half-length SFT (running) and the RL plan
 
 - **Goal** (user, 2026-12-19, in order): "ok let's pretrain all of these models at 500 token per non embedding param"
