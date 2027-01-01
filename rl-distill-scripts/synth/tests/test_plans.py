@@ -1087,3 +1087,24 @@ def test_a2_plan_levels_1_to_3():
             {k: v for k, v in ref["pretrain"].items() if k not in ("batch", "step_tokens", "val_every", "log_every")}
         assert {k: v for k, v in c["corpus"].items() if k != "parts"} == ref["corpus"]
         assert c["corpus"]["parts"] * 290e6 > A.LEVELS[level]  # a part is about 293M tokens
+
+
+def test_a2_plan_level_4():
+    """Level 4 (115.1B tokens, past chess_l22s's 105.82B): the configs of the corpus with the games added after it, the
+    first 393 parts; the 10m and the 20m a one-GPU pod each, the 50m on 4 GPUs, the 100m on 8."""
+    import plan as base
+    from plans import a2_plan as A
+    plans = A.plans([4])
+    assert sorted(plans) == ["pt-a2-100m-l4", "pt-a2-50m-l4", "pt-a2-l4-0", "pt-a2-l4-1"] and all(len(p["jobs"]) == 1 for p in plans.values())
+    want = {"10m": ("chess_l22x4_b256", 1), "20m": ("chess_l22x4_b256", 1), "50m": ("chess_l22x4", 4), "100m": ("chess_l22x4", 8)}
+    jobs = {j["run"].split("/")[-1].split("_")[0]: (p, j) for p in plans.values() for j in p["jobs"]}
+    ref = base.config("chess_l22s")
+    for size, (cfg, gpus) in want.items():
+        p, job = jobs[size]
+        c = base.config(cfg)
+        assert (job["run"], job["gpus"], p["data"]) == (f"runs/{cfg}/pretrain/{size}_115.1B_lr0.00141_s0", gpus, [cfg, "chess_nocot"])
+        assert job["cmds"][1][job["cmds"][1].index("--step") + 1] == str(int(115.1e9) // c["pretrain"]["step_tokens"])
+        assert c["pretrain"]["batch"] % (c["pack"]["pretrain"][size]["chunk"] * gpus) == 0
+        assert c["pretrain"]["val_every"] * c["pretrain"]["step_tokens"] == 20_480_000
+        assert {k: v for k, v in c["corpus"].items() if k not in ("parts", "added")} == ref["corpus"]
+        assert (c["corpus"]["parts"], c["corpus"]["added"]["after_part"]) == (393, 361)

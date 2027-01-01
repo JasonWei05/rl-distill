@@ -1,0 +1,20 @@
+# The shuffled Lichess 2022 corpus (chess_l22s.yaml) with more games after it, for the runs that read past its 105.82B
+# tokens (plans/a2_plan.py, level 4: the 10m, 20m, 50m and 100m at 115.1B tokens; user 2026-12-31: "acquire more data
+# up to 115.1B"): chess_l22s's validation set and its 361 parts unchanged, in their order, then 72 parts (361 to 432) of
+# 2022 games the corpus lacks: those of May 13-31, February 9-28 and November 9-30 (Lichess's own Hugging Face copy of
+# its dumps, Lichess/standard-chess-games: lichess_corpus.py month --parquet --from-date), under the same filters, without
+# the games of chess_l22s and of its two validation sets, each game once, in one random order of their own
+# (lichess_corpus.py assemble, seed 0): 93,334,897 games, 21,158,490,923 tokens; 126,983,302,296 training tokens in all.
+# Every run in chess_l22s, and every run here up to 105.82B tokens, reads the same games in the same order; the games
+# after that are from three months only. This config: the first 393 parts (115,228,584,696 tokens), at a step of 512 rows.
+corpus: {vocab: 81, bos: 0, eos: 1, source: chess_l22, months: ["2022-01", "2022-03", "2022-04", "2022-05", "2022-07", "2022-09"],
+         val_games: 10000, seed: 0, part_tokens: 293000000,
+         added: {after_part: 361, months: ["2022-02", "2022-05", "2022-11"], from: ["2022-02-09", "2022-05-13", "2022-11-09"], seed: 0},
+         parts: 393}
+# chess_l22s's recipe (warmup over 5% of the steps, cosine to 10% of the peak lr, weight decay 0.1) at a step of 512 rows
+# of 1024 holding the games that begin in 512,000 tokens of the corpus order; the validation loss and the log every
+# 20.48M tokens
+pretrain: {context: 1024, batch: 512, step_tokens: 512000, warmup: 0.05, min_lr: 0.1, weight_decay: 0.1, data_seed: 0,
+           val_every: 40, saves: 10, log_every: 40}
+# per size: its share of a GPU and its rows per forward (on each of its GPUs: the 50m on 4, the 100m on 8)
+pack: {pretrain: {50m: {share: 1.0, chunk: 64}, 100m: {share: 1.0, chunk: 32}}}
