@@ -15,6 +15,89 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2026-12-31 — chess "approach-2" starting models: 4 sizes x 4 pretraining levels, fine-tuning, start matching (complete 2027-01-01 22:14Z; level-4 two-pass 20m run pending)
+
+- **Goal.** Starting models for a later RL-vs-distillation study in which model size and pretraining amount vary
+  separately: 10m / 20m / 50m / 100m, each pretrained on the same number of tokens at four levels (L1 1.151B, L2 5.754B,
+  L3 28.77B, L4 115.1B), fine-tuned, and the three larger models of each level start-matched to that level's 10m.
+  No RL or distillation in this entry. Requested by the forward-KL session, approved by the user 2026-12-31 23:30Z
+  (GPUs on top of the distillation cap, at most 32).
+- **Corpus.** `chess_l22s` (361 parts, 105.82B tokens) was extended by appending 72 shuffled parts (361..432,
+  93,334,897 games, 21.16B tokens; corpus now 433 parts / 126.98B tokens) from 2022 days the corpus lacked (May 13-31,
+  Feb 9-28, Nov 9-30), same filters, every game already in the corpus or its validation sets dropped. Months read from
+  the Hugging Face parquet copy (`lichess_corpus.py month --parquet Lichess/standard-chess-games`; first 300,000 May
+  games byte-identical to the Lichess stream). S3 `chess/corpus22/ext_parts/`, `chess/corpus22/months_ext/`. L4 data
+  dirs `data/chess_l22x4` (512 rows) and `data/chess_l22x4_b256` use parts 0..392 (115.23B tokens); L1-L3 use the
+  first parts of the old corpus (`chess_l22x`, `_b64`, `_b128`, `_b256`). `datagen/row_check.py` confirmed every
+  planned step fits its row budget.
+- **Pretraining.** Batch and rate from `plans/pt_tpp_plan.standard` (rows x 1,000 tokens a step @ rate, L1/L2/L3/L4):
+  10m 64@2.83e-3 / 128@2e-3 / 128@2e-3 / 256@1.41e-3; 20m 64@2.83e-3 / 128@2e-3 / 256@2e-3 / 256@1.41e-3; 50m
+  64@2e-3 / 128@2e-3 / 256@1.41e-3 / 512@1.41e-3; 100m 128@2e-3 / 256@2e-3 / 512@1.41e-3 / 512@1.41e-3. Plan builder
+  `plans/a2_plan.py`; code 6f5885cf (L1-L3, launched 12-31 23:57Z) and daea9584 (L4, 01-01 00:38Z; 100m on 8 GPUs,
+  50m on 4, 10m and 20m on 1; finished 13:30Z / 14:45Z / 15:00Z / 20:38Z). Runs
+  `runs/<config>/pretrain/<size>_<tokens>_lr<lr>_s0`; exports `chess/bases_pt/<run>_l22x` (10m L2: the existing
+  `_l22s` base). L4 final validation loss: 10m 0.4678 (at 96B), 20m 0.4497, 50m 0.4233 (at 99B), 100m 0.4112 (at 108B).
+- **Fine-tuning.** `chess_cot320k4x2_noinj` recipe with 1,250 / 2,500 / 5,000 / 10,000 steps by level (configs
+  `chess_cot320k4x2s1250_noinj`, `s2500`, `s5000`; L4 the original), rate = the base's pretraining rate; code e148f544,
+  2-GPU pods `chess-a2-sft-l<L>-<size>`. Exported to `chess/bases/a2l<L>_<size>@<steps>`; `fix_synth.py` sets the
+  export's recorded schedule fields to the original config's (real values kept under `sft.schedule`) so
+  `data.same_build` accepts the models for sampling, start matching and later RL.
+- **Start matching.** fklt5wd recipe per level: 1,024,000 fresh samples of the level's fine-tuned 10m
+  (`fkl/traces_a2l<L>_10m_b1b2b3_1024k`), forward KL, 8,000 steps x 128, warmup 100, cosine to 10%, weight decay 0.1,
+  rate = 2x the student's pretraining rate; runs `runs/fkl_a2/a2l<L>_10m_to_<size>_b128_s8000_lr<lr>_wd0.1`
+  (`ckpt/8000.safetensors`, `eval_n64.json`; not exported as base dirs). Pods `chess-a2-fkl-l<L>-a` / `-b`.
+- **Results** (pass@1 / pass@16 in %, 300 validation puzzles per band, 64 samples, `fkl_eval.py`; in brackets the
+  pass@1 gap to the level's 10m; `ledgers/a2/results.py`, `results.json`):
+
+  | level | model | B1 | B2 | B3 |
+  |---|---|---|---|---|
+  | 1 | 10m | 29.0 / 86.4 | 16.6 / 74.0 | 6.4 / 42.6 |
+  | 1 | 20m | 35.6 / 91.2 (+6.6) | 21.4 / 79.7 (+4.8) | 9.2 / 51.9 (+2.8) |
+  | 1 | 50m | 53.1 / 95.8 (+24.1) | 33.8 / 89.5 (+17.2) | 16.1 / 69.2 (+9.7) |
+  | 1 | 100m | 57.4 / 96.7 (+28.4) | 37.1 / 91.5 (+20.5) | 18.4 / 69.7 (+12.1) |
+  | 1 | 20m matched | 27.0 / 85.6 (-2.0) | 15.1 / 70.1 (-1.5) | 5.9 / 40.1 (-0.5) |
+  | 1 | 50m matched | 28.0 / 86.4 (-1.0) | 16.1 / 71.6 (-0.5) | 6.2 / 42.9 (-0.2) |
+  | 1 | 100m matched | 29.0 / 86.8 (0.0) | 16.6 / 73.8 (0.0) | 6.1 / 42.0 (-0.3) |
+  | 2 | 10m | 37.8 / 92.3 | 22.7 / 80.8 | 10.4 / 56.9 |
+  | 2 | 20m | 50.7 / 96.6 (+12.9) | 31.1 / 89.5 (+8.4) | 14.4 / 63.7 (+4.0) |
+  | 2 | 50m | 70.2 / 98.9 (+32.4) | 52.5 / 96.9 (+29.8) | 30.9 / 85.9 (+20.5) |
+  | 2 | 100m | 74.0 / 99.1 (+36.2) | 55.8 / 97.5 (+33.1) | 32.9 / 86.0 (+22.5) |
+  | 2 | 20m matched | 35.1 / 90.9 (-2.7) | 20.9 / 80.6 (-1.8) | 8.6 / 51.8 (-1.8) |
+  | 2 | 50m matched | 37.6 / 92.0 (-0.2) | 22.2 / 82.0 (-0.5) | 9.2 / 54.8 (-1.2) |
+  | 2 | 100m matched | 37.7 / 92.4 (-0.1) | 21.6 / 80.5 (-1.1) | 9.4 / 55.4 (-0.9) |
+  | 3 | 10m | 54.0 / 97.7 | 32.4 / 89.9 | 15.0 / 64.6 |
+  | 3 | 20m | 63.7 / 98.0 (+9.7) | 41.8 / 94.7 (+9.4) | 19.8 / 73.4 (+4.9) |
+  | 3 | 50m | 81.5 / 99.9 (+27.4) | 65.0 / 98.6 (+32.6) | 39.0 / 87.0 (+24.0) |
+  | 3 | 100m | 85.4 / 99.7 (+31.4) | 72.8 / 99.0 (+40.4) | 46.5 / 90.6 (+31.6) |
+  | 3 | 20m matched | 50.3 / 97.1 (-3.7) | 29.8 / 88.8 (-2.6) | 13.2 / 62.6 (-1.8) |
+  | 3 | 50m matched | 51.7 / 97.6 (-2.3) | 31.1 / 90.1 (-1.3) | 14.0 / 65.7 (-1.0) |
+  | 3 | 100m matched | 51.7 / 97.5 (-2.3) | 31.4 / 90.4 (-1.0) | 14.3 / 65.7 (-0.7) |
+  | 4 | 10m | 65.8 / 98.1 | 47.1 / 95.6 | 23.7 / 77.5 |
+  | 4 | 20m | 73.3 / 98.2 (+7.5) | 51.5 / 95.9 (+4.4) | 28.6 / 82.2 (+4.9) |
+  | 4 | 50m | 85.5 / 99.7 (+19.6) | 74.1 / 99.7 (+27.1) | 48.0 / 91.9 (+24.3) |
+  | 4 | 100m | 90.3 / 99.9 (+24.5) | 79.0 / 99.6 (+32.0) | 54.9 / 93.0 (+31.2) |
+  | 4 | 20m matched | 62.6 / 98.1 (-3.2) | 41.8 / 94.9 (-5.2) | 21.3 / 77.1 (-2.4) |
+  | 4 | 50m matched | 64.3 / 98.6 (-1.5) | 45.1 / 95.5 (-2.0) | 22.7 / 79.7 (-1.0) |
+  | 4 | 100m matched | 64.5 / 98.6 (-1.3) | 45.1 / 95.4 (-2.0) | 23.3 / 79.7 (-0.4) |
+
+  Start matching brings the 50m and 100m to within 0-2.3 points of the 10m at pass@1 at every level (from +10 to +40
+  above) and never above it; the 20m is the loosest match at every level (0.5-5.2 below).
+- **Two passes for the 20m** (user, 01-01: "lets try double steps, just 2 epochs for the original start matching and
+  our current start matching just for 20M"). `fkl.py --epochs` (2587a497) allows more than one pass; 16,000 steps =
+  two passes over the same samples, everything else the same. Runs `runs/fkl_t5/fklt5_10m_to_20m_b128_s16000_lr4e-3_wd0.1_e2`
+  (the original 500-token study's 20m, 256 samples) and `runs/fkl_a2/a2l<L>_10m_to_20m_b128_s16000_lr<lr>_wd0.1_e2`;
+  pod `chess-a2-fkl-e2` (L4: `chess-a2-fkl-e2-l4`, launched 01-01 22:16Z, pending). Final validation KL 8,000 ->
+  16,000: original 0.0249 -> 0.0227, L1 0.0199 -> 0.0160, L2 0.0244 -> 0.0216, L3 0.0223 -> 0.0195. pass@1 gap to the
+  10m (B1 / B2 / B3): original -4.2 / -4.7 / -2.4 -> -4.0 / -4.1 / -1.6; L1 -2.0 / -1.5 / -0.5 -> -1.5 / -1.0 / -0.4;
+  L2 -2.7 / -1.8 / -1.8 -> -1.9 / -1.6 / -1.2; L3 -3.7 / -2.6 / -1.8 -> -3.6 / -2.3 / -1.6. A small gain in every
+  cell; it does not close the 20m's gap.
+- **Scripts and ledgers.** `figs/a2/` (copies in `synth/ledgers/a2/`): `launch_pt.sh`, `sft_loop.sh`, `launch_sft.sh`,
+  `export_sft.sh`, `fix_synth.py`, `fkl_loop.sh`, `mk_fkl_plans.py`, `mk_e2_plans.py`, `results.py`, `ledger.jsonl`
+  (every pod with its plan and code), `BASES`, `ext_meta.json` (the extension parts' meta).
+- **Failures.** The first sampling pod failed three times on `same_build` (the shorter fine-tuning configs differ
+  from the original in schedule fields); fixed by `fix_synth.py`, no result affected.
+- **Status.** Complete except the level-4 two-pass 20m run.
+
 ## 2026-12-31 — chess 500-token RL vs distillation with three RL seeds: base (B1-B3), start-matched (B2-B3) and size-matched (B2-B3) (complete 2027-01-01 07:24Z)
 
 - **Goal.** Repeat the 500-token RL vs distillation comparison with three seeds of every RL batch size, so frontier
