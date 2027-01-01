@@ -36,7 +36,9 @@ where they live), results (numbers with units) and status. Dates and times are U
   `plans/a2_plan.py`; code 6f5885cf (L1-L3, launched 12-31 23:57Z) and daea9584 (L4, 01-01 00:38Z; 100m on 8 GPUs,
   50m on 4, 10m and 20m on 1; finished 13:30Z / 14:45Z / 15:00Z / 20:38Z). Runs
   `runs/<config>/pretrain/<size>_<tokens>_lr<lr>_s0`; exports `chess/bases_pt/<run>_l22x` (10m L2: the existing
-  `_l22s` base). L4 final validation loss: 10m 0.4678 (at 96B), 20m 0.4497, 50m 0.4233 (at 99B), 100m 0.4112 (at 108B).
+  `_l22s` base). Final validation loss (10m / 20m / 50m / 100m):
+  L1 0.5481 / 0.5205 / 0.4868 / 0.4796; L2 0.4992 / 0.4828 / 0.4503 / 0.4390; L3 0.4849 / 0.4617 / 0.4300 / 0.4186;
+  L4 0.4637 / 0.4497 / 0.4209 / 0.4108.
 - **Fine-tuning.** `chess_cot320k4x2_noinj` recipe with 1,250 / 2,500 / 5,000 / 10,000 steps by level (configs
   `chess_cot320k4x2s1250_noinj`, `s2500`, `s5000`; L4 the original), rate = the base's pretraining rate; code e148f544,
   2-GPU pods `chess-a2-sft-l<L>-<size>`. Exported to `chess/bases/a2l<L>_<size>@<steps>`; `fix_synth.py` sets the
