@@ -483,7 +483,7 @@ def test_the_package_docstring_lists_every_driver():
     listed = re.findall(r"^  (\w+\.py) ", drivers.__doc__, re.M)
     assert sorted(listed) == sorted(set(os.listdir(os.path.join(SYNTH, "drivers"))) - {"__init__.py", "__pycache__"})
     launchers = [f for f in listed if '"--launch"' in open(os.path.join(SYNTH, "drivers", f)).read()]
-    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 11
+    assert all(f[:-3] in re.search(r"^(.*) submit and cancel real jobs", drivers.__doc__, re.M).group(1) for f in launchers) and len(launchers) == 12
 
 
 @pytest.mark.parametrize("mod", ["opd_waves", "pick_teachers"])
@@ -1046,3 +1046,92 @@ def test_three_seed_picks_use_sqrt2_bins(tmp_path):
         rl(root, SD.name(A, s) if s else A, pts, complete=True)
     assert [r for _, r, *_ in T.picks([A], root, seeds=(0, 1, 2))] == [0, 4096, 8192, 12288]
     assert [r for _, r, *_ in T.picks([A], root)] == [0, 4096, 12288]
+
+
+# ---- a2_opd: the approach-2 comparison's distillations ----
+
+
+def a2_cell(rls, size, level, matched, band, b, points, scores, per_rollout, complete=None):
+    """An approach-2 RL cell at its three seeds: validated at the rollouts `points` (and before RL), pass@1 % scores(n)
+    + the seed, per_rollout TFLOPs a rollout."""
+    from drivers import a2_ladder as A2L
+    from reports import curves
+    per_step = 4 * b
+    for seed in A2L.SEEDS:
+        fake_run(rls, curves.seeded(A2L.name(size, level, matched, band, b), seed), [[0, .3]] + [[n // per_step, (scores(n) + seed) / 100] for n in points],
+                 [[0, 0.0]] + [[n // per_step, per_rollout * n] for n in points], complete)
+
+
+def test_a2_opd_picks_a_budget_once_it_is_settled(tmp_path):
+    """A budget of a pair: the RL arm is the student's best seed-mean cell at the budget's rollouts and C its TFLOPs
+    there; each setting's teacher checkpoint is the best cell's latest validation within C less the setting's cost (the
+    base when none fits; a setting past C is left out), settings with one checkpoint and batch one run to the most
+    steps; not picked while a student cell has not validated there or a teacher cell not past the compute."""
+    from drivers import a2_ladder as A2L, a2_opd as A2O
+    rls = tmp_path / "rls"
+    s_at, t_at = [2 ** 18], [2 ** 15, 2 ** 16, 2 ** 17]
+    for b, sc in zip((1024, 2048, 4096, 8192), (50, 48, 45, 40)):
+        a2_cell(rls, "10m", 2, False, "b1", b, s_at, lambda n, sc=sc: sc, 0.1)
+    assert A2O.rl_arm(rls, 2, "b1", "10m", False, 64) == (51.0, pytest.approx(26214.4), 1024)  # the seeds' mean: +0, +1, +2
+    assert A2O.rl_arm(rls, 2, "b1", "10m", False, 16) is None and A2O.pick(rls, 2, "b1", "", "20m", "10m", 64) is None  # no teacher record yet
+    for b, sc in zip((512, 1024, 2048, 4096), (40, 42, 41, 39)):
+        a2_cell(rls, "20m", 2, False, "b1", b, t_at[:2] if b == 512 else t_at, lambda n, sc=sc: sc + (n == 2 ** 17), 0.2)
+    assert A2O.teacher_pick(rls, 2, "b1", "20m", False, 24000.0) is None  # the 512 cell has not validated past it
+    a2_cell(rls, "20m", 2, False, "b1", 512, t_at, lambda n: 40, 0.2)
+    run = A2L.name("20m", 2, False, "b1", 1024)
+    assert A2O.teacher_pick(rls, 2, "b1", "20m", False, 24000.0) == (run, 65536, pytest.approx(13107.2), 43.0)
+    assert A2O.teacher_pick(rls, 2, "b1", "20m", False, 5754.0) == ("BASE", 0, 0.0, None)
+    # the 4,096 cell's validation at 2^15 rollouts is its step 2, before 16 updates: the 2,048 cell's (step 4) is the best there
+    assert A2O.teacher_pick(rls, 2, "b1", "20m", False, 7000.0)[:2] == (A2L.name("20m", 2, False, "b1", 1024), 32768)
+    entry = A2O.pick(rls, 2, "b1", "", "20m", "10m", 64)
+    assert entry["C"] == 26214.4 and entry["rl"] == [51.0, 1024]
+    # 128 prompts: 500 steps leave 15,984 (the checkpoint at 2^16), 1,000 leave 5,754 (the base), 1,500 cost more than C;
+    # 32 prompts: 500 to 2,000 steps leave 24,014 to 17,414: the checkpoint at 2^16 every time, one run of 2,000 steps
+    assert entry["runs"] == [{"run": run, "rollouts": 65536, "ttf": 13107.2, "tscore": 43.0, "mb": 128, "steps": 500},
+                             {"run": "BASE", "rollouts": 0, "ttf": 0.0, "tscore": None, "mb": 128, "steps": 1000},
+                             {"run": run, "rollouts": 65536, "ttf": 13107.2, "tscore": 43.0, "mb": 32, "steps": 2000}]
+    jobs = A2O.jobs_of(2, "", "b1", "20m", "10m", entry)
+    names = [j["run"].rsplit("/", 1)[1] for j in jobs]
+    assert names == [f"opd_a2l2b1_20m_b64x4_lr8e-05{s}_r00065536_to_10m_rkl4x_s500" for s in ("", "s1", "s2")] + ["opd_a2l2b1_20m_base_to_10m_rkl4x_s1000"] + [
+        f"opd_a2l2b1_20m_b64x4_lr8e-05{s}_r00065536_to_10m_rkl2x_mb32_s2000" for s in ("", "s1", "s2")]
+    # rnd_opd.job's command but for the models, the name and the steps
+    own = RO.job("b1", "20m", run, 65536, "10m", 500, kind="t5")
+    swap = lambda c: [x for i, x in enumerate(c) if c[i - 1] not in ("--base", "--teacher", "--out", "--wandb-id")]
+    assert swap(jobs[0]["cmds"][0]) == swap(own["cmds"][0]) and jobs[0]["run"] == f"runs/chess_rl5_b1/opd/{names[0]}"
+    assert jobs[0]["inputs"] == ["chess/bases/a2l2_10m@2500", f"runs/chess_rl5_b1/rls/{run}/ckpts/r00065536"]
+    assert jobs[1]["inputs"][1] == f"runs/chess_rl5_b1/rls/{run[:-3]}_s1_lv/ckpts/r00065536" and jobs[3]["inputs"] == ["chess/bases/a2l2_10m@2500", "chess/bases/a2l2_20m@2500"]
+    # the kinds' models: start-matched teachers, a start-matched student but for the 10m; size-matched: fine-tuned into start-matched
+    j = A2O.job(3, "m", "b2", "50m", "BASE", 0, "20m", 500, 128)
+    assert j["inputs"] == ["chess/bases/a2l3m_20m", "chess/bases/a2l3m_50m"] and "/opd_a2l3mb2_50m_base_to_20m_rkl4x_s500" in j["run"]
+    assert A2O.job(3, "m", "b2", "50m", "BASE", 0, "10m", 500, 128)["inputs"] == ["chess/bases/a2l3_10m@5000", "chess/bases/a2l3m_50m"]
+    j = A2O.job(4, "p", "b3", "50m", "BASE", 0, "50m", 500, 16)
+    assert j["inputs"] == ["chess/bases/a2l4m_50m", "chess/bases/a2l4_50m@10000"] and j["run"].endswith("opd_a2l4pb3_50m_base_to_50m_rkl2x_mb16_s500")
+
+
+def test_a2_opd_passes(d, world, tmp_path, capsys):
+    """A pass picks the ready budgets into the ledger and launches their runs five to a one-GPU borrowed pod within the
+    cap; nothing is written without --launch; a later pass keeps the picks and launches no run twice."""
+    from drivers import a2_ladder as A2L, a2_opd as A2O
+    cache = tmp_path / "cache"
+    rls = cache / "chess_rl5_b1" / "rls"
+    for b, sc in zip((1024, 2048, 4096, 8192), (50, 48, 45, 40)):
+        a2_cell(rls, "10m", 2, False, "b1", b, [2 ** 18], lambda n, sc=sc: sc, 0.1)
+    for b, sc in zip((512, 1024, 2048, 4096), (40, 42, 41, 39)):
+        a2_cell(rls, "20m", 2, False, "b1", b, [2 ** 15, 2 ** 16, 2 ** 17], lambda n, sc=sc: sc, 0.2)
+    args = ["--state-dir", d, "--code-ref", CODE, "--cache", str(cache), "--levels", "2", "--bands", "b1", "--no-sync"]
+    A2O.main(args)
+    out = capsys.readouterr().out
+    assert os.listdir(d) == [] and not world.launched and "level 2 b1: 1 of 40 budgets picked, 7 runs due; 0 of 80 GPUs in use" in out and out.count("would launch") == 2
+    A2O.main(args + ["--cap", "1", "--launch"])
+    ledger = json.load(open(f"{d}/a2_opd.json"))
+    assert list(ledger["picks"]) == ["l2/b1/base/20m>10m/64"] and [p["tag"] for p in ledger["pods"]] == ["chess-a2l2opd-b1-g0"] and len(ledger["runs"]) == 4  # seven runs dealt into two pods
+    assert [(x["TAG"], x["GPUS"], x["ALLOW_BORROWING"]) for x in world.launched] == [("chess-a2l2opd-b1-g0", "1", "true")]
+    assert [j["run"].rsplit("/", 1)[1] for j in json.load(open(f"{d}/plans/chess-a2l2opd-b1-g0.json"))["jobs"]] == list(ledger["runs"])
+    # the teacher's record moves on (a better cell): the pick stays, and the next pass launches only the runs left
+    a2_cell(rls, "20m", 2, False, "b1", 512, [2 ** 15, 2 ** 16, 2 ** 17], lambda n: 90, 0.2)
+    world.sessions.clear()  # the first pod's supervisor is gone
+    A2O.main(args + ["--cap", "1", "--launch"])
+    after = json.load(open(f"{d}/a2_opd.json"))
+    assert after["picks"] == ledger["picks"] and len(after["runs"]) == 7 and [x["TAG"] for x in world.launched][1:] == ["chess-a2l2opd-b1-g1"]
+    A2O.main(args + ["--launch"])
+    assert len(world.launched) == 2 and [json.loads(x)["tag"] for x in open(f"{d}/a2_opd_pods.jsonl")] == ["chess-a2l2opd-b1-g0", "chess-a2l2opd-b1-g1"]
