@@ -174,7 +174,7 @@ def due_jobs(level, band, cache, ledger, sync):
     """The level and band's runs to launch now: the budgets that are ready are picked (into the ledger's picks), and the
     picked runs come back that are not launched, a pair's checkpoint and batch once (to the most steps asked for;
     not again when it is launched to at least as many)."""
-    rls = curves.mirror(cache, P.t5_data(band), "rls", [f"*_a2l{level}_{band.upper()}_*", f"*_a2l{level}m_{band.upper()}_*"], sync=sync)
+    rls = curves.mirror(cache, P.t5_data(band), "rls", [f"*_a2l*_{band.upper()}_*"], sync=sync)  # every level's: one sync a band
     want = {}
     for code, pairs in PAIRS.items():
         for teacher, student in pairs:
@@ -226,7 +226,7 @@ def main(argv=None):
     for level in a.levels:
         for band in a.bands:
             before = len(ledger["picks"])
-            jobs = due_jobs(level, band, a.cache, ledger, not a.no_sync)
+            jobs = due_jobs(level, band, a.cache, ledger, not a.no_sync and level == a.levels[0])
             if a.launch and len(ledger["picks"]) > before:
                 write_json(path, ledger)
             mine = sum(k.startswith(f"l{level}/{band}/") for k in ledger["picks"])
