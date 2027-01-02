@@ -244,7 +244,8 @@ RERUN_TEXT = ("", "\n      <p><b>Reruns.</b> Some RL runs were run again with a 
 def seed_averaged(latest, picked):
     """The pairs' latest stages with each picked pair (picked(run): its teacher is a seed-mean pick's middle seed) made
     the mean over the teacher's seeds: the pairs that differ from it only in the teacher's seed and are done are
-    averaged with it, at the steps all of them validated (score and distillation TFLOPs); "seeds": how many, "done":
+    averaged with it, at the steps all of them validated (score and distillation TFLOPs; another seed's pair that went
+    on to a later stage counts by its validations up to this pair's steps); "seeds": how many, "done":
     every one the page has is. The other seeds' own entries are dropped; a pair that is not picked stays as it is."""
     plain = lambda stem: re.sub(r"(_lr[0-9.e-]+)s\d+(_r\d+_to_)", r"\1\2", stem)
     groups = collections.defaultdict(list)
@@ -256,7 +257,7 @@ def seed_averaged(latest, picked):
             if not any(picked(x) for x in groups[plain(stem)]):
                 out[stem] = r
             continue
-        members = [r] + [x for x in groups[plain(stem)] if x is not r and x["done"] and x["target"] == r["target"]]
+        members = [r] + [x for x in groups[plain(stem)] if x is not r and x["done"] and x["target"] >= r["target"]]
         curves = [{st: (tf, v) for st, tf, v in x["curve"]} for x in members]
         steps = [st for st, _, _ in r["curve"] if all(st in c for c in curves)]
         curve = [[st, round(sum(c[st][0] for c in curves) / len(curves), 1), round(sum(c[st][1] for c in curves) / len(curves), 2)] for st in steps]

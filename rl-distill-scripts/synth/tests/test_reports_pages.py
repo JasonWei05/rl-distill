@@ -1016,3 +1016,15 @@ def test_a2_report_rows(tmp_path, capsys):
     (row,) = json.load(open(tmp_path / "t.json"))
     # 13,107.2 + 5,000 is within C at step 250 (mean 51.0); step 500 (61.0) costs 23,107.2: over
     assert row["final"] is True and row["detour"] == {"score": 51.0, "total": 18107.2, "run": run, "rollouts": 65536, "mb": 128, "step": 250, "tscore": 43.0}
+
+
+def test_seed_average_counts_a_seed_that_went_to_a_later_stage():
+    """A teacher seed whose pair was continued past the middle seed's steps (the earlier one-seed study's pair) is in
+    the mean, by its validations up to the middle seed's steps."""
+    run = lambda name, target, curve: {"name": name, "target": target, "done": True, "curve": curve}
+    latest = {"opd_x_50m_b32x4_lr8e-05s1_r00001024_to_10m_rkl4x": run("mid", 500, [[0, 0.0, 10.0], [500, 5.0, 40.0]]),
+              "opd_x_50m_b32x4_lr8e-05_r00001024_to_10m_rkl4x": run("s0", 1000, [[0, 0.0, 20.0], [500, 7.0, 50.0], [1000, 14.0, 70.0]]),
+              "opd_x_50m_b32x4_lr8e-05s2_r00001024_to_10m_rkl4x": run("s2", 500, [[0, 0.0, 30.0], [500, 6.0, 60.0]])}
+    out = opd_report.seed_averaged(latest, lambda r: r["name"] == "mid")
+    assert list(out) == ["opd_x_50m_b32x4_lr8e-05s1_r00001024_to_10m_rkl4x"]
+    assert out[list(out)[0]]["seeds"] == 3 and out[list(out)[0]]["curve"] == [[0, 0.0, 20.0], [500, 6.0, 50.0]]
