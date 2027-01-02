@@ -49,7 +49,7 @@ where they live), results (numbers with units) and status. Dates and times are U
   rate = 2x the student's pretraining rate; runs `runs/fkl_a2/a2l<L>_10m_to_<size>_b128_s8000_lr<lr>_wd0.1`
   (`ckpt/8000.safetensors`, `eval_n64.json`; not exported as base dirs). Pods `chess-a2-fkl-l<L>-a` / `-b`.
 - **Results** (pass@1 / pass@16 in %, 300 validation puzzles per band, 64 samples, `fkl_eval.py`; in brackets the
-  pass@1 gap to the level's 10m; `ledgers/a2/results.py`, `results.json`):
+  pass@1 gap to the level's 10m; `records/a2/results.py`, `results.json`):
 
   | level | model | B1 | B2 | B3 |
   |---|---|---|---|---|
@@ -108,7 +108,7 @@ where they live), results (numbers with units) and status. Dates and times are U
   L2 -2.7 / -1.8 / -1.8 -> -1.9 / -1.6 / -1.2; L3 -3.7 / -2.6 / -1.8 -> -3.6 / -2.3 / -1.6; L4 -3.2 / -5.2 / -2.4 ->
   -2.9 / -4.4 / -1.9. A small gain in every
   cell; it does not close the 20m's gap.
-- **Scripts and ledgers.** `figs/a2/` (copies in `synth/ledgers/a2/`): `launch_pt.sh`, `sft_loop.sh`, `launch_sft.sh`,
+- **Scripts and ledgers.** `figs/a2/` (copies in `records/a2/`): `launch_pt.sh`, `sft_loop.sh`, `launch_sft.sh`,
   `export_sft.sh`, `fix_synth.py`, `fkl_loop.sh`, `mk_fkl_plans.py`, `mk_e2_plans.py`, `results.py`, `ledger.jsonl`
   (every pod with its plan and code), `BASES`, `ext_meta.json` (the extension parts' meta).
 - **Failures.** The first sampling pod failed three times on `same_build` (the shorter fine-tuning configs differ

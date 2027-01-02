@@ -993,6 +993,50 @@ def test_rnd_opd_t5_seeds(d, world, tmp_path, capsys):
         assert j["inputs"][1] == RSP.t5_base(size) if "_base_to_" in j["run"] else f"/rls/{SD.name(name(size), 2)}/ckpts/r" in j["inputs"][1]
 
 
+def test_rnd_opd_all_seeds(d, world, tmp_path, capsys):
+    """--all-seeds: nothing more while a pick's middle-seed pair is unfinished; once its last stage is complete, one run
+    per other seed from that seed's checkpoint at the same rollouts, of the middle seed's final steps and not copied
+    from an earlier stage; a base teacher has none, and a seed's pair launched before is left alone."""
+    from drivers import t5_seeds as SD
+    ladder, name = t5_ladder(tmp_path)
+    rls, opd = tmp_path / "cache" / "chess_rl5_b2" / "rls", tmp_path / "cache" / "chess_rl5_b2" / "opd"
+    for seed, up in ((1, .02), (2, .01)):
+        for size in RSP.T5_LRS:
+            b = json.load(open(rls / name(size) / "best.json"))
+            fake_run(rls, SD.name(name(size), seed), [[st, v + up] for st, v in b["history"]], b["tflops"], "max_steps")
+    args = ["--state-dir", d, "--code-ref", CODE, "--ladder", ladder, "--cache", str(tmp_path / "cache"), "--t5", "--bands", "b2", "--no-sync", "--cap", "400",
+            "--seeds", "0", "1", "2"]
+    with pytest.raises(SystemExit):
+        RO.main(args[:-4] + ["--all-seeds"])  # needs --seeds
+    RO.main(args + ["--all-seeds", "--launch"])
+    first = set(json.load(open(f"{d}/rnd_opd.json"))["runs"])
+    assert first and all(w.endswith("_s500") and ("_base_to_" in w or "s2_r" in w) for w in first)  # the middle seed's first stages only
+    RO.main(args + ["--all-seeds", "--launch"])
+    assert set(json.load(open(f"{d}/rnd_opd.json"))["runs"]) == first  # unfinished: nothing more
+    for w in first:  # every first stage done, its best early: no second stage
+        fake_run(opd, w, [[0, .3], [250, .5], [500, .45]], [[0, 0.0], [250, 100.0], [500, 200.0]], "max_steps", best_step=250)
+    stem = sorted(w for w in first if "_base_to_" not in w)[0][:-5]
+    fake_run(opd, f"{stem}_s500", [[0, .3], [250, .4], [500, .5]], [[0, 0.0], [250, 100.0], [500, 200.0]], "max_steps", best_step=500)  # this one continues
+    before = len(world.synced)
+    RO.main(args + ["--all-seeds", "--launch"])
+    runs = set(json.load(open(f"{d}/rnd_opd.json"))["runs"])
+    new = runs - first
+    mid = {w for w in first if "_base_to_" not in w and w != f"{stem}_s500"}
+    want = {w.replace("s2_r", f"{s}_r") for w in mid for s in ("", "s1")} | {f"{stem}_s1000"}
+    assert new == want and not any("_base_to_" in w for w in new)
+    assert [c[1].rsplit("/", 1)[1] for c in world.synced[before:]] == [f"{stem}_s1000"]  # only the continuation is copied
+    jobs = {j["run"].rsplit("/", 1)[1]: j for p in json.load(open(f"{d}/rnd_opd.json"))["pods"] for j in json.load(open(f"{d}/plans/{p['tag']}.json"))["jobs"]}
+    a1 = next(w for w in new if "s1_r" in w)
+    size = a1.split("_")[2]
+    assert f"/rls/{SD.name(name(size), 1)}/ckpts/r" in jobs[a1]["inputs"][1] and jobs[a1]["cmds"][0][jobs[a1]["cmds"][0].index("--steps") + 1] == "500"
+    fake_run(opd, f"{stem}_s1000", [[0, .3], [500, .5], [750, .6], [1000, .55]], [[0, 0.0], [500, 200.0], [750, 300.0], [1000, 400.0]], "max_steps", best_step=750)  # ends here
+    RO.main(args + ["--all-seeds", "--launch"])
+    last = set(json.load(open(f"{d}/rnd_opd.json"))["runs"]) - runs
+    assert last == {f"{stem}_s1000".replace("s2_r", f"{s}_r") for s in ("", "s1")} and len(world.synced) == before + 1  # the other seeds run the 1,000 steps at once
+    RO.main(args + ["--all-seeds", "--launch"])
+    assert set(json.load(open(f"{d}/rnd_opd.json"))["runs"]) == runs | last  # launched once
+
+
 def test_three_seed_picks_use_sqrt2_bins(tmp_path):
     """The three-seed ladders pick one teacher per sqrt(2) of RL TFLOPs (user 2026-12-30), the single-seed ladders one per 2x:
     two checkpoints inside one 2x bin, 11k and 15k TFLOPs, are both picked from the seed mean and only the better one without."""
