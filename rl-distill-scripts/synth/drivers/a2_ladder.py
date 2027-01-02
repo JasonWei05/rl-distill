@@ -19,7 +19,7 @@ full budget; 1/2 and 1 are the large batches'). Every budget is a validation wit
 Runs <size>_a2l<L>[m]_<BAND>_b<prompts>x4_n16_lr<rate>[_s<seed>]_lv under runs/chess_rl5_<band>/rls/ (m: from the
 start-matched base; seed 0 unnamed, as reports.curves.seeded names the seeds). A full-budget run takes two GPUs (fastrl
 --gpus 2), a quarter-budget run one; two-GPU pods chess-a2l<L>-<band>-s<seed>-p<k> on borrowed capacity: a two-GPU run
-alone, the one-GPU runs two to a pod. Launch order: the longest pods first, over every level, band and seed.
+alone, the one-GPU runs two to a pod. Launch order: a level and band at a time, its pods of every seed the longest first.
 
     python drivers/a2_ladder.py --state-dir DIR --code-ref SHA [--levels 2 3 4] [--bands b1 b2 b3] [--seeds 0 1 2]
         [--cap 80] [--also LEDGER.jsonl] [--launch]
@@ -112,9 +112,10 @@ def pack(d, level, band, seed):
 
 
 def ladder(d, levels, bands, seeds):
-    """Every pod, the longest first (ties: seed, level, band, pod)."""
-    packed = [pod for seed in seeds for level in levels for band in bands for pod in pack(d, level, band, seed)]
-    return sorted(packed, key=lambda pod: -pod["h"])  # stable
+    """Every pod: a level and band at a time (its three seeds finish together, and its distillations can start), each
+    one's pods the longest first."""
+    return [pod for level in levels for band in bands
+            for pod in sorted((pod for seed in seeds for pod in pack(d, level, band, seed)), key=lambda pod: -pod["h"])]
 
 
 def main(argv=None):

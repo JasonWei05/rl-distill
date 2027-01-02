@@ -1599,8 +1599,9 @@ def test_a2_ladder_runs_and_pods(d):
                             and not (cmd.index("--val-at") < i < cmd.index("--val-n")) and x not in ("--gpus", "2")]
         assert same(c) == same(own)  # the same flags as the 500-token run
     assert A.name("10m", 2, False, "b1", 4096) == "10m_a2l2_B1_b256x4_n16_lr8e-05_lv"  # seed 0 unnamed
-    hs = [p["h"] for p in A.ladder(d, [2, 3], ["b1", "b2"], [0, 1])]
-    assert hs == sorted(hs, reverse=True) and len(hs) == 16 * 8
+    pods_ = A.ladder(d, [2, 3], ["b1", "b2"], [0, 1])
+    assert [(p["level"], p["band"]) for p in pods_] == [(lv, b) for lv in (2, 3) for b in ("b1", "b2") for _ in range(32)]  # a level and band at a time
+    assert all([p["h"] for p in pods_[i:i + 32]] == sorted((p["h"] for p in pods_[i:i + 32]), reverse=True) for i in range(0, 128, 32))
 
 
 def test_a2_ladder_passes(d, world, capsys):
