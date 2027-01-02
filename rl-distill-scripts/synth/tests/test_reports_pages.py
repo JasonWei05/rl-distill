@@ -986,3 +986,33 @@ def test_500_token_three_seed_distillation_page(tmp_path):
     assert both["curve"] == [[0, 0.0, 48.75], [250, 2500.0, 48.75]] and both["seeds"] == 2 and both["done"] is False and both["s250"] == 48.75
     assert (both["tr"], both["ttf"], both["tscore"]) == (16384, pick[2], pick[3])
     assert next(r for r in data["runs"] if "base" in r["name"])["seeds"] == 1
+
+
+def test_a2_report_rows(tmp_path, capsys):
+    """a2_report: a picked budget's RL arm against the detour: the mean over the teacher seeds' finished students, its
+    best validation whose total compute is within C; a run with an unfinished seed does not count and the row is not final."""
+    from drivers import a2_ladder as A2L, a2_opd as A2O
+    from reports import a2_report
+    cache = tmp_path / "cache"
+    opd = cache / "chess_rl5_b1" / "opd"
+    run = A2L.name("20m", 2, False, "b1", 1024)
+    entry = {"C": 20000.0, "rl": [51.0, 1024], "runs": [{"run": run, "rollouts": 65536, "ttf": 13107.2, "tscore": 43.0, "mb": 128, "steps": 500},
+                                                       {"run": "BASE", "rollouts": 0, "ttf": 0.0, "tscore": None, "mb": 128, "steps": 1000}]}
+    ledger = write_json(tmp_path / "a2_opd.json", {"picks": {A2O.key(2, "b1", "", "20m", "10m", 64): entry}})
+    hist = lambda up: [[0, .30], [250, .50 + up], [500, .60 + up]]
+    tf = [[0, 0.0], [250, 5000.0], [500, 10000.0]]
+    names = [f"{A2O.pair(2, '', 'b1', '20m', curves.seeded(run, s), 65536, '10m', 128)}_s500" for s in (0, 1, 2)]
+    for s, name in enumerate(names[:2]):
+        fake_run(opd, name, hist(s / 100), tf, "max_steps")
+    fake_run(opd, names[2], hist(.02)[:2], tf[:2])  # seed 2's student is still running
+    fake_run(opd, "opd_a2l2b1_20m_base_to_10m_rkl4x_s1000", [[0, .30], [500, .40], [1000, .45]], [[0, 0.0], [500, 10000.0], [1000, 20000.0]], "max_steps")
+    args = ["--opd-ledger", ledger, "--cache", str(cache), "--levels", "2", "--bands", "b1", "--no-sync", "--json", str(tmp_path / "t.json")]
+    a2_report.main(args)
+    (row,) = json.load(open(tmp_path / "t.json"))
+    assert (row["rl"], row["C"], row["final"]) == (51.0, 20000.0, False) and row["detour"]["run"] == "BASE" and row["detour"]["score"] == 45.0
+    assert "[runs pending]" in capsys.readouterr().out
+    fake_run(opd, names[2], hist(.02), tf, "max_steps")
+    a2_report.main(args)
+    (row,) = json.load(open(tmp_path / "t.json"))
+    # 13,107.2 + 5,000 is within C at step 250 (mean 51.0); step 500 (61.0) costs 23,107.2: over
+    assert row["final"] is True and row["detour"] == {"score": 51.0, "total": 18107.2, "run": run, "rollouts": 65536, "mb": 128, "step": 250, "tscore": 43.0}
