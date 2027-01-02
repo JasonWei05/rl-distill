@@ -15,6 +15,30 @@ where they live), results (numbers with units) and status. Dates and times are U
 
 ---
 
+## 2027-01-02 — three-teacher-seed distillations (500-token study) and the approach-2 RL ladders (running)
+
+User: "switch all distills to do all 3 teachers that have the best mean teacher rl and use the mean distill as the distill point.
+And fix this for original so we are more fair"; "gpu cap 80 ... first do all the old distills and then start on approach 2".
+
+**1. 500-token study, all three teacher seeds (launched 02:00 UTC).** For every finished middle-seed pair of the three-seed study
+(base B1-B3, start-matched B2-B3, size-matched B2-B3), one more run from each other seed's checkpoint at the same rollouts, of the
+middle seed's final step count: `drivers/rnd_opd.py --seeds 0 1 2 --all-seeds` (9ca97a98), 1,755 runs, same state dirs and ledgers
+(`figs/t5sdopd`, `figs/t5wsdopd`, `figs/t5psdopd`), loop `figs/t5sd3/pass_loop10.sh`. Pages: `reports/opd_report.py --all-seeds`
+(528b6e98): a pick's point is the mean over its teacher seeds' finished students at the steps all validated.
+
+**2. Approach-2 RL (launched 02:10 UTC).** `drivers/a2_ladder.py` (26acbb07; launch order by level and band since 32ad7259): 10m / 20m /
+50m from the level-2, 3, 4 fine-tuned bases and the 20m / 50m from the start-matched ones (`chess/bases/a2l<L>m_<size>`, exported by
+`figs/a2/export_matched.sh` from the 4e-3 runs), B1-B3, three seeds, one rate a size (8e-5, 8e-5, 5.66e-5), rollouts per update
+10m 1,024 + 2,048 to a quarter of the budget and 4,096 + 8,192 to all of it; 20m 512 + 1,024 / 2,048 + 4,096; 50m 128 + 256 + 512 /
+1,024 + 2,048. 594 runs in 432 two-GPU pods (`figs/a2rl/a2_ladder.json`), driver estimate 5,700 GPU-hours.
+
+**3. Approach-2 distillations (driver ready, nothing due yet).** `drivers/a2_opd.py` (187cd44c): per pair (8: base, start-matched,
+size-matched) and budget (the student's rollouts / 64, 16, 4, 2, 1): RL arm = best seed-mean cell at those rollouts, C = its TFLOPs;
+teacher checkpoint = the best seed-mean cell's latest kept validation within C less the setting's estimated cost, from all three seeds.
+State `figs/a2opd`. Loop `figs/a2rl/pass_loop12.sh` runs it and the RL driver inside 80 GPUs less the 500-token distillations' share.
+
+Status: running. Results, report and pages to follow.
+
 ## 2026-12-31 — chess "approach-2" starting models: 4 sizes x 4 pretraining levels, fine-tuning, start matching (complete 2027-01-01)
 
 - **Goal.** Starting models for a later RL-vs-distillation study in which model size and pretraining amount vary
