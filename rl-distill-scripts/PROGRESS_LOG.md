@@ -84,6 +84,20 @@ where they live), results (numbers with units) and status. Dates and times are U
 
   Start matching brings the 50m and 100m to within 0-2.3 points of the 10m at pass@1 at every level (from +10 to +40
   above) and never above it; the 20m is the loosest match at every level (0.5-5.2 below).
+- **Fixed start-matching rates (user, 2027-01-02; supersedes the matched rows above where the rate differs).** The
+  "2x the pretraining rate" rule made the rate change with the level (20m 5.66e-3 / 4e-3 / 4e-3 / 2.83e-3) although the
+  start-matching job is the same at every level. Now the original 500-token study's rates at every level: 20m 4e-3,
+  50m 4e-3, 100m 2.83e-3. Six runs redone (`runs/fkl_a2_lr/a2l<L>_10m_to_<size>_b128_s8000_lr<lr>_wd0.1`: L1 20m,
+  L4 20m, L3 50m, L4 50m, L1 100m, L2 100m; pods `chess-a2-fkl-lr-orig`, `-orig2`, code 2587a497, complete 01:35Z);
+  the other six are the `runs/fkl_a2` runs above. `results.py` reads this set. pass@1 / pass@16 (gap at pass@1):
+  L1 20m 26.8 / 85.6 (-2.2), 15.9 / 72.5 (-0.7), 6.3 / 43.0 (-0.1); L1 100m 28.3 / 85.8 (-0.7), 16.4 / 72.7 (-0.2),
+  6.4 / 42.1 (0.0); L2 100m 37.6 / 92.4 (-0.2), 22.1 / 81.7 (-0.6), 9.6 / 56.8 (-0.8); L3 50m 52.4 / 97.9 (-1.6),
+  30.9 / 90.5 (-1.5), 13.9 / 65.5 (-1.0); L4 20m 61.4 / 98.6 (-4.4), 41.0 / 93.7 (-6.1), 20.3 / 75.1 (-3.4); L4 50m
+  63.8 / 98.5 (-2.1), 45.1 / 94.9 (-2.0), 22.8 / 79.1 (-1.0). Final KL: 0.0189, 0.0141, 0.0177, 0.0199, 0.0209, 0.0171.
+  The L4 20m is looser at 4e-3 than at 2.83e-3 (-3.2 / -5.2 / -2.4). A lower-rate sweep (1.41e-3, 7.1e-4, 3.5e-4;
+  pods `chess-a2-fkl-lr-{20m,50m,100m}`) was stopped unfinished at the user's decision to keep one recipe; mid-run
+  its KL had no rise after warmup (at 4e-3 the 20m's KL returns to or above its starting value at step 100), but
+  there are no final numbers and it is not a result.
 - **Two passes for the 20m** (user, 01-01: "lets try double steps, just 2 epochs for the original start matching and
   our current start matching just for 20M"). `fkl.py --epochs` (2587a497) allows more than one pass; 16,000 steps =
   two passes over the same samples, everything else the same. Runs `runs/fkl_t5/fklt5_10m_to_20m_b128_s16000_lr4e-3_wd0.1_e2`

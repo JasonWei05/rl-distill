@@ -35,3 +35,8 @@
 {"tag": "chess-a2-fkl-l4-a", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-l4-a.json", "gpus": 4, "code": "e148f544", "round": "fkl", "at": "2027-01-01T20:54:32Z"}
 {"tag": "chess-a2-fkl-l4-b", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-l4-b.json", "gpus": 4, "code": "e148f544", "round": "fkl", "at": "2027-01-01T21:04:37Z"}
 {"tag": "chess-a2-fkl-e2-l4", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-e2-l4.json", "gpus": 1, "code": "2587a497", "round": "fkl-e2", "at": "2027-01-01T22:15:22Z"}
+{"tag": "chess-a2-fkl-lr-100m", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-lr-100m.json", "gpus": 8, "code": "2587a497", "round": "fkl-lr", "at": "2027-01-02T00:06:10Z"}
+{"tag": "chess-a2-fkl-lr-50m", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-lr-50m.json", "gpus": 4, "code": "2587a497", "round": "fkl-lr", "at": "2027-01-02T00:06:12Z"}
+{"tag": "chess-a2-fkl-lr-20m", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-lr-20m.json", "gpus": 4, "code": "2587a497", "round": "fkl-lr", "at": "2027-01-02T00:06:14Z"}
+{"tag": "chess-a2-fkl-lr-orig", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-lr-orig.json", "gpus": 4, "code": "2587a497", "round": "fkl-lr", "at": "2027-01-02T00:08:27Z"}
+{"tag": "chess-a2-fkl-lr-orig2", "plan": "/mnt/efs/jasonwei/figs/a2/fkl_plans/chess-a2-fkl-lr-orig2.json", "gpus": 2, "code": "2587a497", "round": "fkl-lr", "at": "2027-01-02T00:26:00Z"}
