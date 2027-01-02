@@ -975,3 +975,14 @@ def test_500_token_three_seed_distillation_page(tmp_path):
     assert max(v for _, v, *_ in data["rl"]["20m"]) < 90 and data["rl"]["20m"] == curves.frontier(rls, "20m_t5_B3", from_step=4, seeds=(0, 1, 2))[0]
     opd_report.main(["b3", "--t5", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])  # without --seeds: as before
     assert {r["name"] for r in curves.page_data(out)["runs"]} == {old, mid, "opd_t5b3_20m_base_to_10m_rkl4x_s500"}  # a seed's pair shows at its own run's score
+    # --all-seeds: the pick's point is the mean over the teacher's seeds' finished pairs (seed 1's is still running)
+    fake_run(opd, old, [[0, 0.3], [250, 0.9]], complete="steps")
+    fake_run(opd, f"{RO.pair('b3', '20m', s1, 16384, '10m', kind='t5')}_s500", [[0, 0.3]])
+    opd_report.main(["b3", "--t5", "--seeds", "0", "1", "2", "--all-seeds", "--ladder", ledger, "--cache", str(cache), "--html", out, "--no-sync"])
+    data, html = curves.page_data(out), open(out).read()
+    assert "a distillation point is the mean over those 3 students" in html
+    assert {r["name"] for r in data["runs"]} == {mid, "opd_t5b3_20m_base_to_10m_rkl4x_s500"}
+    both = next(r for r in data["runs"] if r["name"] == mid)
+    assert both["curve"] == [[0, 0.0, 48.75], [250, 2500.0, 48.75]] and both["seeds"] == 2 and both["done"] is False and both["s250"] == 48.75
+    assert (both["tr"], both["ttf"], both["tscore"]) == (16384, pick[2], pick[3])
+    assert next(r for r in data["runs"] if "base" in r["name"])["seeds"] == 1

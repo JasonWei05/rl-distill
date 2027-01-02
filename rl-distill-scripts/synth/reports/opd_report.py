@@ -34,6 +34,7 @@ the same recipe and stages, the smaller batch rnd_opd.T5_SMALL_MB's. Its page al
 each student's own RL compute (within(), at the multiples `margins` of it).
 """
 import argparse
+import collections
 import glob
 import json
 import os
@@ -211,6 +212,12 @@ SEEDS_START = (" <b>Seeds:</b> every RL run at its size's smaller rate was run a
                "distillation is not repeated per seed).")
 
 
+ALL_SEEDS_START = (" <b>Seeds:</b> every RL run at its size's smaller rate was run at __N__ seeds (the puzzle order and the sampling "
+                   "differ). An RL line here is the frontier of the mean over the seeds of each batch size's runs; a teacher is picked "
+                   "from those means, and its checkpoint at the picked step of every one of the __N__ seeds is distilled into the "
+                   "student: a distillation point is the mean over those __N__ students.")
+
+
 # The 500-token page's wording (--t5; index: --matched, the start-matched comparison's page).
 T5_TEXT = {
     "TITLE": ("500-token RL vs distillation __BAND__", "500-token start-matched RL vs distillation __BAND__"),
@@ -234,7 +241,31 @@ RERUN_TEXT = ("", "\n      <p><b>Reruns.</b> Some RL runs were run again with a 
               "checkpoints that are still picked are the earlier ones.</p>")
 
 
-def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seeds=None, pretrain=False):
+def seed_averaged(latest, picked):
+    """The pairs' latest stages with each picked pair (picked(run): its teacher is a seed-mean pick's middle seed) made
+    the mean over the teacher's seeds: the pairs that differ from it only in the teacher's seed and are done are
+    averaged with it, at the steps all of them validated (score and distillation TFLOPs); "seeds": how many, "done":
+    every one the page has is. The other seeds' own entries are dropped; a pair that is not picked stays as it is."""
+    plain = lambda stem: re.sub(r"(_lr[0-9.e-]+)s\d+(_r\d+_to_)", r"\1\2", stem)
+    groups = collections.defaultdict(list)
+    for stem, r in latest.items():
+        groups[plain(stem)].append(r)
+    out = {}
+    for stem, r in latest.items():
+        if not picked(r):
+            if not any(picked(x) for x in groups[plain(stem)]):
+                out[stem] = r
+            continue
+        members = [r] + [x for x in groups[plain(stem)] if x is not r and x["done"] and x["target"] == r["target"]]
+        curves = [{st: (tf, v) for st, tf, v in x["curve"]} for x in members]
+        steps = [st for st, _, _ in r["curve"] if all(st in c for c in curves)]
+        curve = [[st, round(sum(c[st][0] for c in curves) / len(curves), 1), round(sum(c[st][1] for c in curves) / len(curves), 2)] for st in steps]
+        out[stem] = {**r, "curve": curve, "s250": next((v for st, _, v in curve if st == 250), None), "seeds": len(members),
+                     "done": all(x["done"] for x in groups[plain(stem)])}
+    return out
+
+
+def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seeds=None, pretrain=False, all_seeds=False):
     """The page's data for a band's rounded-law comparison; matched: its start-matched one (ladder: rnd_ladder.py
     --matched's ledger; the runs of rnd_opd.py --matched). reruns: rnd_ladder.py --rerun's ledgers, each rerun in its
     first run's place (the ladder page's and rnd_opd.py --rerun's way): the redo's pairs (the reruns' word in their
@@ -243,6 +274,8 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seed
     --t5). seeds (with t5; rnd_opd.py --seeds): the three-seed comparison: the RL frontiers are those of the mean over
     these seeds of each smaller-rate cell, the teachers the middle seeds' checkpoints picked from the means
     (pick_teachers.picks), and only the distillations from those picks are shown (a teacher's point is its cell's mean).
+    all_seeds (with seeds; rnd_opd.py --all-seeds): a pick's distillation is the mean over its teacher's seeds
+    (seed_averaged): the same step of the same cell of every seed, each distilled into the student.
     pretrain (with t5 and seeds on the regular ladder; rnd_opd.py --pretrain): the size-matched comparison: each
     start-matched 20m / 50m / 100m student's own RL (the weight-decay 0.1 ladder's runs, in the same data dir) against
     the same student distilled from the regular ladder's teacher of its own size."""
@@ -282,13 +315,16 @@ def rnd_page(band, ladder, cache, sync, matched=False, reruns=(), t5=False, seed
                                                  **({"again": m["kind"] == kinds[-1], "cell": m["cell"]} if reruns else {})})
     runs = [r for r in runs if r["lr"] == rate(r["student"], r["mb"]) * LR[r["student"]]]  # not the smaller batches' runs at an earlier rate
     runs = [r for r in runs if r.get("again", True) or (r["teacher"], r["cell"]) not in again]  # not from a first run that was run again
-    if seeds:
-        runs = [r for r in runs if (r["teacher"], name.match(r["name"])["cell"] or "base", r["tr"]) in teach]  # from the seed means' picks only
+    picked = lambda r: (r["teacher"], name.match(r["name"])["cell"] or "base", r["tr"]) in teach  # from a seed mean's pick: its middle seed
+    if seeds and not all_seeds:
+        runs = [r for r in runs if picked(r)]
     latest = {}  # a pair's latest stage: its record holds the earlier stages' validations
     for r in runs:
         stem = r["name"].rsplit("_s", 1)[0]
         if stem not in latest or r["target"] > latest[stem]["target"]:
             latest[stem] = r
+    if seeds and all_seeds:
+        latest = {stem: r for stem, r in seed_averaged(latest, picked).items() if picked(r)}
     sizes = {r["size"] for r in planned}
     dropped = T5_DROPPED.get(band, ()) if kind == T5 else ()  # teacher checkpoints left off the page, with their distillations
     latest = {k: r for k, r in latest.items() if (r["teacher"], r["tB"], r["tlr"], r["tr"]) not in dropped}
@@ -317,6 +353,8 @@ def main(argv=None):
                     "middle-seed teachers")
     ap.add_argument("--pretrain", action="store_true", help="with --t5 --seeds on the regular ladder: the size-matched comparison "
                     "(rnd_opd.py --pretrain): the start-matched students' own RL against distillation from the regular teacher of their size")
+    ap.add_argument("--all-seeds", action="store_true", help="with --t5 --seeds: a pick's distillation is the mean over the students of "
+                    "its teacher's seeds (rnd_opd.py --all-seeds)")
     ap.add_argument("--teachers", help="the picked teachers (b1: the 200m's list; a band: every size's)")
     ap.add_argument("--continued", help="b1: the 500-step continuation's run ledger")
     ap.add_argument("--cache", required=True, help="the local mirror of S3 runs/")
@@ -325,7 +363,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.t5:
         ledger = json.load(open(a.ladder))
-        page = rnd_page(a.band, ledger, a.cache, not a.no_sync, matched=a.matched, t5=True, seeds=a.seeds, pretrain=a.pretrain)
+        page = rnd_page(a.band, ledger, a.cache, not a.no_sync, matched=a.matched, t5=True, seeds=a.seeds, pretrain=a.pretrain, all_seeds=a.all_seeds)
         text = {k: v[a.matched] for k, v in T5_TEXT.items()}  # before BAND: the title names the band
         if not a.matched and ledger.get("word") == T5K:
             text.update(START=T5K_START, TITLE="500-token data-constrained (1,024 puzzles) RL vs distillation __BAND__")
@@ -334,7 +372,7 @@ def main(argv=None):
         if a.pretrain:
             text.update(START=T5P_START, TITLE="500-token size-matched RL vs distillation __BAND__")
         if a.seeds:
-            text["START"] += SEEDS_START.replace("__N__", str(len(a.seeds)))
+            text["START"] += (ALL_SEEDS_START if a.all_seeds else SEEDS_START).replace("__N__", str(len(a.seeds)))
         write_page("opd_report.html", a.html, page, "t5", **text, BAND=a.band.upper(), BANDL=a.band,
                    PUZZLES="1,024-puzzle" if ledger.get("word") == T5K else "1M-puzzle")
         print(f"built {page['built']}: {len(page['runs'])} distillation runs with validations, {sum(r['done'] for r in page['runs'])} done")
