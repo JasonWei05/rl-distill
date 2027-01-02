@@ -1566,3 +1566,66 @@ def test_seeds_passes_keep_to_the_cap_and_launch_once(d, world, tmp_path, capsys
         SD.main(["--state-dir", d, "--ladder", src, "--seeds", "0", "1"])
     with pytest.raises(SystemExit):
         SD.main(["--state-dir", os.path.dirname(src), "--ladder", src, "--seeds", "1"])
+
+
+# ---- a2_ladder: the approach-2 ladders ----
+
+
+def test_a2_ladder_runs_and_pods(d):
+    """One level, band and seed: 22 runs (the 10m, 20m and 50m from the level's fine-tuned bases, the 20m and 50m again
+    from its start-matched ones) at the size's smaller rate, the two largest batch sizes to the size's budget on two
+    GPUs, the smaller ones to a quarter on one; each is the 500-token ladder's command but for its base, name, seed
+    and budget; two-GPU pods, the longest first."""
+    from drivers import a2_ladder as A
+    assert len(A.cells()) == 22 and A.base(3, "20m") == "chess/bases/a2l3_20m@5000" and A.base(4, "50m", True) == "chess/bases/a2l4m_50m"
+    packed = A.pack(d, 3, "b2", 1)
+    jobs, rows = [j for p in packed for j in p["plan"]["jobs"]], [r for p in packed for r in p["rows"]]
+    assert len(jobs) == 22 and len({j["run"] for j in jobs}) == 22 and [p["tag"] for p in packed] == [f"chess-a2l3-b2-s1-p{k}" for k in range(16)]
+    assert collections.Counter((r["size"], r["matched"]) for r in rows) == {("10m", False): 4, ("20m", False): 4, ("50m", False): 5, ("20m", True): 4, ("50m", True): 5}
+    for p in packed:
+        assert p["gpus"] == 2 == sum(j["gpus"] for j in p["plan"]["jobs"]) and p["plan"]["data"] == ["chess_rl5_b2"] and p["path"] == f"{d}/plans/{p['tag']}.json"
+    for j, r in zip(jobs, rows):
+        (c,), size, full = j["cmds"], r["size"], r["B"] in A.FULL[r["size"]]
+        own = P.t5_job(size, "b2", r["B"], min(P.T5_LRS[size]))["cmds"][1]
+        word = f"a2l3{'m' * r['matched']}"
+        assert r["run"] == f"{size}_{word}_B2_b{r['B'] // 16}x4_n16_lr{r['lr']:g}_s1_lv" and j["run"] == f"runs/chess_rl5_b2/rls/{r['run']}"
+        assert j["inputs"] == [A.base(3, size, r["matched"])] and j["gpus"] == r.get("gpus", 1) == 1 + full and r["lr"] == min(P.T5_LRS[size])
+        assert r["budget"] == P.T5_BUDGET[size] // (1 if full else 4) and int(c[c.index("--val-rollouts") + 1]) == r["budget"]
+        assert int(c[c.index("--steps") + 1]) * 4 * r["B"] == r["budget"] and c[c.index("--seed") + 1] == "1" and c[c.index("--reward") + 1] == "strict"
+        at = [int(x) for x in c[c.index("--val-at") + 1:c.index("--val-n")]]
+        for over in A.BUDGETS:  # every compute budget of the comparison the run reaches is a kept validation
+            assert r["budget"] // over in at + [r["budget"]] or P.T5_BUDGET[size] // over > r["budget"]
+        same = lambda cmd: [x for i, x in enumerate(cmd) if not any(cmd[k] in ("--base", "--out", "--seed", "--steps", "--val-rollouts", "--wandb-id") for k in (i - 1,))
+                            and not (cmd.index("--val-at") < i < cmd.index("--val-n")) and x not in ("--gpus", "2")]
+        assert same(c) == same(own)  # the same flags as the 500-token run
+    assert A.name("10m", 2, False, "b1", 4096) == "10m_a2l2_B1_b256x4_n16_lr8e-05_lv"  # seed 0 unnamed
+    hs = [p["h"] for p in A.ladder(d, [2, 3], ["b1", "b2"], [0, 1])]
+    assert hs == sorted(hs, reverse=True) and len(hs) == 16 * 8
+
+
+def test_a2_ladder_passes(d, world, capsys):
+    """Without --launch nothing is written; with it the ledger and plans, and pods within the cap (counting --also)
+    whose bases are on S3, longest first; a later pass launches no pod twice."""
+    from drivers import a2_ladder as A
+    args = ["--state-dir", d, "--code-ref", CODE, "--levels", "2", "--bands", "b1", "--seeds", "0", "1"]
+    world.s3 |= {f"{paths.S3}/data/chess_rl5_b1/meta.json"} | {f"{paths.S3}/{A.base(2, s)}/config.json" for s in A.SIZES}
+    A.main(args + ["--cap", "64"])
+    out = capsys.readouterr().out
+    assert os.listdir(d) == [] and not world.launched and "44 runs in 32 pods, 0 launched; 0 of 64 GPUs in use" in out
+    assert out.count("would launch") == 14 and out.count("waits for chess/bases/a2l2m_") == 18  # a one-GPU pair can mix bases
+    A.main(args + ["--cap", "8", "--launch"])
+    ledger = json.load(open(f"{d}/a2_ladder.json"))
+    launched = [p for p in ledger["pods"] if p["launched"]]
+    assert [x["TAG"] for x in world.launched] == [p["tag"] for p in launched] and len(launched) == 4
+    assert all(x["GPUS"] == "2" and x["ALLOW_BORROWING"] == "true" and x["CODE_REF"] == CODE for x in world.launched)
+    assert not any(r["matched"] for p in launched for r in p["rows"])
+    assert [json.loads(x) for x in open(f"{d}/a2_ladder_pods.jsonl")] == [{"tag": p["tag"], "gpus": 2} for p in launched]
+    assert json.load(open(launched[0]["path"]))["jobs"][0]["run"].endswith(launched[0]["rows"][0]["run"])
+    world.s3 |= {f"{paths.S3}/{A.base(2, s, True)}/config.json" for s in A.MATCHED}
+    other = f"{d}/other.jsonl"
+    open(other, "w").write(json.dumps({"tag": launched[0]["tag"], "gpus": 2}) + "\n")  # a live pod of another ledger
+    A.main(args + ["--cap", "14", "--also", other, "--launch"])
+    tags = [x["TAG"] for x in world.launched]
+    assert len(tags) == 6 == len(set(tags))  # 8 + 2 (--also) in use: room for two more pods
+    with pytest.raises(SystemExit, match="was launched at code"):
+        A.main(["--state-dir", d, "--code-ref", "ffff0000", "--launch"])
